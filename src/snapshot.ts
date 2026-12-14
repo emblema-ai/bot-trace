@@ -1,0 +1,304 @@
+// What the worker hands the panel, and the filters the panel applies. Pure, shared by both.
+import {
+  BOT_ID, CHAT_ID,
+  HOUR,
+  WINDOWS,
+  type BotLink,
+  type Model,
+  type NeedsYouItem,
+  type StuckItem,
+  type TraceDetail,
+  type TraceState,
+  type TraceSummary,
+  type Window
+} from './model'
+
+export type TraceRow = Pick<
+  TraceSummary,
+  'id' | 'label' | 'state' | 'holderLabel' | 'heldSince' | 'lastAt' | 'macs' | 'bots' | 'stuck' | 'count' | 'items'
+>
+
+export type Snapshot = {
+  generatedAt: number
+  /** Traces with mail in the last 7 days or an item in Needs you, most urgent first. */
+  traces: TraceRow[]
+  stuck: StuckItem[]
+  /** Every item in Needs you now, on every Orca read, oldest first. */
+  items: NeedsYouItem[]
+  /** Every bot, with the Orca it lives on. */
+  botHomes: Model['botHomes']
+  liveWorkers: Model['liveWorkers']
+  /** Handoffs and questions between bots in the last 7 days. */
+  links: BotLink[]
+  counts: Model['counts']
+  macs: string[]
+  bots: string[]
+  hosts: Model['hosts']
+}
+
+export type Filters = { mac: string; bot: string; window: Window }
+
+export const ALL = 'all'
+export const MAX_EVENTS = 400
+/** Bump when the snapshot's shape changes: a stored snapshot of another version is not read. */
+export const SNAPSHOT_VERSION = 2
+
+export function toSnapshot(model: Model, now: number): Snapshot {
+  const since = now - WINDOWS['7d']
+  const traces = model.traces
+    .filter((t) => t.lastAt >= since || t.items.length > 0)
+    .map(({ id, label, state, holderLabel, heldSince, lastAt, macs, bots, stuck, count, items }) => ({
+      id,
+      label,
+      state,
+      holderLabel,
+      heldSince,
+      lastAt,
+      macs,
+      bots,
+      stuck,
+      count,
+      items
+    }))
+  const ids = new Set(traces.map((t) => t.id))
+  return {
+    generatedAt: model.generatedAt,
+    traces,
+    stuck: model.stuck.filter((s) => s.live || (s.traceId !== null && ids.has(s.traceId))),
+    items: model.items.map((item) => ({ ...item, traceIds: item.traceIds.filter((id) => ids.has(id)) })),
+    botHomes: model.botHomes,
+    liveWorkers: model.liveWorkers,
+    links: model.links.filter((l) => l.at >= since),
+    counts: model.counts,
+    macs: model.macs,
+    bots: model.bots,
+    hosts: model.hosts
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// A snapshot that came from storage or an older version: check its shape before drawing it.
+
+type Raw = Record<string, unknown>
+const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v)
+const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
+const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const text = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
+const textOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
+const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
+const STUCK_KINDS: readonly StuckItem['kind'][] = ['permission', 'usage-limit', 'stopped', 'error', 'mail', 'blocked']
+
+/**
+ * The snapshot with every list and field the panel reads, or null when `raw` is not a snapshot
+ * at all. Rows without an id are dropped and missing fields get empty values, so a snapshot an
+ * older version stored (no `items`, no stuck reasons) draws as far as it goes instead of throwing.
+ */
+export function normalizeSnapshot(raw: unknown): Snapshot | null {
+  if (!isObj(raw) || typeof raw.generatedAt !== 'number' || !Number.isFinite(raw.generatedAt)) return null
+  const traces: TraceRow[] = rows(raw.traces)
+    .filter((t) => typeof t.id === 'string')
+    .map((t) => ({
+      id: t.id as string,
+      label: text(t.label, 'Trace'),
+      state: STATES.includes(t.state as TraceState) ? (t.state as TraceState) : 'quiet',
+      holderLabel: text(t.holderLabel),
+      heldSince: num(t.heldSince),
+      lastAt: num(t.lastAt),
+      macs: texts(t.macs),
+      bots: texts(t.bots),
+      stuck: texts(t.stuck).filter((k): k is StuckItem['kind'] => STUCK_KINDS.includes(k as StuckItem['kind'])),
+      count: num(t.count),
+      items: texts(t.items)
+    }))
+  const stuck: StuckItem[] = rows(raw.stuck)
+    .filter((s) => STUCK_KINDS.includes(s.kind as StuckItem['kind']))
+    .map((s) => ({
+      kind: s.kind as StuckItem['kind'],
+      label: text(s.label, String(s.kind)),
+      reason: text(s.reason, text(s.label, String(s.kind))),
+      task: textOrNull(s.task),
+      traceId: textOrNull(s.traceId),
+      lane: text(s.lane),
+      laneLabel: text(s.laneLabel, 'A worker'),
+      bot: textOrNull(s.bot),
+      workspace: textOrNull(s.workspace),
+      mac: text(s.mac),
+      since: num(s.since, num(raw.generatedAt)),
+      until: numOrNull(s.until),
+      subject: text(s.subject),
+      live: s.live === true
+    }))
+  const items: NeedsYouItem[] = rows(raw.items)
+    .filter((i) => typeof i.number === 'number' && typeof i.bot === 'string')
+    .map((i) => ({
+      key: text(i.key, `${text(i.mac)}:${i.number}`),
+      mac: text(i.mac),
+      bot: i.bot as string,
+      number: i.number as number,
+      title: text(i.title, `Item ${i.number}`),
+      ask: textOrNull(i.ask),
+      question: textOrNull(i.question),
+      chat:
+        isObj(i.chat) && typeof i.chat.id === 'string' && CHAT_ID.test(i.chat.id)
+          ? { id: i.chat.id, title: textOrNull(i.chat.title) }
+          : null,
+      here: i.here === true,
+      botId: typeof i.botId === 'string' && BOT_ID.test(i.botId) ? i.botId : null,
+      since: num(i.since, num(raw.generatedAt)),
+      snoozedUntil: numOrNull(i.snoozedUntil),
+      traceIds: texts(i.traceIds)
+    }))
+  const links: BotLink[] = rows(raw.links)
+    .filter((l) => typeof l.from === 'string' && typeof l.to === 'string')
+    .map((l) => ({
+      key: text(l.key),
+      at: num(l.at),
+      type: text(l.type, 'handoff'),
+      from: l.from as string,
+      to: l.to as string,
+      mac: text(l.mac),
+      subject: text(l.subject),
+      traceId: text(l.traceId)
+    }))
+  const counts = isObj(raw.counts) ? raw.counts : {}
+  const window = (w: Window) => (isObj(counts[w]) ? (counts[w] as Snapshot['counts'][Window]) : {})
+  return {
+    generatedAt: raw.generatedAt,
+    traces,
+    stuck,
+    items,
+    botHomes: rows(raw.botHomes)
+      .filter((b) => typeof b.name === 'string')
+      .map((b) => ({ name: b.name as string, mac: text(b.mac) })),
+    liveWorkers: rows(raw.liveWorkers)
+      .filter((w) => typeof w.bot === 'string')
+      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state) })),
+    links,
+    counts: { '24h': window('24h'), '7d': window('7d') },
+    macs: texts(raw.macs),
+    bots: texts(raw.bots),
+    hosts: rows(raw.hosts)
+      .filter((h) => typeof h.mac === 'string')
+      .map((h) => ({
+        mac: h.mac as string,
+        local: h.local === true,
+        ok: h.ok !== false,
+        messages: num(h.messages),
+        errors: texts(h.errors),
+        fetchedAt: num(h.fetchedAt)
+      }))
+  }
+}
+
+/** A detail small enough to answer a panel: the newest events, no bodies. */
+export function toDetail(detail: TraceDetail): TraceDetail {
+  if (detail.events.length <= MAX_EVENTS) return detail
+  return { ...detail, events: detail.events.slice(-MAX_EVENTS) }
+}
+
+export function inWindow(lastAt: number, window: Window, now: number): boolean {
+  return lastAt >= now - WINDOWS[window]
+}
+
+/** Traces in the period, plus any that carry an item waiting on you now, however old. */
+export function filterTraces(rows: readonly TraceRow[], f: Filters, now: number): TraceRow[] {
+  return rows.filter(
+    (t) =>
+      (inWindow(t.lastAt, f.window, now) || t.state === 'waiting') &&
+      (f.mac === ALL || t.macs.includes(f.mac)) &&
+      (f.bot === ALL || t.bots.includes(f.bot))
+  )
+}
+
+export function filterStuck(
+  items: readonly StuckItem[],
+  rows: readonly TraceRow[],
+  f: Filters,
+  now: number
+): StuckItem[] {
+  const visible = new Set(filterTraces(rows, f, now).map((t) => t.id))
+  return items.filter((s) =>
+    s.traceId ? visible.has(s.traceId) : (f.mac === ALL || s.mac === f.mac) && (f.bot === ALL || s.bot === f.bot)
+  )
+}
+
+/** Needs you items are what waits now: the period does not apply, server and bot do. */
+export function filterItems(items: readonly NeedsYouItem[], f: Pick<Filters, 'mac' | 'bot'>): NeedsYouItem[] {
+  return items.filter((i) => (f.mac === ALL || i.mac === f.mac) && (f.bot === ALL || i.bot === f.bot))
+}
+
+/** Needs you count per bot, most first. */
+export function itemsByBot(items: readonly NeedsYouItem[]): { bot: string; mac: string; count: number }[] {
+  const by = new Map<string, { bot: string; mac: string; count: number }>()
+  for (const i of items) {
+    const key = `${i.mac}:${i.bot}`
+    const row = by.get(key) ?? { bot: i.bot, mac: i.mac, count: 0 }
+    row.count++
+    by.set(key, row)
+  }
+  return [...by.values()].sort((a, b) => b.count - a.count || a.bot.localeCompare(b.bot))
+}
+
+export const ACTIVE: readonly TraceState[] = ['stuck', 'waiting', 'moving']
+
+export const STATE_LABEL: Record<TraceState, string> = {
+  stuck: 'Stuck',
+  waiting: 'Waiting on you',
+  moving: 'Moving',
+  done: 'Done',
+  quiet: 'Quiet'
+}
+
+/** How each state is decided, for the panel's legend. */
+export const LEGEND: { state: TraceState; text: string }[] = [
+  {
+    state: 'stuck',
+    text: "A worker mailed that it waits on a permission prompt, hit its usage limit, stopped without reporting or on an error, lost mail, or is blocked; or Orca shows a prompt now. It clears once later mail from or to that worker, or its coordinator's reply, shows it moved on."
+  },
+  {
+    state: 'waiting',
+    text: "A bot has an item in Needs you (orca bot item list, on every Orca read). A trace waits on you when its mail names that item's number."
+  },
+  {
+    state: 'moving',
+    text: 'Mail in the last 6 hours and none of the above. Done: it ended with a worker report over an hour ago. Quiet: no mail for 6 hours.'
+  }
+]
+
+export type StatusBar = { text: string; tone: 'neutral' | 'warning' | 'danger' | 'success'; tooltip: string }
+
+/** "Bots: 22 need you · 3 stuck": Needs you items now, stuck workers in the last 24 hours. */
+export function statusBarFor(snapshot: Snapshot, now: number): StatusBar {
+  const all: Filters = { mac: ALL, bot: ALL, window: '24h' }
+  const day = snapshot.traces.filter((t) => inWindow(t.lastAt, '24h', now))
+  const waiting = snapshot.items.length
+  const stuck = filterStuck(snapshot.stuck, snapshot.traces, all, now).length
+  const moving = day.filter((t) => t.state === 'moving').length
+  const failed = snapshot.hosts.filter((h) => !h.ok).map((h) => h.mac)
+  const parts: string[] = []
+  if (waiting > 0) parts.push(`${waiting} need you`)
+  if (stuck > 0) parts.push(`${stuck} stuck`)
+  if (parts.length === 0) parts.push(moving > 0 ? `${moving} moving` : 'quiet')
+  const time = new Date(snapshot.generatedAt).toISOString().slice(11, 16)
+  const top = itemsByBot(snapshot.items)
+    .slice(0, 4)
+    .map((b) => `${b.bot} ${b.count}`)
+  const tooltip =
+    `Bot Trace: ${waiting} item${waiting === 1 ? '' : 's'} in Needs you${top.length > 0 ? ` (${top.join(', ')})` : ''}; ` +
+    `last 24 hours: ${stuck} stuck, ${moving} moving. Read at ${time} UTC.` +
+    (failed.length > 0 ? ` Could not read ${failed.join(', ')}.` : '')
+  return {
+    text: `Bots: ${parts.join(' · ')}`,
+    tone: stuck > 0 ? 'danger' : waiting > 0 ? 'warning' : 'neutral',
+    tooltip
+  }
+}
+
+/** "Laptop+Build Box" from ["Laptop", "Build Box"]: the Orcas a row is on. */
+export function shortMacs(macs: readonly string[]): string {
+  return macs.join('+')
+}
+
+export { HOUR }

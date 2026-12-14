@@ -1,0 +1,209 @@
+// The bot graph: what it shows for the filters, how it is laid out for ~20 bots in a narrow
+// panel, and the SVG it writes.
+import { assert, test } from 'orca/testing'
+import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
+import {
+  NODE_R,
+  ROW_H,
+  YOU,
+  buildGraph,
+  edgeGeometry,
+  edgeId,
+  fitLabel,
+  graphSvg,
+  layoutGraph,
+  ringOrder,
+  strokeFor,
+  type Graph
+} from './graph'
+import type { BotLink, NeedsYouItem, StuckItem } from './model'
+import type { Filters, Snapshot } from './snapshot'
+
+const ALL7: Filters = { mac: 'all', bot: 'all', window: '7d' }
+const snap = (): Snapshot => fixtureList().snapshot!
+
+test('the graph has every bot and You; arrows count handoffs and questions; items point at You', () => {
+  const g = buildGraph(snap(), ALL7, FIXTURE_NOW)
+  assert.equal(g.nodes[0].id, YOU)
+  assert.equal(g.nodes.length, 12)
+  const release = g.nodes.find((n) => n.id === 'Release Desk')!
+  assert.equal(release.mac, 'Build Box')
+  assert.equal(release.needsYou, 2)
+  const handoff = g.edges.find((e) => e.id === edgeId('Design Desk', 'Infra Keeper'))!
+  assert.equal(handoff.kind, 'mail')
+  assert.equal(handoff.handoffs, 1)
+  assert.equal(handoff.count, 1)
+  const toYou = g.edges.filter((e) => e.kind === 'needs-you')
+  assert.deepEqual(
+    toYou.map((e) => [e.from, e.count]).sort(),
+    [['Docs Bot', 3], ['Infra Keeper', 1], ['Release Desk', 2], ['Roadmap Bot', 1], ['Support Desk', 1], ['Test Bench', 2]]
+  )
+  assert.ok(toYou.every((e) => e.to === YOU))
+  assert.equal(g.nodes[0].needsYou, 10)
+})
+
+test('the filters pick the server, the bot and the period', () => {
+  const s = snap()
+  const here = buildGraph(s, { ...ALL7, mac: 'Laptop' }, FIXTURE_NOW)
+  const ids = here.nodes.map((n) => n.id)
+  // This Orca's three bots, and Infra Keeper on Build Box because Design Desk handed it work.
+  assert.deepEqual(ids, [YOU, 'Design Desk', 'Inbox Sorter', 'Infra Keeper', 'Triage Bot'])
+  assert.equal(here.nodes.find((n) => n.id === 'Infra Keeper')!.outside, true)
+  assert.equal(here.nodes.find((n) => n.id === 'Design Desk')!.outside, false)
+  assert.equal(here.items.length, 0)
+  const infra = buildGraph(s, { ...ALL7, bot: 'Infra Keeper' }, FIXTURE_NOW)
+  assert.deepEqual(infra.nodes.map((n) => n.id), [YOU, 'Data Loader', 'Design Desk', 'Infra Keeper'])
+  assert.deepEqual(infra.edges.map((e) => e.id).sort(), [edgeId('Data Loader', 'Infra Keeper'), edgeId('Design Desk', 'Infra Keeper'), edgeId('Infra Keeper', YOU)].sort())
+  // A period that ends before the handoffs leaves the bots but drops the arrows.
+  const last = Math.max(...s.links.map((l) => l.at))
+  const later = buildGraph(s, { ...ALL7, window: '24h' }, last + 25 * 3_600_000)
+  assert.equal(later.edges.filter((e) => e.kind === 'mail').length, 0)
+  assert.equal(later.nodes.length, 12)
+})
+
+// 20 bots on two Orcas, mailing in a few clusters, as a busy setup has.
+function bigSnapshot(): { snap: Snapshot; now: number } {
+  const now = Date.parse('2026-12-14T16:00:00Z')
+  const names = [
+    'Release Desk', 'Test Bench', 'Desk Keeper', 'App Builder', 'Desktop Builder', 'Press Room', 'Idea Box',
+    'Lab Bench', 'Voice Builder', 'Upload Builder', 'Billing Desk', 'News Reader', 'Nudge Bot',
+    'Cleanup Crew', 'Usage Analyst', 'Survey Builder', 'Bridge Bot',
+    'Performance Coach', 'Design Desk', 'Inbox Sorter'
+  ]
+  const botHomes = names.map((name, i) => ({ name, mac: i >= 16 ? 'Laptop' : 'Build Box' }))
+  const links: BotLink[] = []
+  const pairs: [string, string, number][] = [
+    ['App Builder', 'Bridge Bot', 9], ['Bridge Bot', 'App Builder', 8], ['Desk Keeper', 'Release Desk', 5],
+    ['Release Desk', 'Desk Keeper', 4], ['Release Desk', 'Test Bench', 3], ['App Builder', 'Idea Box', 2], ['Voice Builder', 'Release Desk', 1]
+  ]
+  let k = 0
+  for (const [from, to, n] of pairs)
+    for (let i = 0; i < n; i++) links.push({ key: `k${k++}`, at: now - (i + 1) * 3_600_000, type: i % 3 === 0 ? 'question' : 'handoff', from, to, mac: 'Build Box', subject: `${from} to ${to} #${i}`, traceId: `tr_${from}` })
+  const item = (bot: string, number: number): NeedsYouItem => ({ key: `Build Box:${number}`, mac: 'Build Box', bot, number, title: `Item ${number}`, ask: null, question: null, chat: null, here: false, botId: null, since: now - 3_600_000, snoozedUntil: null, traceIds: [] })
+  const stuck: StuckItem = { kind: 'usage-limit', label: 'Usage limit', reason: 'Hit its usage limit and stopped working.', task: null, traceId: null, lane: 'worker:ctx_1', laneLabel: 'Worker 1', bot: 'Test Bench', workspace: null, mac: 'Build Box', since: now - 7_200_000, until: null, subject: 'Worker hit its usage limit', live: true }
+  const snapshot: Snapshot = {
+    generatedAt: now,
+    traces: [],
+    stuck: [stuck],
+    items: [item('Release Desk', 41), item('Release Desk', 44), item('Test Bench', 55)],
+    botHomes,
+    liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ bot: 'App Builder', mac: 'Build Box', label: `Worker ${i}`, state: 'ready' })),
+    links,
+    counts: { '24h': { all: {} }, '7d': { all: {} } },
+    macs: ['Laptop', 'Build Box'],
+    bots: names,
+    hosts: []
+  }
+  return { snap: snapshot, now }
+}
+
+test('about 20 bots fit a narrow panel: rows apart, labels inside, nothing on top of anything', () => {
+  const { snap: s, now } = bigSnapshot()
+  const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
+  assert.equal(g.nodes.length, 21)
+  for (const width of [320, 380, 520, 900]) {
+    const layout = layoutGraph(g, width, s.macs)
+    assert.equal(layout.nodes.size, 21)
+    const placed = [...layout.nodes.values()]
+    const you = layout.nodes.get(YOU)!
+    assert.deepEqual([you.x, you.y], [layout.cx, layout.cy])
+    for (const p of placed) {
+      assert.ok(p.y - p.r >= 0 && p.y + p.r <= layout.height, `${p.id} fits top to bottom at ${width}`)
+      // The label, at 6.6 px a character, stays inside the panel.
+      const text = Math.max(...p.lines.map((l) => l.length)) * 6.6
+      if (p.side === 'right') assert.ok(p.x + p.r + 6 + text <= layout.width + 2, `${p.id}'s label fits at ${width}`)
+      if (p.side === 'left') assert.ok(p.x - p.r - 6 - text >= -2, `${p.id}'s label fits at ${width}`)
+      assert.ok(p.lines.length <= 2)
+    }
+    for (const a of placed)
+      for (const b of placed) {
+        if (a.id >= b.id) continue
+        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r + 6, `${a.id} and ${b.id} overlap at ${width}`)
+        // Two bots on one side are a full row apart, so their labels never touch.
+        if (a.side === b.side && a.side !== 'center') assert.ok(Math.abs(a.y - b.y) >= ROW_H - 0.01, `${a.id} and ${b.id} share a row at ${width}`)
+      }
+  }
+})
+
+test('bots that mail each other sit close: the busiest pair face each other in the top row', () => {
+  const { snap: s, now } = bigSnapshot()
+  const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
+  const order = ringOrder(g, s.macs)
+  assert.deepEqual(order.slice(0, 2).sort(), ['App Builder', 'Bridge Bot'])
+  const layout = layoutGraph(g, 380, s.macs)
+  const a = layout.nodes.get('App Builder')!
+  const b = layout.nodes.get('Bridge Bot')!
+  assert.equal(a.y, b.y)
+  assert.notEqual(a.side, b.side)
+  // The seven bots with mail come first; then those without, this Orca's before Build Box's.
+  const busy = new Set(g.nodes.filter((n) => n.traffic > 0).map((n) => n.id))
+  assert.equal(busy.size, 7)
+  assert.ok(order.slice(0, 7).every((id) => busy.has(id)))
+  assert.deepEqual(order.slice(7, 10), ['Design Desk', 'Inbox Sorter', 'Performance Coach'])
+})
+
+test('the SVG draws badges, red rings, live dots and arrows that grow with the count', () => {
+  const { snap: s, now } = bigSnapshot()
+  const g: Graph = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
+  const layout = layoutGraph(g, 380, s.macs)
+  const svg = graphSvg(g, layout, { macs: s.macs, period: 'the last 24 hours' })
+  assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'))
+  assert.equal(svg.match(/data-node="/g)?.length, 21)
+  assert.equal(svg.match(/data-edge="/g)?.length, g.edges.length)
+  // One red ring: Test Bench has a stuck worker.
+  assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
+  assert.match(svg, /data-node="Test Bench"[^>]*aria-label="Test Bench: Build Box · 1 in Needs you · 1 stuck worker/)
+  // Badges: Release Desk 2, Test Bench 1, You 3.
+  assert.deepEqual([...svg.matchAll(/class="badge-count"[^>]*>(\d+)</g)].map((m) => m[1]).sort(), ['1', '2', '3'])
+  // App Builder has 7 live workers: five dots and "+2".
+  assert.equal(svg.match(/class="live-dot"/g)?.length, 5)
+  assert.match(svg, /class="live-more"[^>]*>\+2</)
+  // Every arrow has an arrowhead; the busiest is the thickest.
+  assert.equal(svg.match(/marker-end="url\(#bt-arrow-/g)?.length, g.edges.length)
+  const width = (id: string) => Number(new RegExp(`data-edge="${id}"[^]*?stroke-width="([\\d.]+)"`).exec(svg)?.[1])
+  assert.ok(width(edgeId('App Builder', 'Bridge Bot')) > width(edgeId('Desk Keeper', 'Release Desk')))
+  assert.ok(width(edgeId('Desk Keeper', 'Release Desk')) > width(edgeId('Voice Builder', 'Release Desk')))
+  assert.ok(strokeFor(1) < strokeFor(2) && strokeFor(2) < strokeFor(8) && strokeFor(1000) === 7)
+  assert.match(svg, /<title>App Builder → Bridge Bot: 6 handoffs, 3 questions in the last 24 hours<\/title>/)
+  assert.match(svg, /<title>Release Desk → You: 2 items in Needs you<\/title>/)
+})
+
+test('an arrow starts and ends at the rims of its nodes, and its reverse bends the other way', () => {
+  const a = { id: 'a', x: 0, y: 0, r: 13, side: 'left' as const, lines: ['a'] }
+  const b = { id: 'b', x: 200, y: 0, r: 13, side: 'right' as const, lines: ['b'] }
+  const there = edgeGeometry(a, b, 0.14)
+  const back = edgeGeometry(b, a, 0.14)
+  const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number)
+  const [sx, sy, , , ex, ey] = nums(there.d)
+  assert.ok(Math.abs(Math.hypot(sx - a.x, sy - a.y) - 15) < 0.2)
+  assert.ok(Math.abs(Math.hypot(ex - b.x, ey - b.y) - 16) < 0.2)
+  assert.ok(there.my * back.my < 0, 'the two directions bow to opposite sides')
+})
+
+test('selecting a bot dims the rest; selecting an arrow lights both directions', () => {
+  const { snap: s, now } = bigSnapshot()
+  const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
+  const layout = layoutGraph(g, 380, s.macs)
+  const node = graphSvg(g, layout, { selection: { kind: 'node', id: 'Release Desk' }, macs: s.macs })
+  assert.match(node, /class="node mac-1 selected" data-node="Release Desk"/)
+  assert.match(node, /class="node mac-1 idle dim" data-node="Nudge Bot"/)
+  assert.ok(!/class="[^"]*dim[^"]*" data-node="Test Bench"/.test(node), 'Release Desk mailed Test Bench: not dimmed')
+  const edge = graphSvg(g, layout, { selection: { kind: 'edge', id: edgeId('Release Desk', 'Desk Keeper') }, macs: s.macs })
+  assert.equal(edge.match(/class="edge edge-mail edge-hot"/g)?.length, 2)
+})
+
+test('names are escaped and long ones break onto two lines', () => {
+  const { snap: s, now } = bigSnapshot()
+  const evil = '<img src=x onerror="alert(1)"> & co'
+  s.botHomes.push({ name: evil, mac: 'Build Box' })
+  s.links.push({ key: 'x', at: now - 1000, type: 'handoff', from: evil, to: 'Release Desk', mac: 'Build Box', subject: 's', traceId: 't' })
+  const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
+  const svg = graphSvg(g, layoutGraph(g, 380, s.macs), { macs: s.macs })
+  assert.ok(!svg.includes('<img'), 'no markup from a name gets through')
+  assert.ok(svg.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'))
+  assert.deepEqual(fitLabel('Night Shift Release Captain', 18), ['Night Shift', 'Release Captain'])
+  assert.deepEqual(fitLabel('Docs Bot', 18), ['Docs Bot'])
+  assert.deepEqual(fitLabel('Supercalifragilisticexpialidocious', 10), ['Supercali…'])
+  assert.equal(fitLabel('Survey builder and more words here', 12).length, 2)
+  assert.ok(NODE_R > 0)
+})

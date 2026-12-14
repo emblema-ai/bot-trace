@@ -1,0 +1,452 @@
+// The worker over a stand-in CLI that answers from made-up fixtures: this Orca, and a paired
+// server called "Build Box" that `orca environment list` names.
+import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, sample, serverBots, serverItems } from '../test/fixtures/sample'
+import { hostsToRead, itemLink, serverSettings, type Runner } from './cli'
+import { BOT_ID, THIS_ORCA } from './model'
+import { normalizeSnapshot } from './snapshot'
+import { HEAD_KEY, STORAGE_VALUE_MAX, partKey, storedBytes } from './store'
+import * as main from './worker'
+
+const NOW = Date.parse('2026-12-12T18:00:00Z')
+const BOX = SERVER.name
+let worker: TestWorker | undefined
+afterEach(async () => {
+  await worker?.deactivate()
+  worker = undefined
+  main.configure({})
+})
+
+type Call = readonly string[]
+type Server = { id: string; name: string; runtimeId?: string }
+/** A second saved server: it answers like an Orca with no bots and an empty inbox. */
+const SPARE: Server = { id: 'env-spare-box', name: 'Spare Box', runtimeId: 'rt-spare-box' }
+
+/** Answers the read commands from fixtures: Build Box has the sample and its bots' Needs you
+ * items, this Orca an empty inbox and its own bots (its list also shows Build Box's, as Orca's does). */
+type Fake = {
+  /** What `orca environment list` names; Build Box alone by default. */
+  servers?: Server[]
+  /** This Orca's own bot has an item in Needs you. */
+  localItems?: boolean
+  /** Where the worker's opener records the orca:// links it would hand to macOS `open`. */
+  urls?: string[]
+  /** macOS `open` fails with this message. */
+  openFails?: string
+}
+
+function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fake: Fake = {}): Runner {
+  return async (args) => {
+    calls.push(args)
+    if (fail(args)) throw new Error(`orca orchestration inbox failed: Could not reach ${BOX}`)
+    const key = args.slice(0, 2).join(' ')
+    if (key === 'environment list') {
+      const environments = (fake.servers ?? [SERVER]).map((s) => ({ ...s, createdAt: 0, endpoints: [] }))
+      return JSON.stringify({ ok: true, result: { environments } })
+    }
+    const env = args.includes('--environment') ? args[args.indexOf('--environment') + 1] : null
+    if (env !== null && env !== SERVER.id && env !== SPARE.id) return JSON.stringify({ ok: false, error: { code: 'environment_not_found' } })
+    const box = env === SERVER.id
+    const spare = env === SPARE.id
+    if (key === 'bot item') {
+      const bot = args[args.indexOf('--bot') + 1]
+      if (env === null && serverBots.some((b) => b.name === bot)) return JSON.stringify({ ok: false, error: { code: 'not_found', message: `No bot named ${bot}` } })
+      const items = box ? serverItems.filter((i) => i.bot === bot) : fake.localItems && !spare ? localItems.filter((i) => i.bot === bot) : []
+      return JSON.stringify({ ok: true, result: { botName: bot, items } })
+    }
+    const result =
+      key === 'orchestration inbox'
+        ? { messages: box ? sample.messages : [] }
+        : key === 'orchestration run-list'
+          ? { runs: box ? sample.runs : [] }
+          : key === 'orchestration worker-list'
+            ? { workers: box ? sample.workers : [] }
+            : key === 'worktree ps'
+              ? { worktrees: box ? sample.worktrees : spare ? [] : localWorktrees }
+              : key === 'bot list'
+                ? { bots: box ? serverBots : spare ? [] : localBots }
+                : null
+    return JSON.stringify(result ? { ok: true, result } : { ok: false, error: { code: 'unknown' } })
+  }
+}
+
+let clock = NOW
+
+async function start(calls: Call[], fail?: (args: Call) => boolean, host = mockHost(), fake: Fake = {}): Promise<TestWorker> {
+  clock = NOW
+  const openUrl = async (url: string) => {
+    if (fake.openFails) throw new Error(fake.openFails)
+    fake.urls?.push(url)
+  }
+  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl })
+  worker = await mountWorker(main, { host })
+  return worker
+}
+
+const READS = ['environment list', 'orchestration inbox', 'orchestration run-list', 'orchestration worker-list', 'worktree ps', 'bot list', 'bot item']
+const ITEM_ARGS = ['bot', 'item', 'list', '--status', 'needs-you', '--json', '--limit', '100', '--bot']
+const itemReads = (calls: Call[]) => calls.filter((a) => a[0] === 'bot' && a[1] === 'item')
+const environmentOf = (a: Call) => (a.includes('--environment') ? a[a.indexOf('--environment') + 1] : null)
+
+test('lists the paired servers, reads this Orca and each one with read commands only, and answers the panel', async () => {
+  const calls: Call[] = []
+  const w = await start(calls)
+  const answer = await w.request('trace.list')
+  assert.equal(answer.error, null)
+  assert.ok(answer.snapshot)
+  assert.ok(answer.snapshot.traces.some((t) => t.label.startsWith('Item 41') && t.state === 'waiting'))
+  // This Orca goes by the name Build Box's mail gives it.
+  assert.deepEqual(answer.snapshot.macs, [LOCAL_NAME, BOX])
+  for (const args of calls) {
+    assert.ok(READS.includes(args.slice(0, 2).join(' ')), `ran ${args.join(' ')}`)
+    assert.ok(args.includes('--json'))
+  }
+  assert.deepEqual(calls[0], ['environment', 'list', '--json'])
+  // The server is named by its id, never by its name.
+  assert.ok(calls.every((a) => [null, SERVER.id].includes(environmentOf(a))))
+  // Five reads per Orca, then one item read per bot: this Orca's 3 bots and Build Box's 8, each
+  // where it lives (this Orca's list also names Build Box's bots; those are skipped here).
+  const items = itemReads(calls)
+  assert.equal(items.length, 11)
+  assert.equal(calls.length, 22)
+  for (const a of items) assert.deepEqual(a.slice(0, ITEM_ARGS.length), ITEM_ARGS)
+  const localReads = items.filter((a) => !a.includes('--environment')).map((a) => a[ITEM_ARGS.length])
+  assert.deepEqual(localReads.sort(), ['Design Desk', 'Inbox Sorter', 'Triage Bot'])
+  assert.equal(answer.snapshot.items.length, 10)
+  assert.deepEqual(answer.snapshot.hosts.map((h) => [h.mac, h.local, h.errors]), [[LOCAL_NAME, true, []], [BOX, false, []]])
+  // Cached for the next panel (a head and its parts, each under Orca's cap), the status bar
+  // says what waits on the user, open panels hear it.
+  const stored = w.host.data().storage
+  const head = stored[HEAD_KEY] as { parts: number; generatedAt: number }
+  assert.equal(head.generatedAt, NOW)
+  for (let i = 0; i < head.parts; i++) assert.ok(storedBytes(stored[partKey(i)]) < STORAGE_VALUE_MAX)
+  const bar = w.host.callsOf('statusBar.update')
+  assert.equal(bar.length, 1)
+  assert.deepEqual(
+    { ...(bar[0] as Record<string, unknown>), tooltip: undefined },
+    { id: 'bot-trace', icon: 'bot', text: 'Bots: 10 need you', tone: 'warning', tooltip: undefined }
+  )
+  assert.equal(w.posts.length, 1)
+  assert.equal(w.posts[0].event, 'trace.updated')
+  assert.deepEqual(w.refusals, [])
+})
+
+test('answers one trace with lanes and events, and null for one that is gone', async () => {
+  const w = await start([])
+  const list = await w.request('trace.list')
+  const release = list.snapshot!.traces.find((t) => t.label.startsWith('Item 41'))!
+  const detail = await w.request('trace.detail', { id: release.id })
+  assert.ok(detail)
+  assert.equal(detail.holderLabel, 'Release Desk')
+  assert.ok(detail.lanes.length >= 3)
+  assert.equal(detail.events.length, 10)
+  assert.ok(detail.events.every((e) => !('body' in e)))
+  assert.equal(await w.request('trace.detail', { id: 'tr_missing' }), null)
+})
+
+test('a server that cannot be read is reported and the others still show', async () => {
+  const w = await start([], (args) => args.includes('--environment') && args[1] === 'inbox')
+  const answer = await w.request('trace.list')
+  assert.ok(answer.snapshot)
+  const box = answer.snapshot.hosts.find((h) => h.mac === BOX)!
+  assert.equal(box.ok, false)
+  assert.match(box.errors[0], /Could not reach Build Box/)
+  // Without Build Box's mail, nothing says what Build Box calls this Orca.
+  assert.equal(answer.snapshot.hosts.find((h) => h.local)?.mac, THIS_ORCA)
+})
+
+test('when no Orca can be read the panel gets the error', async () => {
+  const w = await start([], (args) => args[1] === 'inbox')
+  const answer = await w.request('trace.list')
+  assert.equal(answer.snapshot, null)
+  assert.match(answer.error ?? '', /Could not reach Build Box/)
+})
+
+// ---------------------------------------------------------------------------------------------
+// Which Orcas: every saved server unless the settings turn it off
+
+test('the settings turn this Orca, every server or single servers off', () => {
+  const servers = [{ id: SERVER.id, name: BOX, runtimeId: SERVER.runtimeId }, { id: SPARE.id, name: SPARE.name, runtimeId: null }]
+  const all = hostsToRead(servers, serverSettings({}))
+  assert.deepEqual(all.map((h) => [h.mac, h.environment]), [[THIS_ORCA, null], [BOX, SERVER.id], [SPARE.name, SPARE.id]])
+  assert.deepEqual(all[1].ids, [SERVER.id, SERVER.runtimeId])
+  // Skipped by name or id, in any case, one per line or comma-separated.
+  const skip = (skipServers: unknown) => hostsToRead(servers, serverSettings({ skipServers })).map((h) => h.mac)
+  assert.deepEqual(skip('spare box'), [THIS_ORCA, BOX])
+  assert.deepEqual(skip(` ${SERVER.id} \n\n`), [THIS_ORCA, SPARE.name])
+  assert.deepEqual(skip('Build Box, Spare Box'), [THIS_ORCA])
+  assert.deepEqual(skip(42), [THIS_ORCA, BOX, SPARE.name])
+  assert.deepEqual(hostsToRead(servers, serverSettings({ readServers: false })).map((h) => h.mac), [THIS_ORCA])
+  assert.deepEqual(hostsToRead(servers, serverSettings({ readThisOrca: false })).map((h) => h.mac), [BOX, SPARE.name])
+  assert.deepEqual(serverSettings(null), { readThisOrca: true, readServers: true, skipServers: [] })
+  // Two servers of one name, or one named like this Orca, keep apart by their ids.
+  const twins = hostsToRead([{ id: 'env-a1', name: 'Box', runtimeId: null }, { id: 'env-b2', name: 'Box', runtimeId: null }, { id: 'env-c3', name: THIS_ORCA, runtimeId: null }], serverSettings({}))
+  assert.deepEqual(twins.map((h) => h.mac), [THIS_ORCA, 'Box (env-a1)', 'Box (env-b2)', `${THIS_ORCA} (env-c3)`])
+})
+
+test('a server skipped in the settings is never read; turning servers off reads this Orca only', async () => {
+  const calls: Call[] = []
+  const w = await start(calls, undefined, mockHost({ settings: { skipServers: 'Spare Box' } }), { servers: [SERVER, SPARE] })
+  const answer = await w.request('trace.list')
+  assert.deepEqual(answer.snapshot?.macs, [LOCAL_NAME, BOX])
+  assert.ok(!calls.some((a) => environmentOf(a) === SPARE.id), 'Spare Box was read')
+
+  const only: Call[] = []
+  await worker?.deactivate()
+  const local = await start(only, undefined, mockHost({ settings: { readServers: false } }), { servers: [SERVER, SPARE] })
+  const mine = await local.request('trace.list')
+  assert.deepEqual(mine.snapshot?.macs, [THIS_ORCA])
+  assert.ok(only.every((a) => environmentOf(a) === null && a[0] !== 'environment'), 'only this Orca, and no server list')
+  assert.equal(mine.snapshot?.items.length, 0)
+})
+
+test('every saved server is read, each under its own name; a server reads without this Orca too', async () => {
+  const calls: Call[] = []
+  const w = await start(calls, undefined, mockHost({ settings: { readThisOrca: false } }), { servers: [SERVER, SPARE] })
+  const answer = await w.request('trace.list')
+  assert.deepEqual(answer.snapshot?.macs, [BOX, SPARE.name])
+  assert.ok(calls.every((a) => a[0] === 'environment' || environmentOf(a) !== null), 'this Orca was read')
+  assert.equal(answer.snapshot?.items.length, 10)
+})
+
+test('with everything turned off the panel says so', async () => {
+  const calls: Call[] = []
+  const w = await start(calls, undefined, mockHost({ settings: { readThisOrca: false, readServers: false } }))
+  const answer = await w.request('trace.list')
+  assert.equal(answer.snapshot, null)
+  assert.equal(answer.error, 'Bot Trace reads no Orca: its settings turn off this Orca and every paired server.')
+  assert.deepEqual(calls, [])
+})
+
+test('a server turned off in the settings goes at the next Refresh; a failed server list keeps the servers known', async () => {
+  const calls: Call[] = []
+  const host = mockHost()
+  let listDown = false
+  const w = await start(calls, (args) => listDown && args[0] === 'environment', host)
+  assert.deepEqual((await w.request('trace.list')).snapshot?.macs, [LOCAL_NAME, BOX])
+  host.respond('settings.get', { settings: { readThisOrca: true, readServers: true, skipServers: BOX } })
+  clock = NOW + 5_000
+  const after = await w.request('trace.refresh')
+  assert.deepEqual(after.snapshot?.macs, [THIS_ORCA])
+  assert.equal(after.snapshot?.items.length, 0)
+  // Back on: read again.
+  host.respond('settings.get', { settings: { readThisOrca: true, readServers: true, skipServers: '' } })
+  clock = NOW + 10_000
+  assert.deepEqual((await w.request('trace.refresh')).snapshot?.macs, [LOCAL_NAME, BOX])
+  // `environment list` fails: Build Box is still read, and the panel hears why.
+  listDown = true
+  calls.length = 0
+  clock = NOW + 15_000
+  const down = await w.request('trace.refresh')
+  assert.deepEqual(down.snapshot?.macs, [LOCAL_NAME, BOX])
+  assert.ok(calls.some((a) => environmentOf(a) === SERVER.id))
+  assert.match(down.snapshot?.hosts[0].errors.join(' ') ?? '', /^could not list the paired servers: /)
+})
+
+// ---------------------------------------------------------------------------------------------
+// The schedule: cheap passes, more of them only while the panel shows
+
+const EVENT = { workspaceId: null, paneKey: 'tab:pane', state: 'waiting', receivedAt: 0 } as const
+const kinds = (calls: Call[]) => {
+  const out: Record<string, number> = {}
+  for (const a of calls) out[main.callKind(a)] = (out[main.callKind(a)] ?? 0) + 1
+  return out
+}
+
+test('the schedule: a full read first and every 10 minutes; while the panel shows, a slow pass each minute and a fast one after agent events, at most every 10 s; while it is closed, the newest mail each minute and the items every 3 minutes', () => {
+  const { duePass, afterPass, NEW_SCHEDULE } = main
+  const t0 = NOW
+  assert.equal(duePass(NEW_SCHEDULE, t0), 'full')
+  const open = { ...afterPass(NEW_SCHEDULE, 'full', t0), panelOpen: true }
+  assert.equal(duePass(open, t0 + 5_000), null, 'nothing new to read')
+  // An agent event: read the newest mail once 10 s have passed since the last read.
+  const event = { ...open, lastEventAt: t0 + 3_000 }
+  assert.equal(duePass(event, t0 + 9_999), null)
+  assert.equal(duePass(event, t0 + 10_000), 'fast')
+  const read = afterPass(event, 'fast', t0 + 10_000)
+  assert.equal(duePass(read, t0 + 25_000), null, 'the event was read')
+  assert.equal(duePass({ ...read, lastEventAt: t0 + 12_000 }, t0 + 19_000), null)
+  assert.equal(duePass({ ...read, lastEventAt: t0 + 12_000 }, t0 + 20_000), 'fast')
+  // Each minute the items, runs, workers and bots, whatever the events; every 10 minutes all.
+  assert.equal(duePass({ ...read, lastEventAt: t0 + 59_000 }, t0 + 60_000), 'slow')
+  assert.equal(duePass(afterPass(read, 'slow', t0 + 60_000), t0 + 600_000), 'full')
+  // Panel closed: events are not read; the status bar's counts once a minute, its items every 3.
+  const { planFor } = main
+  const closed = { ...afterPass(NEW_SCHEDULE, 'full', t0), lastEventAt: t0 + 20_000 }
+  assert.equal(duePass(closed, t0 + 59_000), null)
+  assert.equal(duePass(closed, t0 + 60_000), 'counts')
+  assert.equal(planFor(closed, 'counts', t0 + 60_000).items, false, 'the full read has the items')
+  const counted = afterPass(closed, 'counts', t0 + 60_000)
+  assert.equal(counted.lastItems, t0)
+  assert.equal(duePass(counted, t0 + 119_000), null)
+  const at2 = afterPass(counted, 'counts', t0 + 120_000)
+  assert.equal(planFor(at2, 'counts', t0 + 179_999).items, false)
+  assert.equal(planFor(at2, 'counts', t0 + 180_000).items, true)
+  assert.equal(afterPass(at2, 'counts', t0 + 180_000).lastItems, t0 + 180_000)
+  assert.equal(planFor(at2, 'slow', t0 + 130_000).items, true, 'with the panel open, items each minute')
+  // Opening the panel after a while reads the slow-changing things at once.
+  assert.equal(duePass({ ...afterPass(closed, 'counts', t0 + 60_000), panelOpen: true }, t0 + 90_000), 'slow')
+  assert.deepEqual(main.PLANS.fast, { inbox: 'newest', directory: false, items: false })
+  assert.deepEqual(main.PLANS.counts, { inbox: 'newest', directory: false, items: true })
+})
+
+test('twenty minutes of agent events: what each pass reads, with the panel open and then closed', async () => {
+  const calls: Call[] = []
+  const w = await start(calls)
+  const settle = async () => {
+    await main.runDuePass()
+    await main.runDuePass()
+  }
+  // Open: the panel asks for the list and says every 30 s that it shows; an agent event every 2 s.
+  await w.request('trace.list')
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 11 })
+  calls.length = 0
+  for (let t = 2_000; t < 600_000; t += 2_000) {
+    clock = NOW + t
+    if (t % 30_000 === 0) await w.request('panel.seen', { visible: true })
+    await w.emit('agent.status.changed', { ...EVENT, receivedAt: clock })
+    await settle()
+  }
+  // 9 slow passes (each minute) and 50 fast ones (five a minute), no whole inbox: per minute
+  // 2 + 2·5 newest-mail reads, 11 item reads, 2 each of worktrees, runs, workers and bots.
+  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 18, 'run-list': 18, 'worker-list': 18, 'bot list': 18, 'bot item list': 99 })
+
+  // Closed: events are not read; once a minute the newest mail, every 3 minutes the items.
+  await w.request('panel.seen', { visible: false })
+  calls.length = 0
+  for (let t = 600_000; t < 1_200_000; t += 2_000) {
+    clock = NOW + t
+    await w.emit('agent.status.changed', { ...EVENT, receivedAt: clock })
+    await settle()
+  }
+  // The full read at 10 minutes (the servers listed again), then a counts pass each minute after:
+  // items at 13, 16 and 19.
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'inbox 200': 18, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 44 })
+  const bar = w.host.callsOf('statusBar.update').at(-1) as { text: string }
+  assert.equal(bar.text, 'Bots: 10 need you')
+  // The stored stats count the same calls.
+  const stored = w.host.data().storage[main.STATS_KEY] as { calls: Record<string, number>; passes: Record<string, number> }
+  assert.equal(stored.passes.full, 2)
+  assert.ok(stored.calls['inbox 200'] >= 118)
+  assert.deepEqual(w.refusals, [])
+})
+
+test('Refresh lists the servers and reads the newest mail, items, runs, workers and bots now, and answers the tooltip', async () => {
+  const calls: Call[] = []
+  const w = await start(calls)
+  await w.request('trace.list')
+  calls.length = 0
+  clock = NOW + 5_000
+  await w.request('trace.refresh')
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 200': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 11 })
+  const text = await w.command('refresh')
+  assert.match(String(text), /^Bot Trace: 10 items in Needs you \(Docs Bot 3, Release Desk 2, /)
+  assert.equal(itemReads(calls).length, 22)
+})
+
+test('an old snapshot in storage is never answered; the next refresh replaces it', async () => {
+  // What 0.1.0 stored under `snapshot`: no Needs you items, so 0.2.0's panel threw on it.
+  const old = { generatedAt: NOW - 3600_000, traces: [], stuck: [], counts: {}, macs: [], bots: [], hosts: [] }
+  const host = mockHost({ storage: { snapshot: old, ui: { tab: 'ball' } } })
+  const w = await start([], undefined, host)
+  const answer = await w.request('trace.list')
+  assert.equal(answer.snapshot?.generatedAt, NOW)
+  assert.equal(answer.snapshot?.items.length, 10)
+  const keys = Object.keys(w.host.data().storage)
+  assert.ok(!keys.includes('snapshot'), keys.join(', '))
+  assert.ok(keys.includes('ui') && keys.includes(HEAD_KEY))
+})
+
+test('when storage refuses the snapshot the refresh still reaches the status bar and panels', async () => {
+  const host = mockHost({
+    results: {
+      'storage.set': () => {
+        throw new Error(`value exceeds ${STORAGE_VALUE_MAX} bytes`)
+      }
+    }
+  })
+  const w = await start([], undefined, host)
+  const answer = await w.request('trace.list')
+  assert.equal(answer.error, null)
+  assert.equal(answer.snapshot?.items.length, 10)
+  assert.equal(w.host.callsOf('statusBar.update').length, 1)
+  assert.equal(w.posts.length, 1)
+  assert.ok(w.logs.some((l) => /^could not store the snapshot: value exceeds 262144 bytes/.test(l)), w.logs.join('\n'))
+  assert.ok(!w.logs.some((l) => l.startsWith('refresh failed')))
+})
+
+// ---------------------------------------------------------------------------------------------
+// Open item: the one thing that is not a read
+
+test("Open item opens Orca's link to the item, on whichever Orca its bot lives, and runs no CLI command", async () => {
+  const calls: Call[] = []
+  const urls: string[] = []
+  const w = await start(calls, undefined, mockHost(), { localItems: true, urls })
+  const list = await w.request('trace.list')
+  const items = list.snapshot!.items
+  assert.ok(items.length === 11 && items.every((i) => i.botId), 'every item knows its bot id')
+  const read = calls.length
+
+  // An item on Build Box and an item on this Orca: the same link, the bot id of the bot's own Orca.
+  assert.deepEqual(await w.request('item.open', { key: `${BOX}:41` }), { ok: true, key: `${BOX}:41`, bot: 'Release Desk', mac: BOX, number: 41 })
+  assert.deepEqual(await w.request('item.open', { key: `${LOCAL_NAME}:17` }), {
+    ok: true, key: `${LOCAL_NAME}:17`, bot: 'Design Desk', mac: LOCAL_NAME, number: 17
+  })
+  // An item in a chat other than its bot's Home chat opens too.
+  const other = items.find((i) => !i.here && i.chat && i.chat.title !== 'Home')!
+  assert.equal((await w.request('item.open', { key: other.key })).ok, true)
+  assert.deepEqual(urls, ['orca://bot/bot-release-desk?botItem=41', 'orca://bot/bot-design-desk?botItem=17', `orca://bot/${other.botId}?botItem=${other.number}`])
+  assert.equal(calls.length, read, 'no CLI call')
+  assert.ok(w.logs.includes('opened item 41 of Release Desk on Build Box through orca://bot/'))
+  assert.deepEqual(w.refusals, [])
+  // Counted with the CLI calls.
+  clock = NOW + 60_000
+  await main.runDuePass()
+  const stats = w.host.data().storage[main.STATS_KEY] as { calls: Record<string, number> }
+  assert.equal(stats.calls['open orca://bot'], 3)
+})
+
+test('Open item refuses anything that is not an item in Needs you now, and opens nothing', async () => {
+  const calls: Call[] = []
+  const urls: string[] = []
+  const w = await start(calls, undefined, mockHost(), { urls })
+  await w.request('trace.list')
+  // Unknown numbers, an item number on the wrong Orca, ids that look like flags, chats or links, no key.
+  for (const key of [`${BOX}:999`, `${LOCAL_NAME}:41`, '41', '--focus', 'sess-release', 'orca://bot/bot-release-desk?botItem=41', '']) {
+    const answer = await w.request('item.open', { key })
+    assert.equal(answer.ok, false, key)
+    assert.match(answer.ok ? '' : answer.error, /is not in Needs you now\.$/, key)
+  }
+  const missing = await w.request('item.open', {} as { key: string })
+  assert.deepEqual(missing, { ok: false, key: '', error: 'That item is not in Needs you now.' })
+  assert.deepEqual(urls, [])
+  assert.equal(calls.filter((a) => a[0] === 'bot' && a[1] !== 'list' && a[1] !== 'item').length, 0)
+  assert.deepEqual(w.refusals, [])
+})
+
+test('when macOS cannot open the link, the panel gets the reason', async () => {
+  const calls: Call[] = []
+  const w = await start(calls, undefined, mockHost(), { openFails: 'open failed: no application knows orca://' })
+  await w.request('trace.list')
+  assert.deepEqual(await w.request('item.open', { key: `${BOX}:41` }), {
+    ok: false, key: `${BOX}:41`, error: 'open failed: no application knows orca://'
+  })
+  assert.ok(w.logs.includes('could not open item 41 of Release Desk: open failed: no application knows orca://'))
+})
+
+test("the link names only a bot id and item number Orca's link takes", () => {
+  // Orca's bot ids are 36 characters; any id of letters, digits, `_` and `-` passes.
+  const long = 'example-bot-id-of-thirty-six-letters'
+  assert.equal(long.length, 36)
+  assert.equal(itemLink(long, 41), `orca://bot/${long}?botItem=41`)
+  for (const id of ['bot1', 'Bot_1-a']) assert.ok(BOT_ID.test(id), id)
+  for (const id of ['', '../x', 'a/b', 'a?b', 'a b', 'x'.repeat(129), 'access%2Drequest', '-x?botItem=1&']) {
+    assert.ok(!BOT_ID.test(id), id)
+    assert.throws(() => itemLink(id, 1), /does not open a link/)
+  }
+  for (const n of [0, -1, 1.5, 1e10, Number.NaN]) assert.throws(() => itemLink('bot1', n), /does not open item/)
+  // A snapshot whose item carries a bot id Orca's link would not take keeps no bot id: no button.
+  const item = { key: `${BOX}:1`, mac: BOX, bot: 'Release Desk', number: 1, chat: { id: 'sess-release', title: 'Home' }, here: false, botId: 'a/b' }
+  const snap = normalizeSnapshot({ generatedAt: NOW, items: [item] })
+  assert.equal(snap?.items[0]?.botId, null)
+})

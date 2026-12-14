@@ -1,0 +1,445 @@
+// The plugin's worker: reads this Orca and each paired Orca server it has saved through the orca
+// CLI, groups the mail into traces, keeps the status bar item current, and caches the list in
+// storage (in parts: Orca caps each value at 256 KiB) so the panel opens at once. Its settings
+// turn this Orca, every server or single servers off. Each pass reads only what it needs:
+//   full    first, then every 10 minutes: everything, the mail from the whole 3000-message inbox
+//   slow    every minute while the panel is open, and on Refresh: the newest 200 messages, Needs
+//           you items, runs, workers, bots and worktrees
+//   fast    when an agent changes status while the panel is open, at most every 10 s: the newest
+//           200 messages of each Orca, merged by id into the mail held
+//   counts  every minute while the panel is closed: the newest mail, and every 3 minutes the
+//           Needs you items, enough for the status bar
+// The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
+// a setting changes. It only reads, apart from Open item: on the user's press it hands Orca's
+// orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item.
+import type { OrcaWorkerApi } from 'orca/worker'
+import './protocol'
+import type { ItemOpenAnswer, ListAnswer } from './protocol'
+import {
+  DEFAULT_SERVER_SETTINGS,
+  collectHost,
+  execRunner,
+  findOrcaCli,
+  hostsToRead,
+  itemLink,
+  listServers,
+  macOpener,
+  serverSettings,
+  type HostCache,
+  type HostSpec,
+  type ReadPlan,
+  type Runner,
+  type Server,
+  type ServerSettings,
+  type UrlOpener
+} from './cli'
+import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
+import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
+import { readSnapshot, writeSnapshot } from './store'
+
+export const FAST_GAP_MS = 10_000
+export const SLOW_EVERY_MS = 60_000
+export const FULL_EVERY_MS = 10 * 60_000
+export const CLOSED_EVERY_MS = 60_000
+/** While the panel is closed, the Needs you items (one CLI call per bot) are read this often. */
+export const CLOSED_ITEMS_EVERY_MS = 3 * 60_000
+/** The panel says it is showing every 30 s; without word from it for this long it is closed. */
+export const PANEL_SEEN_TTL_MS = 75_000
+/** How often the worker looks whether a pass is due. */
+const TICK_MS = 5_000
+/** A fast pass stores the list at most this often; the others whenever it changed. */
+const STORE_GAP_MS = 60_000
+export const STATUS_ITEM = 'bot-trace'
+/** CLI calls and passes since the worker started, by kind: what the schedule costs. */
+export const STATS_KEY = 'stats'
+
+export type Pass = 'full' | 'slow' | 'fast' | 'counts'
+
+export const PLANS: Record<Pass, ReadPlan> = {
+  full: { inbox: 'all', directory: true, items: true },
+  slow: { inbox: 'newest', directory: true, items: true },
+  fast: { inbox: 'newest', directory: false, items: false },
+  counts: { inbox: 'newest', directory: false, items: true }
+}
+
+/**
+ * When each pass and the last item read started (null: never), the last agent event, and whether
+ * the panel shows.
+ */
+export type Schedule = {
+  lastFull: number | null
+  lastSlow: number | null
+  lastCounts: number | null
+  lastFast: number | null
+  lastItems: number | null
+  lastEventAt: number | null
+  panelOpen: boolean
+}
+
+export const NEW_SCHEDULE: Schedule = {
+  lastFull: null,
+  lastSlow: null,
+  lastCounts: null,
+  lastFast: null,
+  lastItems: null,
+  lastEventAt: null,
+  panelOpen: false
+}
+
+/** The pass due now, if any. */
+export function duePass(s: Schedule, now: number): Pass | null {
+  const since = (t: number | null) => (t === null ? Infinity : now - t)
+  if (since(s.lastFull) >= FULL_EVERY_MS) return 'full'
+  if (!s.panelOpen) return Math.min(since(s.lastSlow), since(s.lastCounts)) >= CLOSED_EVERY_MS ? 'counts' : null
+  if (since(s.lastSlow) >= SLOW_EVERY_MS) return 'slow'
+  const unread = s.lastEventAt !== null && (s.lastFast === null || s.lastEventAt >= s.lastFast)
+  return unread && since(s.lastFast) >= FAST_GAP_MS ? 'fast' : null
+}
+
+/** What `pass` reads when it starts at `now`: a counts pass reads the items every 3 minutes only. */
+export function planFor(s: Schedule, pass: Pass, now: number): ReadPlan {
+  if (pass !== 'counts') return PLANS[pass]
+  const items = s.lastItems === null || now - s.lastItems >= CLOSED_ITEMS_EVERY_MS
+  return { ...PLANS.counts, items }
+}
+
+/** The schedule once `pass`, started at `startedAt`, is over: every pass reads the newest mail. */
+export function afterPass(s: Schedule, pass: Pass, startedAt: number, plan = planFor(s, pass, startedAt)): Schedule {
+  const next = { ...s, lastFast: startedAt, lastItems: plan.items ? startedAt : s.lastItems }
+  if (pass === 'full') return { ...next, lastFull: startedAt, lastSlow: startedAt }
+  if (pass === 'slow') return { ...next, lastSlow: startedAt }
+  if (pass === 'counts') return { ...next, lastCounts: startedAt }
+  return next
+}
+
+type Options = {
+  /** Replaces the CLI; tests answer from fixtures. */
+  runner?: Runner | null
+  now?: () => number
+  /** Reads exactly these Orcas, without listing the servers or reading the settings. */
+  hosts?: readonly HostSpec[]
+  /** false stops the timer and the first pass: tests drive passes with `runDuePass`. */
+  timer?: boolean
+  /** Replaces macOS `open` for Orca's orca://bot/ link; tests record the URL. */
+  openUrl?: UrlOpener
+}
+
+let options: Options = {}
+let stop: (() => void) | null = null
+let tickActive: (() => Promise<void>) | null = null
+
+/** Set before `activate` runs; tests use it to swap the CLI for fixtures. */
+export function configure(next: Options): void {
+  options = next
+}
+
+/** Runs the pass due now in the active worker, as its timer would; for tests. */
+export function runDuePass(): Promise<void> {
+  return tickActive ? tickActive() : Promise.resolve()
+}
+
+export function deactivate(): void {
+  stop?.()
+  stop = null
+  tickActive = null
+}
+
+/** "inbox 200", "run-list", "bot item list", "environment list": how the stats name a CLI call. */
+export function callKind(args: readonly string[]): string {
+  if (args[0] === 'orchestration' && args[1] === 'inbox') return `inbox ${args[args.indexOf('--limit') + 1] ?? ''}`.trim()
+  if (args[0] === 'orchestration') return args[1] ?? 'orchestration'
+  return args
+    .slice(0, 3)
+    .filter((a) => !a.startsWith('-'))
+    .join(' ')
+}
+
+export default function activate(orca: OrcaWorkerApi): void {
+  const now = options.now ?? Date.now
+  let runner: Runner | null = options.runner ?? null
+  if (!runner && options.runner === undefined) {
+    const bin = findOrcaCli(process.execPath, process.env)
+    if (bin) runner = execRunner(bin, process.env)
+  }
+  const openUrl: UrlOpener = options.openUrl ?? macOpener
+  const stats = { since: now(), calls: {} as Record<string, number>, passes: {} as Record<string, number> }
+  const counted: Runner | null = runner
+    ? (args) => {
+        const kind = callKind(args)
+        stats.calls[kind] = (stats.calls[kind] ?? 0) + 1
+        return (runner as Runner)(args)
+      }
+    : null
+  const cache: HostCache = new Map()
+  let model: Model | null = null
+  let snapshot: Snapshot | null = null
+  let error: string | null = runner ? null : 'Bot Trace cannot find the orca CLI on this machine.'
+  /** The Orcas the last pass read, and whether to list the servers and read the settings again. */
+  let hosts: readonly HostSpec[] | null = options.hosts ?? null
+  let hostsStale = true
+  let servers: Server[] = []
+  let serversError: string | null = null
+  let schedule: Schedule = NEW_SCHEDULE
+  let inflight: Promise<void> | null = null
+  let inflightPass: Pass | null = null
+  let panelVisible = false
+  let panelSeenAt = -Infinity
+  let lastSignature = ''
+  let storedSignature = ''
+  let storedAt = -Infinity
+  let lastErrors = ''
+
+  const panelOpen = () => panelVisible && now() - panelSeenAt < PANEL_SEEN_TTL_MS
+  function seen(visible = true): void {
+    panelVisible = visible
+    panelSeenAt = now()
+  }
+
+  async function liveWorkspaces(): Promise<LiveWorkspace[]> {
+    try {
+      const answer = await orca.host.call('workspace.list', { includeStatus: true })
+      return answer.workspaces
+        .filter((w) => w.status)
+        .map((w) => ({
+          name: w.name,
+          path: w.path,
+          hostId: w.hostId,
+          state: w.status?.state ?? 'inactive',
+          since: w.status?.lastActivityAt ?? null
+        }))
+    } catch {
+      return []
+    }
+  }
+
+  async function updateStatusBar(): Promise<void> {
+    if (!snapshot) return
+    const bar = statusBarFor(snapshot, now())
+    try {
+      await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'bot', ...bar })
+    } catch (err) {
+      orca.log(`status bar: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  async function readSettings(): Promise<ServerSettings> {
+    try {
+      return serverSettings(await orca.settings.get())
+    } catch (err) {
+      orca.log(`could not read the settings: ${err instanceof Error ? err.message : String(err)}`)
+      return DEFAULT_SERVER_SETTINGS
+    }
+  }
+
+  /**
+   * The Orcas to read: this one and each saved server the settings leave on. Listed again when
+   * `fresh` (full passes, Refresh) or after a setting changed; a failed list keeps the servers
+   * known so far.
+   */
+  async function currentHosts(fresh: boolean, run: Runner): Promise<readonly HostSpec[]> {
+    if (options.hosts) return options.hosts
+    if (hosts && !fresh && !hostsStale) return hosts
+    hostsStale = false
+    const settings = await readSettings()
+    if (settings.readServers) {
+      try {
+        servers = await listServers(run)
+        serversError = null
+      } catch (err) {
+        serversError = `could not list the paired servers: ${err instanceof Error ? err.message : String(err)}`
+      }
+    } else serversError = null
+    hosts = hostsToRead(servers, settings)
+    // A server turned off or removed is forgotten.
+    for (const key of [...cache.keys()]) if (!hosts.some((h) => h.mac === key)) cache.delete(key)
+    return hosts
+  }
+
+  async function runPass(pass: Pass, plan: ReadPlan, at: number): Promise<void> {
+    if (!counted) return
+    stats.passes[pass] = (stats.passes[pass] ?? 0) + 1
+    const reading = await currentHosts(pass === 'full', counted)
+    if (reading.length === 0) {
+      error = 'Bot Trace reads no Orca: its settings turn off this Orca and every paired server.'
+      return
+    }
+    const data = await Promise.all(reading.map((h) => collectHost(counted, h, at, cache, plan)))
+    if (serversError) data[0].errors.push(serversError)
+    const local = data.find((d) => d.local)
+    if (local) {
+      // Named as a paired server calls it, unless a server already goes by that name.
+      const name = inferLocalMac(local, data.filter((d) => !d.local), THIS_ORCA)
+      local.mac = data.some((d) => !d.local && d.mac === name) ? THIS_ORCA : name
+    }
+    // An Orca's errors are logged when they change, not on every pass.
+    const errors = data
+      .filter((d) => d.errors.length > 0)
+      .map((d) => `${d.mac}: ${d.errors.join('; ')}`)
+      .join('\n')
+    if (errors && errors !== lastErrors) for (const line of errors.split('\n')) orca.log(line)
+    lastErrors = errors
+    const failed = data.filter((d) => d.messages.length === 0 && d.errors.length > 0)
+    if (failed.length === data.length) {
+      error = failed.flatMap((d) => d.errors.slice(0, 1).map((e) => `${d.mac}: ${e}`)).join(' · ')
+      return
+    }
+    model = buildModel(data, at, await liveWorkspaces())
+    snapshot = toSnapshot(model, at)
+    error = null
+    const signature = JSON.stringify({ ...snapshot, generatedAt: 0 })
+    const changed = signature !== lastSignature
+    lastSignature = signature
+    // Storage only lets the next panel open at once: a failure there must not hide this pass.
+    if (signature !== storedSignature && (pass !== 'fast' || at - storedAt >= STORE_GAP_MS)) {
+      try {
+        await writeSnapshot(orca.storage, snapshot)
+        storedSignature = signature
+        storedAt = at
+        await orca.storage.set(STATS_KEY, { ...stats, at })
+      } catch (err) {
+        orca.log(`could not store the snapshot: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    await updateStatusBar()
+    orca.panels.post('trace.updated', { generatedAt: at, changed })
+  }
+
+  function run(pass: Pass): Promise<void> {
+    const at = now()
+    inflightPass = pass
+    const plan = planFor(schedule, pass, at)
+    inflight = runPass(pass, plan, at)
+      .catch((err) => {
+        error = err instanceof Error ? err.message : String(err)
+        orca.log(`${pass} pass failed: ${error}`)
+      })
+      .finally(() => {
+        schedule = afterPass(schedule, pass, at, plan)
+        inflight = null
+        inflightPass = null
+      })
+    return inflight
+  }
+
+  /** Runs the pass due now, if any and none is running. */
+  async function tick(): Promise<void> {
+    if (inflight) return inflight
+    schedule = { ...schedule, panelOpen: panelOpen() }
+    const pass = duePass(schedule, now())
+    if (pass) await run(pass)
+  }
+
+  /** Refresh (button or command): the servers, newest mail, items, runs, workers and bots now. */
+  async function refreshNow(): Promise<void> {
+    if (inflight && (inflightPass === 'slow' || inflightPass === 'full')) return inflight
+    if (inflight) await inflight
+    hostsStale = true
+    await run(schedule.lastFull === null ? 'full' : 'slow')
+  }
+
+  /** The first answer waits for the first read. */
+  async function firstRead(): Promise<void> {
+    if (model) return
+    if (inflight) await inflight
+    if (!model) await run('full')
+  }
+
+  /** The snapshot in memory, else the one stored by the last run (null if it is of an older
+   * version or cannot be read: the pass that follows makes a new one). */
+  async function cached(): Promise<Snapshot | null> {
+    if (snapshot) return snapshot
+    const stored = await readSnapshot(orca.storage)
+    if (stored && !snapshot) snapshot = stored
+    return snapshot
+  }
+
+  async function answer(): Promise<ListAnswer> {
+    return { snapshot: await cached(), refreshing: inflight !== null, error }
+  }
+
+  orca.panels.handle('trace.list', async () => {
+    seen()
+    if (!(await cached())) await firstRead()
+    else void tick()
+    return answer()
+  })
+
+  orca.panels.handle('trace.refresh', async () => {
+    seen()
+    await refreshNow()
+    return answer()
+  })
+
+  orca.panels.handle('trace.detail', async ({ id }) => {
+    seen()
+    await firstRead()
+    const detail = model?.details.get(id)
+    return detail ? toDetail(detail) : null
+  })
+
+  orca.panels.handle('panel.seen', async (input) => {
+    const visible = (input as { visible?: unknown } | null)?.visible !== false
+    seen(visible)
+    if (visible) void tick()
+    return { open: panelOpen() }
+  })
+
+  /**
+   * Open item: the only thing Bot Trace does that is not a read. It hands Orca's
+   * orca://bot/<bot-id>?botItem=<n> link to macOS `open`; Orca's window then shows the item in its
+   * bot's Home tab, on whichever Orca the bot lives, and changes no data. Only an item in Needs
+   * you now opens.
+   */
+  async function openItem(key: unknown): Promise<ItemOpenAnswer> {
+    const k = typeof key === 'string' ? key : ''
+    const refuse = (error: string): ItemOpenAnswer => ({ ok: false, key: k, error })
+    await firstRead()
+    const item = model?.items.find((i) => i.key === k)
+    if (!item) return refuse(`${k ? `Item ${k}` : 'That item'} is not in Needs you now.`)
+    if (!item.botId) return refuse(`Bot Trace does not know the id of ${item.bot} on ${item.mac}.`)
+    try {
+      stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1
+      await openUrl(itemLink(item.botId, item.number))
+      orca.log(`opened item ${item.number} of ${item.bot} on ${item.mac} through orca://bot/`)
+      return { ok: true, key: k, bot: item.bot, mac: item.mac, number: item.number }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      orca.log(`could not open item ${item.number} of ${item.bot}: ${message}`)
+      return refuse(message)
+    }
+  }
+
+  orca.panels.handle('item.open', async (input) => {
+    seen()
+    return openItem((input as { key?: unknown } | null)?.key)
+  })
+
+  orca.commands.register('refresh', async () => {
+    await refreshNow()
+    if (!snapshot) return error ?? 'Bot Trace has nothing to show yet.'
+    return statusBarFor(snapshot, now()).tooltip
+  })
+
+  // A setting changed: the next pass lists the servers again and reads what the settings leave on.
+  try {
+    orca.settings.onDidChange(() => {
+      hostsStale = true
+    })
+  } catch {
+    // No settings to hear: the servers are listed again on each full pass anyway.
+  }
+
+  // An agent changed status: its mail is read soon, while the panel is open to show it.
+  orca.events.on('agent.status.changed', () => {
+    if (!panelOpen()) return
+    schedule = { ...schedule, lastEventAt: now() }
+    void tick()
+  })
+
+  tickActive = tick
+  const timer = options.timer === false ? null : setInterval(() => void tick(), TICK_MS)
+  stop = () => {
+    if (timer) clearInterval(timer)
+  }
+  if (options.timer !== false) void tick()
+}

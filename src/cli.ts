@@ -1,0 +1,347 @@
+// Reads Orca's orchestration state through the `orca` CLI. The plugin host API has no mail, bot,
+// item or run methods, so the worker runs the CLI itself, read commands only: on this Orca, and
+// with `--environment <id>` on each paired Orca server `orca environment list` names. Open item
+// hands Orca's own orca://bot/<id>?botItem=<n> link to macOS `open` (`macOpener`). Nothing here
+// sends mail or changes any data in Orca.
+import { execFile } from 'node:child_process'
+import { accessSync, constants } from 'node:fs'
+import { BOT_ID, THIS_ORCA, type HostData } from './model'
+
+/** Runs the CLI with these arguments and resolves with what it printed. */
+export type Runner = (args: readonly string[]) => Promise<string>
+
+/**
+ * One Orca to read, under the name the panel shows: `environment` null is this Orca, otherwise
+ * the id of a saved paired server, passed as `--environment`. `ids` are the ids Orca's workspace
+ * list may name that server by (its environment id and runtime id).
+ */
+export type HostSpec = { mac: string; environment: string | null; ids?: readonly string[] }
+
+/** The only commands Bot Trace runs. Each one reads; `--environment` picks the server. */
+export const READ_COMMANDS = {
+  /** The saved paired servers, from this Orca's own pairing store. */
+  environments: ['environment', 'list', '--json'],
+  inbox: ['orchestration', 'inbox', '--json', '--full', '--limit', '3000'],
+  runs: ['orchestration', 'run-list', '--json', '--full', '--limit', '100'],
+  workers: ['orchestration', 'worker-list', '--json', '--limit', '100'],
+  worktrees: ['worktree', 'ps', '--json'],
+  bots: ['bot', 'list', '--json'],
+  /** The newest messages only, merged into the mail held: what a fast pass reads. */
+  newest: ['orchestration', 'inbox', '--json', '--full', '--limit', '200'],
+  /** Followed by `--bot <name>`: one bot's items in Needs you. */
+  items: ['bot', 'item', 'list', '--status', 'needs-you', '--json', '--limit', '100']
+} as const satisfies Record<string, readonly string[]>
+
+export type ReadCommand = keyof typeof READ_COMMANDS
+
+/** The whole inbox a full read takes, and how much mail Bot Trace holds for each Orca. */
+export const INBOX_LIMIT = 3000
+
+/** How many pages of runs and workers to read (100 each, newest first). */
+const MAX_PAGES = 3
+/** `bot item list` runs once per bot: at most this many at a time on one Orca. */
+export const ITEM_READS_AT_ONCE = 4
+
+function executable(path: string): boolean {
+  try {
+    accessSync(path, constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Where the CLI is. Orca starts plugin workers with a small environment (PATH, HOME, ...), not a
+ * terminal's, so look next to the app that runs this worker first, then in the usual places.
+ */
+export function findOrcaCli(
+  execPath: string,
+  env: Record<string, string | undefined>,
+  exists: (path: string) => boolean = executable
+): string | null {
+  const candidates: string[] = []
+  const app = /^(.*?\.app)\/Contents\//.exec(execPath)
+  if (app) candidates.push(`${app[1]}/Contents/Resources/bin/orca`)
+  if (env.ORCA_CLI_COMMAND?.startsWith('/')) candidates.push(env.ORCA_CLI_COMMAND)
+  candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca')
+  if (env.HOME) candidates.push(`${env.HOME}/Applications/Orca.app/Contents/Resources/bin/orca`)
+  for (const dir of (env.PATH ?? '').split(':')) if (dir.startsWith('/')) candidates.push(`${dir}/orca`)
+  return candidates.find((path) => exists(path)) ?? null
+}
+
+/** Runs the CLI binary with a plain environment; 60 s and 128 MiB at most per command. */
+export function execRunner(bin: string, env: Record<string, string | undefined>): Runner {
+  const childEnv: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) if (value !== undefined) childEnv[key] = value
+  // The worker runs as Electron-as-Node; the CLI launcher picks its own runtime.
+  delete childEnv.ELECTRON_RUN_AS_NODE
+  delete childEnv.NODE_OPTIONS
+  return (args) =>
+    new Promise((resolve, reject) => {
+      execFile(
+        bin,
+        [...args],
+        { env: childEnv, maxBuffer: 128 * 1024 * 1024, timeout: 60_000, windowsHide: true },
+        (error, stdout, stderr) => {
+          if (error) {
+            const detail = String(stderr || stdout || '').trim().split('\n').slice(-2).join(' ')
+            reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${detail || error.message}`, String(stdout ?? '')))
+          } else resolve(String(stdout))
+        }
+      )
+    })
+}
+
+/** A command that exited with an error; `stdout` keeps what it printed (with --json, its error). */
+export class CliError extends Error {
+  constructor(
+    message: string,
+    readonly stdout: string
+  ) {
+    super(message)
+  }
+}
+
+type Envelope = { ok?: boolean; result?: Record<string, unknown>; error?: { code?: string; message?: string } }
+
+function parse(text: string, label: string): Record<string, unknown> {
+  let envelope: Envelope
+  try {
+    envelope = JSON.parse(text) as Envelope
+  } catch {
+    throw new Error(`${label}: the CLI did not print JSON`)
+  }
+  if (envelope.ok === false || !envelope.result)
+    throw new Error(`${label}: ${envelope.error?.message ?? envelope.error?.code ?? 'no result'}`)
+  return envelope.result
+}
+
+function list(result: Record<string, unknown>, key: string): Record<string, unknown>[] {
+  const value = result[key]
+  return Array.isArray(value) ? (value as Record<string, unknown>[]) : []
+}
+
+async function read(
+  run: Runner,
+  command: ReadCommand,
+  where: readonly string[]
+): Promise<Record<string, unknown>> {
+  return parse(await run([...READ_COMMANDS[command], ...where]), command)
+}
+
+async function readPages(run: Runner, command: 'runs' | 'workers', key: string, where: readonly string[]) {
+  const rows: Record<string, unknown>[] = []
+  let cursor: string | null = null
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const result = await read(run, command, cursor ? [...where, '--cursor', cursor] : where)
+    rows.push(...list(result, key))
+    cursor = typeof result.nextCursor === 'string' && result.nextCursor ? result.nextCursor : null
+    if (!cursor) break
+  }
+  return rows
+}
+
+/** What each Orca answered last, part by part: a pass reads only some parts and takes the rest
+ * from here. `messages` is the mail Bot Trace holds for that Orca: the whole inbox from the last
+ * full read, with newer messages merged in since. */
+export type HostCache = Map<
+  string,
+  {
+    messages?: HostData['messages']
+    worktrees?: HostData['worktrees']
+    runs?: HostData['runs']
+    workers?: HostData['workers']
+    bots?: HostData['bots']
+    items?: HostData['items']
+  }
+>
+
+/** What one pass reads: the whole inbox or only its newest messages, the directory (runs,
+ * workers, bots, worktrees), the Needs you items. A part never read yet is read anyway. */
+export type ReadPlan = { inbox: 'all' | 'newest'; directory: boolean; items: boolean }
+
+const Obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const timeOf = (m: Record<string, unknown>): number => Date.parse(String(m.created_at ?? '')) || 0
+const seqOf = (m: Record<string, unknown>): number => Number(m.sequence) || 0
+
+/**
+ * The mail held for an Orca with newly read messages merged in: one copy per message id (the one
+ * read last, which carries any later change such as an answered approval), newest first as the
+ * inbox prints it (by time, then sequence), at most `limit` messages.
+ */
+export function mergeMessages(
+  held: readonly Record<string, unknown>[],
+  fresh: readonly Record<string, unknown>[],
+  limit = INBOX_LIMIT
+): Record<string, unknown>[] {
+  const byId = new Map<string, Record<string, unknown>>()
+  for (const m of [...held, ...fresh]) if (Obj(m) && typeof m.id === 'string' && m.id) byId.set(m.id, m)
+  return [...byId.values()].sort((a, b) => timeOf(b) - timeOf(a) || seqOf(b) - seqOf(a)).slice(0, limit)
+}
+
+/** The bots whose items to read on an Orca: this Orca's list also shows its paired servers' bots,
+ * marked with `server`, and their items are read on their own server. */
+export function botsToRead(bots: HostData['bots'], local: boolean): string[] {
+  const names: string[] = []
+  for (const bot of bots) {
+    const name = typeof bot.name === 'string' ? bot.name : null
+    if (!name || names.includes(name)) continue
+    if (local && bot.server && typeof bot.server === 'object') continue
+    names.push(name)
+  }
+  return names
+}
+
+async function eachLimited<T, R>(list: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(list.length)
+  let next = 0
+  const lane = async () => {
+    while (next < list.length) {
+      const i = next++
+      out[i] = await work(list[i])
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, list.length) }, lane))
+  return out
+}
+
+/** Every bot's items in Needs you, each tagged with the bot it was read for. */
+async function readItems(run: Runner, bots: readonly string[], where: readonly string[], errors: string[]) {
+  const lists = await eachLimited(bots, ITEM_READS_AT_ONCE, async (bot) => {
+    try {
+      const result = parse(await run([...READ_COMMANDS.items, '--bot', bot, ...where]), `bot item list (${bot})`)
+      return list(result, 'items').map((item) => ({ ...item, bot }))
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : `bot item list (${bot}) failed`)
+      return []
+    }
+  })
+  return lists.flat()
+}
+
+/**
+ * Reads one Orca, as much as `plan` asks; every other part comes from `cache`. The inbox is read
+ * whole (3000 messages) or only its newest 200, which are merged into the mail held. A failed
+ * command adds an error and leaves its part as it was (empty if never read), so one unreachable
+ * server never hides the others.
+ */
+export async function collectHost(run: Runner, host: HostSpec, now: number, cache: HostCache, plan: ReadPlan): Promise<HostData> {
+  const where = host.environment ? ['--environment', host.environment] : []
+  const errors: string[] = []
+  const held = cache.get(host.mac) ?? {}
+  const next = { ...held }
+  /** Runs `work`; on success stores its answer in the cache under `part`. */
+  const attempt = async <K extends keyof typeof held>(part: K, label: string, work: () => Promise<NonNullable<(typeof held)[K]>>) => {
+    try {
+      const value = await work()
+      next[part] = value
+      return value
+    } catch (error) {
+      errors.push(error instanceof Error ? error.message : `${label} failed`)
+      return held[part] ?? []
+    }
+  }
+  const whole = plan.inbox === 'all' || !held.messages
+  const directory = plan.directory || !held.runs || !held.workers || !held.bots || !held.worktrees
+  const botsRead = directory || !held.bots ? attempt('bots', 'bot list', async () => list(await read(run, 'bots', where), 'bots')) : Promise.resolve(held.bots)
+  const itemErrors: string[] = []
+  const [messages, worktrees, runs, workers, bots, items] = await Promise.all([
+    whole
+      ? attempt('messages', 'inbox', async () => list(await read(run, 'inbox', where), 'messages'))
+      : attempt('messages', 'inbox', async () => mergeMessages(held.messages ?? [], list(await read(run, 'newest', where), 'messages'))),
+    directory ? attempt('worktrees', 'worktree ps', async () => list(await read(run, 'worktrees', where), 'worktrees')) : (held.worktrees ?? []),
+    directory ? attempt('runs', 'run-list', () => readPages(run, 'runs', 'runs', where)) : (held.runs ?? []),
+    directory ? attempt('workers', 'worker-list', () => readPages(run, 'workers', 'workers', where)) : (held.workers ?? []),
+    botsRead,
+    plan.items || !held.items
+      ? botsRead.then(async (rows) => {
+          const fresh = await readItems(run, botsToRead(rows, host.environment === null), where, itemErrors)
+          // Keep the last good answer when a read failed or there was no bot list to read for.
+          if (itemErrors.length === 0 && rows.length > 0) next.items = fresh
+          return itemErrors.length === 0 && rows.length > 0 ? fresh : (held.items ?? fresh)
+        })
+      : held.items
+  ])
+  errors.push(...itemErrors)
+  cache.set(host.mac, next)
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, messages, runs, workers, worktrees, bots, items, errors }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Which Orcas to read
+
+/** A saved paired Orca server, as `orca environment list` prints it. */
+export type Server = { id: string; name: string; runtimeId: string | null }
+
+/** An id Bot Trace passes after `--environment`: it starts with a letter or digit, so the CLI
+ * never reads it as a flag. */
+export const ENVIRONMENT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+
+/** The saved paired servers, each once. */
+export async function listServers(run: Runner): Promise<Server[]> {
+  const servers: Server[] = []
+  for (const row of list(await read(run, 'environments', []), 'environments')) {
+    const id = typeof row.id === 'string' ? row.id : ''
+    if (!ENVIRONMENT_ID.test(id) || servers.some((s) => s.id === id)) continue
+    const name = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : id
+    const runtimeId = typeof row.runtimeId === 'string' && row.runtimeId ? row.runtimeId : null
+    servers.push({ id, name, runtimeId })
+  }
+  return servers
+}
+
+/** The plugin's settings that pick what to read (`contributes.settings` in orca-plugin.json). */
+export type ServerSettings = { readThisOrca: boolean; readServers: boolean; skipServers: string[] }
+
+export const DEFAULT_SERVER_SETTINGS: ServerSettings = { readThisOrca: true, readServers: true, skipServers: [] }
+
+/** The settings as Orca hands them over; anything missing or of another type reads as its default. */
+export function serverSettings(raw: unknown): ServerSettings {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
+  const skip = typeof r.skipServers === 'string' ? r.skipServers.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) : []
+  return { readThisOrca: r.readThisOrca !== false, readServers: r.readServers !== false, skipServers: skip }
+}
+
+/**
+ * The Orcas to read: this one, then each saved server the settings leave on (skipped by name or
+ * id, in any case). Each goes by its own name; a name two servers share gets the start of its id.
+ */
+export function hostsToRead(servers: readonly Server[], settings: ServerSettings): HostSpec[] {
+  const hosts: HostSpec[] = settings.readThisOrca ? [{ mac: THIS_ORCA, environment: null }] : []
+  if (!settings.readServers) return hosts
+  const skip = new Set(settings.skipServers.map((s) => s.toLowerCase()))
+  const kept = servers.filter((s) => !skip.has(s.name.toLowerCase()) && !skip.has(s.id.toLowerCase()))
+  for (const s of kept) {
+    const shared = s.name === THIS_ORCA || kept.filter((o) => o.name === s.name).length > 1
+    const ids = s.runtimeId ? [s.id, s.runtimeId] : [s.id]
+    hosts.push({ mac: shared ? `${s.name} (${s.id.slice(0, 8)})` : s.name, environment: s.id, ids })
+  }
+  return hosts
+}
+
+// ---------------------------------------------------------------------------------------------
+// Open item: the one thing Bot Trace does that is not a read
+
+/** Orca's link to an item, as its notifications use: the window that opens it shows the item in
+ * its bot's Home tab, whichever Orca the bot is on. `botId` must match BOT_ID. */
+export function itemLink(botId: string, number: number): string {
+  if (!BOT_ID.test(botId)) throw new Error(`Bot Trace does not open a link for bot id "${botId}".`)
+  if (!Number.isSafeInteger(number) || number <= 0 || number >= 1e10) throw new Error(`Bot Trace does not open item "${number}".`)
+  return `orca://bot/${botId}?botItem=${number}`
+}
+
+/** Hands a URL to macOS, which passes an orca:// link to Orca. No shell. */
+export type UrlOpener = (url: string) => Promise<void>
+
+export const macOpener: UrlOpener = (url) =>
+  new Promise((resolve, reject) => {
+    if (process.platform !== 'darwin') {
+      reject(new Error('Opening an item in Orca needs macOS.'))
+      return
+    }
+    execFile('/usr/bin/open', [url], { timeout: 15_000 }, (error, _stdout, stderr) => {
+      if (error) reject(new Error(`open failed: ${String(stderr || error.message).trim()}`))
+      else resolve()
+    })
+  })

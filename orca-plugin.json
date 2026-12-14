@@ -1,0 +1,85 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-trace",
+  "name": "Bot Trace",
+  "version": "0.6.0",
+  "description": "Read-only graph and trace of the work between Orca bots and their workers, on this Orca and its paired Orca servers: who has the ball, what waits on you in Needs you, and which workers are stuck and why.",
+  "engines": {
+    "orca": ">=1.4.300"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "bot-trace",
+        "title": "Bot Trace",
+        "icon": "activity",
+        "entry": "src/panel.ts",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "commands": [
+      {
+        "id": "refresh",
+        "title": "Bot Trace: Read the bots' mail now"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "bot-trace",
+        "text": "Bots",
+        "icon": "bot",
+        "tooltip": "Bot Trace: items in Needs you and stuck workers, on every Orca it reads",
+        "command": "refresh"
+      }
+    ],
+    "settings": [
+      {
+        "key": "readThisOrca",
+        "title": "Read this Orca",
+        "description": "Read the bots, mail and Needs you items of the Orca this plugin runs in.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "readServers",
+        "title": "Read paired servers",
+        "description": "Also read every paired Orca server this Orca has saved (orca environment list). Turn off to read this Orca only.",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "skipServers",
+        "title": "Servers to skip",
+        "description": "Paired servers Bot Trace never reads: one per line (or comma-separated), by the name or id that orca environment list shows.",
+        "type": "string",
+        "default": "",
+        "multiline": true,
+        "maxLength": 4000,
+        "placeholder": "Build server"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "agent:read"
+    },
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "settings:own"
+    }
+  ]
+}
