@@ -137,6 +137,10 @@ with eight bots, and this Orca, which Build Box calls "Laptop", with three. `tes
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
 tests check that every stored value stays under Orca's 256 KiB cap.
 
+The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
+nine bots, five items in Needs you and one stuck worker. Orca drew them with `orca plugin shot`,
+from the panel's own `src/view.ts` and in Orca's dark theme.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
