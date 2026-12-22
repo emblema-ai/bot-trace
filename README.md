@@ -137,6 +137,45 @@ shows in the lists and on the graph but on no piece of work. Item numbers count 
 on one server is not item 41 on another. Each Orca's name comes from `orca environment list`; this
 Orca takes the name its servers' mail gives it, or "This Orca".
 
+## A report in numbers
+
+`tools/report.ts` counts how your bots work together and wait on you, in the last days and in as many
+days before them. It is a command for a terminal, run with [Bun](https://bun.sh) from a copy of this
+repository. The plugin does not run it, and its approval does not cover it.
+
+```sh
+bun tools/report.ts --days 7          # a short text
+bun tools/report.ts --days 7 --json   # everything, with each ask listed
+bun tools/report.ts --help            # night hours, servers to leave out, writing to files
+```
+
+| Part | What it counts |
+| --- | --- |
+| Who asks whom | questions and handoffs between two bots, apart, in each direction; the JSON lists each with date, type, subject and first reply |
+| Load per bot | what each bot received and sent, its share, and how long the first reply took |
+| Waits on you | from an item entering Needs you until your answer, by day and at night; waits a bot ended, waits you ended without an answer, and open ones are counted apart |
+| Items | opened, closed, open now, and open without a change for 7 days |
+| Stuck workers | how often, per kind, and how long until later mail shows the worker moved on |
+
+An ask, a wait or a stuck worker counts in the period it began in. Asks whose bot is not known, and a
+bot's mail with its own workers, are left out and counted apart. A first reply may only say "on it";
+Orca's automatic notices are not replies.
+
+It names the servers it read, the first day their mail covers, and every read that failed: a part
+that could not be read is marked incomplete or empty, never counted as zero.
+
+It only reads: the commands listed above except the two for new mail and Needs you, and these
+(`tools/history.ts`, `REPORT_COMMANDS`):
+
+| Command | Used for |
+| --- | --- |
+| `orca orchestration inbox --json --full --limit 100000` | the whole inbox |
+| `orca bot item list --all --json --limit 100 --bot <name>` | every item, closed ones too |
+| `orca bot item show --json <number>` | the history of the items that changed in the two periods |
+
+The report holds the names of your bots, subjects and item titles, but no text of a message or an
+item. Keep it out of any repository; `--out` refuses to write into one.
+
 ## Install
 
 ```sh
@@ -151,7 +190,7 @@ for more asks again.
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, store and panel view tests
+orca plugin test . --json      # model, CLI, worker, graph, store, panel view and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -159,7 +198,8 @@ npx tsc -p .                   # type-check
 The tests run on made-up data in `test/fixtures/sample.ts`: a paired server called "Build Box"
 with eight bots, and this Orca, which Build Box calls "Laptop", with three. `test/live-size.ts`
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
-tests check that every stored value stays under Orca's 256 KiB cap.
+tests check that every stored value stays under Orca's 256 KiB cap. `test/fixtures/report.ts` makes up
+the mail and items for the metrics report, with the expected answer beside each.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in

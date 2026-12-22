@@ -105,7 +105,7 @@ export class CliError extends Error {
 
 type Envelope = { ok?: boolean; result?: Record<string, unknown>; error?: { code?: string; message?: string } }
 
-function parse(text: string, label: string): Record<string, unknown> {
+export function parse(text: string, label: string): Record<string, unknown> {
   let envelope: Envelope
   try {
     envelope = JSON.parse(text) as Envelope

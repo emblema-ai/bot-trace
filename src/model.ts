@@ -65,6 +65,8 @@ export type Msg = {
   escalationKind: string | null
   outcome: string | null
   botFrom: string | null
+  /** Orca's own note that a bot read mail and ended its turn without a reply: not a reply. */
+  notice: boolean
   itemOwner: string | null
   high: boolean
   /** Escalations only: what the worker was doing, and the error, prompt or mail problem. */
@@ -250,7 +252,7 @@ export function clipLines(text: string, max: number): string {
   return tidy.length > max ? `${tidy.slice(0, max - 1)}…` : tidy
 }
 
-function parseTime(value: unknown): number {
+export function parseTime(value: unknown): number {
   const text = str(value)
   if (!text) return 0
   const iso = /[zZ]|[+-]\d\d:?\d\d$/.test(text) ? text : `${text.replace(' ', 'T')}Z`
@@ -321,6 +323,7 @@ export function normalizeMessage(raw: Obj, mac: string): Msg | null {
     escalationKind: null,
     outcome: str(p.outcome),
     botFrom: stripOn(str(botRequest.from) ?? str(botAnswer.from)),
+    notice: str(p.botRequestNotice) !== null,
     itemOwner: str(itemOwner.name),
     high: str(raw.priority) === 'high',
     task: null,
@@ -937,9 +940,24 @@ export function stuckReason(kind: StuckKind, detail: string | null, subject: str
 
 const LINK_TYPES = new Set(['handoff', 'question'])
 
-export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveWorkspace[] = []): Model {
+/** Every Orca's mail and who is who in it: `all` as each inbox has it, `msgs` one copy of each. */
+function readMail(hosts: HostData[]): { dir: Directory; all: Msg[]; msgs: Msg[] } {
   const dir = new Directory(hosts)
   const all: Msg[] = []
+  for (const host of hosts)
+    for (const raw of host.messages) {
+      const m = normalizeMessage(raw, host.mac)
+      if (m) all.push(m)
+    }
+  dir.learn(all)
+  // Mail from or to a worker's terminal handle belongs to that worker's dispatch.
+  for (const m of all) if (!m.dispatch) m.dispatch = dir.dispatchOfHandle(m.from, m.mac) ?? dir.dispatchOfHandle(m.to, m.mac)
+  dir.inferCoordinators(all)
+  dir.assignWorkerBots(all)
+  return { dir, all, msgs: dedupe(all, dir) }
+}
+
+export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveWorkspace[] = []): Model {
   const counts: Model['counts'] = { '24h': { all: {} }, '7d': { all: {} } }
   const bump = (bucket: Record<string, number>, type: string) => {
     bucket[type] = (bucket[type] ?? 0) + 1
@@ -951,19 +969,9 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
   for (const host of hosts) {
     counts['24h'][host.mac] = {}
     counts['7d'][host.mac] = {}
-    for (const raw of host.messages) {
-      const m = normalizeMessage(raw, host.mac)
-      if (!m) continue
-      all.push(m)
-      count(host.mac, m)
-    }
   }
-  dir.learn(all)
-  // Mail from or to a worker's terminal handle belongs to that worker's dispatch.
-  for (const m of all) if (!m.dispatch) m.dispatch = dir.dispatchOfHandle(m.from, m.mac) ?? dir.dispatchOfHandle(m.to, m.mac)
-  dir.inferCoordinators(all)
-  dir.assignWorkerBots(all)
-  const msgs = dedupe(all, dir)
+  const { dir, all, msgs } = readMail(hosts)
+  for (const m of all) count(m.mac, m)
   for (const m of msgs) count('all', m)
   const items = normalizeItems(hosts)
   const itemIndex = new Map(items.map((item) => [item.key, item]))
@@ -1111,6 +1119,86 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     bots: [...new Set([...botNames, ...botMac.keys()])].sort(),
     hosts: hosts.map((h) => ({ mac: h.mac, local: h.local, ok: h.errors.length === 0, messages: h.messages.length, errors: h.errors, fetchedAt: h.fetchedAt }))
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The whole mail, for the metrics report (tools/metrics.ts)
+
+/** One message with the bots at its two ends; null where Bot Trace cannot tell the bot. */
+export type BotMail = {
+  id: string
+  at: number
+  type: string
+  subject: string
+  thread: string | null
+  from: string | null
+  to: string | null
+  notice: boolean
+  /** Between a worker and the chat that runs it (a brief, a question, a report), so one bot's own
+   * work even when the worker sits in another bot's workspace. Orca marks mail to another bot. */
+  ownWork: boolean
+}
+
+/** One time a worker was stuck. `cleared`: later mail showed it moved on, at `clearedAt`. `ended`:
+ * its worker ended, nobody wrote when. `open`: nothing since says it moved on. */
+export type StuckSpell = { kind: StuckKind; since: number; end: 'cleared' | 'ended' | 'open'; clearedAt: number | null }
+
+export function mailHistory(hosts: HostData[]): { mail: BotMail[]; stuck: StuckSpell[] } {
+  const { dir, msgs } = readMail(hosts)
+  // A run's mailbox nobody is known to coordinate is the bot's that Orca names in its replies.
+  const byId = new Map(msgs.map((m) => [m.id, m]))
+  const answers = new Map<string, string>()
+  for (const m of msgs) {
+    const asked = m.thread ? byId.get(m.thread) : undefined
+    if (asked && m.botFrom && m.type === 'status' && m.from !== asked.from) answers.set(dir.lane(asked.to, asked.mac).id, m.botFrom)
+  }
+  const laneOf = (handle: string, mac: string) => {
+    const lane = dir.lane(handle, mac)
+    return lane.kind === 'run' ? { ...lane, bot: answers.get(lane.id) ?? null } : lane
+  }
+  const mail = msgs.map((m) => {
+    const from = laneOf(m.from, m.mac)
+    const to = laneOf(m.to, m.mac)
+    const ownWork = m.botFrom === null && (from.kind === 'worker' || to.kind === 'worker')
+    return { id: m.id, at: m.at, type: m.type, subject: m.subject, thread: m.thread, from: from.bot, to: to.bot, notice: m.notice, ownWork }
+  })
+  return { mail: mail.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), stuck: group(msgs).flatMap((trace) => stuckSpells(trace, dir)) }
+}
+
+/** Every time a worker was stuck in a trace, by the rule `analyze` uses for what is stuck now. */
+function stuckSpells(trace: Msg[], dir: Directory): StuckSpell[] {
+  const out: StuckSpell[] = []
+  const open = new Map<string, { at: Open; spell: StuckSpell }>()
+  const clear = (key: string, at: number) => {
+    const o = open.get(key)
+    if (!o) return
+    Object.assign(o.spell, { end: 'cleared', clearedAt: at })
+    open.delete(key)
+  }
+  for (const m of trace) {
+    const from = dir.lane(m.from, m.mac)
+    const to = dir.lane(m.to, m.mac)
+    for (const [key, o] of open) if (settles(m, from, to, o.at)) clear(key, m.at)
+    if (m.type !== 'escalation') continue
+    const key = m.dispatch ?? from.id
+    const kind = m.escalationKind as StuckKind
+    const at: Open = { kind, msg: m, lane: from, to }
+    const held = open.get(key)
+    // "Still on its usage limit" goes on; any other new trouble means the worker ran in between.
+    if (held && kind === 'usage-limit' && held.spell.kind === kind) {
+      held.at = at
+      continue
+    }
+    clear(key, m.at)
+    const spell: StuckSpell = { kind, since: m.at, end: 'open', clearedAt: null }
+    out.push(spell)
+    open.set(key, { at, spell })
+  }
+  for (const { at, spell } of open.values()) {
+    const state = dir.workerState(at.msg.dispatch)
+    if (state && ENDED.test(state)) spell.end = 'ended'
+  }
+  return out
 }
 
 /** Workers whose terminal is still running, by the bot they work for. */
