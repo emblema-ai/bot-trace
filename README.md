@@ -1,12 +1,28 @@
 # Bot Trace
 
-An [Orca](https://www.onorca.dev) plugin that shows the work between your Orca bots and their
-workers, on this Orca and on every paired Orca server it has saved. It answers three questions:
+An [Orca](https://www.onorca.dev) plugin that puts all your Orca bots on one graph: what they work
+on, who they work with, and which of them wait on you, on this Orca and on every paired Orca server
+it has saved.
 
-- **What waits on you?** Every item a bot put in **Needs you**, with its whole question.
-- **Which workers are stuck, and why?** A permission prompt, a usage limit, an error, a worker that
-  stopped without reporting, mail that did not arrive, or a worker that says it is blocked.
-- **Who has the ball?** For each piece of bot work, who was handed it last, and since when.
+## What it tells you at a glance
+
+1. **The whole picture.** Every bot is on one graph with You in the middle, and arrows show who hands
+   work to whom. Click a bot for its work, or an arrow for the messages behind it.
+2. **How your bots are spread over your devices.** A bot's colour is the device it lives on, so if
+   nearly all of them have one colour, that device carries most of your bots.
+3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and a dashed
+   arrow leads from the bot to You.
+4. **Which bots have work running.** Each green dot under a bot is one of its workers, live now.
+5. **Which bots are idle because of you.** An orange ring: the bot needs you and has no green dot, so
+   nothing of it runs until you answer. That is lost time, so answer these bots first.
+
+A green dot is a worker the bot started. A bot that is busy in its own chat, without a worker, has no
+green dot, but it does not get the orange ring either. A bot with a stuck worker keeps its red ring.
+
+It also says **which workers are stuck, and why** (a permission prompt, a usage limit, an error, a
+worker that stopped without reporting, mail that did not arrive, or a worker that says it is
+blocked), and **who has the ball**: for each piece of bot work, who was handed it last, and since
+when.
 
 It only reads. The one thing it does that is not a read is **Open item**, a button that asks Orca to
 show an item in its bot's Home tab. It uses no LLM, no API key and no network service: everything it
@@ -18,13 +34,20 @@ A sidebar panel, **Bot Trace**, with two tabs:
 
 - **Graph**: your bots as a ring around **You**. Arrows are handoffs and questions between bots
   (thicker for more); dashed arrows point at You for items in Needs you. Badges count those items,
-  a red ring marks a bot with a stuck worker, green dots are live workers. Click a bot for its items,
-  stuck and live workers and its work; click an arrow for the messages between two bots.
+  a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live workers. Click a bot for its items,
+  stuck and live workers and its work; click an arrow for the messages between two bots. A one-line
+  key sits above the graph; **Explain** opens what every mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 
-Click any piece of work to see it as a swimlane: one column per bot, chat or worker, one row per
-message, with who holds it now. Filters pick the server, the bot and the period.
+An item shows what it asks first: the first question in its text that lists answers, with those
+answers, or the bot's own one-line gist when there is none. The background and any further questions
+unfold in place, **Open item** takes you to the item in Orca to answer it, and **Trace** shows the
+messages behind it.
+
+Click any piece of work, or **Trace** on an item or a stuck worker, to see it as a swimlane: one
+column per bot, chat or worker, one row per message, with who holds it now. Filters pick the server,
+the bot and the period.
 
 A status bar item reads, for example, `Bots: 10 need you · 1 stuck`; pressing it reads everything
 again.
@@ -138,8 +161,8 @@ makes up two inboxes full at 3000 messages each, with long subjects in many scri
 tests check that every stored value stays under Orca's 256 KiB cap.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
-nine bots, five items in Needs you and one stuck worker. Orca drew them with `orca plugin shot`,
-from the panel's own `src/view.ts` and in Orca's dark theme.
+nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in
+a browser with the colours of Orca's dark theme.
 
 ## License
 

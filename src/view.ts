@@ -2,8 +2,9 @@
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
 import { buildGraph, edgeId, esc, graphSvg, layoutGraph, HOST_COLORS, YOU, type Graph, type Selection } from './graph'
-import { STUCK_LABEL, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
+import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { ListAnswer } from './protocol'
+import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
   ACTIVE,
   ALL,
@@ -32,7 +33,8 @@ export type UiState = {
   /** The trace open as a swimlane, if any. */
   trace: string | null
   showStatus: boolean
-  legend: boolean
+  /** The legend is open. Not named `legend`, as 0.6.0 stored that one open for everybody. */
+  explain: boolean
 }
 
 export const DEFAULT_UI: UiState = {
@@ -43,7 +45,7 @@ export const DEFAULT_UI: UiState = {
   selection: null,
   trace: null,
   showStatus: false,
-  legend: true
+  explain: false
 }
 
 /** A stored UI state, with anything missing or malformed set back to its default. */
@@ -59,7 +61,7 @@ export function normalizeUi(value: unknown): UiState {
       sel && (sel.kind === 'node' || sel.kind === 'edge') && typeof sel.id === 'string' ? { kind: sel.kind, id: sel.id } : null,
     trace: typeof v.trace === 'string' ? v.trace : null,
     showStatus: v.showStatus === true,
-    legend: v.legend !== false
+    explain: v.explain === true
   }
 }
 
@@ -69,16 +71,26 @@ export type OpenState =
   | { state: 'opened'; bot: string; number: number }
   | { state: 'failed'; error: string }
 
-/** What the item and trace lists need to draw Open item: the items by key, and what each press did. */
-export type OpenContext = { items: ReadonlyMap<string, NeedsYouItem>; states: Readonly<Record<string, OpenState>> }
-const NO_OPENS: OpenContext = { items: new Map(), states: {} }
+/**
+ * What the lists need besides their rows: the items by key and what each press of Open item did,
+ * and the cards folded open (by `foldKey`).
+ */
+export type OpenContext = {
+  items: ReadonlyMap<string, NeedsYouItem>
+  states: Readonly<Record<string, OpenState>>
+  folds: ReadonlySet<string>
+}
+const NO_OPENS: OpenContext = { items: new Map(), states: {}, folds: new Set() }
 
 /** Set by `renderApp` for the lists it draws; tests may pass a context to each list instead. */
 let current: OpenContext = NO_OPENS
 
-export function openContext(snap: Snapshot | null, states: Readonly<Record<string, OpenState>> = {}): OpenContext {
-  if (!snap) return { ...NO_OPENS, states }
-  return { items: new Map(snap.items.map((i) => [i.key, i])), states }
+export function openContext(
+  snap: Snapshot | null,
+  states: Readonly<Record<string, OpenState>> = {},
+  folds: ReadonlySet<string> = new Set()
+): OpenContext {
+  return { items: new Map((snap?.items ?? []).map((i) => [i.key, i])), states, folds }
 }
 
 export type ViewInput = {
@@ -95,6 +107,8 @@ export type ViewInput = {
   earlier?: number
   /** What Open item did for each item pressed. */
   opens?: Readonly<Record<string, OpenState>>
+  /** The cards folded open, by `foldKey`. */
+  folds?: ReadonlySet<string>
 }
 
 export const PERIOD_LABEL: Record<Window, string> = { '24h': 'the last 24 hours', '7d': 'the last 7 days' }
@@ -138,6 +152,11 @@ function attr(name: string, value: string): string {
   return ` ${name}="${esc(value)}"`
 }
 
+const ICONS = { open: 'M7 17 17 7M8 7h9v9', down: 'm6 9 6 6 6-6' }
+function icon(name: keyof typeof ICONS): string {
+  return `<svg class="icon ${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`
+}
+
 function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`
 }
@@ -151,11 +170,48 @@ function options(values: readonly string[], current: string, all: string, label 
     .join('')
 }
 
-export function renderLegend(open: boolean): string {
-  const rows = LEGEND.map(
-    (l) => `<div class="legend-row"><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span><span>${esc(l.text)}</span></div>`
-  ).join('')
-  return `<details class="legend" data-legend${open ? ' open' : ''}><summary>How Stuck, Waiting on you and Moving are decided</summary>${rows}</details>`
+const COLOR_NAMES = ['teal', 'blue', 'purple', 'orange']
+
+/** The Orcas with bots, each with its place in the graph's colours. */
+function colouredMacs(snap: Snapshot): { mac: string; index: number }[] {
+  return snap.macs.map((mac, index) => ({ mac, index })).filter((m) => m.index < HOST_COLORS && snap.botHomes.some((b) => b.mac === m.mac))
+}
+
+/** The graph's symbols, one row each. */
+function graphKey(snap: Snapshot, period: string): string {
+  const arrow = (cls: string) => `<svg class="key-arrow ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M1 5h21"/><path class="tip" d="M21 1l8 4-8 4z"/></svg>`
+  const macs = colouredMacs(snap)
+  const rows: [string, string][] = [
+    [arrow('mail'), `Handoffs and questions between bots in ${period}, thicker for more`],
+    [arrow('you'), 'Items a bot put in Needs you'],
+    ['<span class="key-badge">3</span>', 'How many items wait on you'],
+    ['<span class="key-ring"></span>', 'A worker of this bot is stuck'],
+    ['<span class="key-live"></span>', 'A live worker'],
+    ['<span class="key-ring idle"></span>', 'Idle: it needs you and nothing of it is running. Answer these bots first'],
+    ...(macs.length > 0
+      ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The bot's server: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${shortMacs([m.mac])}`).join(', ')}`] as [string, string]]
+      : [])
+  ]
+  return `<dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>`
+}
+
+/**
+ * The legend, closed until asked for. Over the graph its one line is a short key of the graph's
+ * symbols; elsewhere it only names what it explains.
+ */
+export function renderLegend(open: boolean, graph: { snap: Snapshot; period: string } | null = null): string {
+  const line = graph
+    ? colouredMacs(graph.snap).map((m) => `<span><i class="key-dot mac-${m.index}"></i>${esc(shortMacs([m.mac]))}</span>`).join('') +
+      '<span><i class="key-badge">3</i>needs you</span><span><i class="key-ring idle"></i>idle</span><span><i class="key-ring"></i>stuck</span><span><i class="key-live"></i>live</span>'
+    : '<span>What the states mean</span>'
+  const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
+  return (
+    `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
+    (graph ? `<h3>On the graph</h3>${graphKey(graph.snap, graph.period)}` : '') +
+    `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
+    (graph ? '<p class="muted">Click a bot for its items, workers and traces, or an arrow for the messages between two bots.</p>' : '') +
+    '</div></details>'
+  )
 }
 
 function renderHeader(v: ViewInput, snap: Snapshot | null): string {
@@ -177,9 +233,9 @@ function renderHeader(v: ViewInput, snap: Snapshot | null): string {
   if (snap && !ui.trace) {
     out.push(
       '<div class="filters">' +
-        (snap.macs.length > 1 ? `<label>Server <select data-filter="mac">${options(snap.macs, ui.mac, 'Every server')}</select></label>` : '') +
-        `<label>Bot <select data-filter="bot">${options(snap.bots, ui.bot, 'Every bot')}</select></label>` +
-        `<label>Period <select data-filter="window"><option value="24h"${ui.window === '24h' ? ' selected' : ''}>24 hours</option><option value="7d"${ui.window === '7d' ? ' selected' : ''}>7 days</option></select></label>` +
+        (snap.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(snap.macs, ui.mac, 'Every server')}</select>` : '') +
+        `<select data-filter="bot" aria-label="Bot" title="Bot">${options(snap.bots, ui.bot, 'Every bot')}</select>` +
+        `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${ui.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${ui.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
         '</div>'
     )
     for (const h of snap.hosts.filter((h) => !h.ok))
@@ -189,8 +245,8 @@ function renderHeader(v: ViewInput, snap: Snapshot | null): string {
     const moving = filterTraces(snap.traces, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now)).length
     out.push(
       '<div class="chips">' +
-        `<span class="chip s-waiting">${waiting} waiting on you</span>` +
-        `<span class="chip s-stuck">${stuck} stuck</span>` +
+        `<button class="chip s-waiting" data-jump="waiting" title="Go to the items waiting on you">${waiting} waiting on you</button>` +
+        `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${stuck} stuck</button>` +
         `<span class="chip s-moving">${moving} moving</span>` +
         '</div>'
     )
@@ -203,27 +259,69 @@ function renderHeader(v: ViewInput, snap: Snapshot | null): string {
 // ---------------------------------------------------------------------------------------------
 // Stuck, Waiting on you, traces
 
-export function renderStuckList(rows: readonly StuckItem[], now: number): string {
+/** Names a card that folds open, in the panel's memory of which are open. */
+export function foldKey(row: NeedsYouItem | StuckItem): string {
+  return 'number' in row ? `item ${row.key}` : `stuck ${row.mac} ${row.lane} ${row.since}`
+}
+
+function foldButton(key: string, label: string, open: boolean): string {
+  return `<button class="quiet" data-action="fold"${attr('data-key', key)} aria-expanded="${open}">${esc(open ? 'Show less' : label)}${icon('down')}</button>`
+}
+
+function traceButton(id: string | undefined | null): string {
+  return id ? `<button class="quiet"${attr('data-trace', id)} title="Show the messages behind this">Trace</button>` : ''
+}
+
+/** What a card folds away: its button (with Trace beside it), and the text once it is open. */
+function fold(key: string, label: string, html: string, trace: string | undefined | null, ctx: OpenContext): string {
+  const open = html !== '' && ctx.folds.has(key)
+  const buttons = (html ? foldButton(key, label, open) : '') + traceButton(trace)
+  return (buttons ? `<div class="card-tools">${buttons}</div>` : '') + (open ? `<div class="card-more">${html}</div>` : '')
+}
+
+export function renderStuckList(rows: readonly StuckItem[], now: number, ctx: OpenContext = current): string {
   if (rows.length === 0) return '<p class="muted">No worker is stuck.</p>'
   return (
-    '<ul class="list stuck-list">' +
+    '<ul class="cards stuck-list">' +
     rows
       .map((s) => {
-        const who = [s.laneLabel, s.bot ?? 'bot unknown', shortMacs([s.mac])].join(' · ')
-        const when = `since ${hhmm(s.since, now)} UTC (${span(now - s.since)})${s.until ? ` · the limit lifts ${hhmm(s.until, now)} UTC` : ''}${s.live ? ' · Orca shows the prompt now' : ''}`
-        const open = s.traceId ? `${attr('data-trace', s.traceId)} tabindex="0" role="button"` : ''
+        const notes = [s.until ? `the limit lifts ${hhmm(s.until, now)} UTC` : '', s.live ? 'Orca shows the prompt now' : ''].filter(Boolean).join(' · ')
+        // A stopped worker's reason only spells out the label; every other one says what to act on.
+        const spelledOut = s.kind === 'stopped'
+        const details = (spelledOut ? `<p>${esc(s.reason)}</p>` : '') + `<p class="meta">${esc(`${s.laneLabel} · since ${hhmm(s.since, now)} UTC`)}</p>`
         return (
-          `<li class="stuck-item${s.traceId ? ' link' : ''}"${open}${attr('title', STUCK_LABEL[s.kind])}>` +
-          `<div class="stuck-who">${esc(who)}</div>` +
-          `<div class="stuck-reason">${esc(s.reason)}</div>` +
-          `<div class="meta">${esc(when)}</div>` +
-          (s.task ? `<div class="meta">Task: ${esc(s.task)}</div>` : '') +
-          '</li>'
+          '<li class="card stuck-item"><div class="card-in">' +
+          `<div class="card-meta"><span>${esc([s.bot ?? 'bot unknown', shortMacs([s.mac])].join(' · '))}</span><span class="age">${esc(span(now - s.since))}</span></div>` +
+          `<p class="card-head">${esc(STUCK_LABEL[s.kind])}</p>` +
+          (spelledOut ? '' : `<p class="stuck-reason">${esc(s.reason)}</p>`) +
+          (notes ? `<p class="meta">${esc(notes)}</p>` : '') +
+          (s.task ? `<p class="stuck-task">${esc(s.task)}</p>` : '') +
+          fold(foldKey(s), 'Details', details, s.traceId, ctx) +
+          '</div></li>'
         )
       })
       .join('') +
     '</ul>'
   )
+}
+
+/** The Open item button and what its last press did, or null when the bot's id is not known. */
+function openButton(i: NeedsYouItem, opens: OpenContext, label: string, cls: string): { button: string; note: string } | null {
+  if (!i.botId) return null
+  const s = opens.states[i.key]
+  const opening = s?.state === 'opening'
+  const title = `Open ${i.bot}'s item ${i.number} in Orca`
+  return {
+    button:
+      `<button class="open-item ${cls}" data-action="open-item"${attr('data-key', i.key)}${attr('title', title)}${opening ? ' disabled' : ''}>` +
+      `${esc(opening ? 'Opening…' : label)}${icon('open')}</button>`,
+    note:
+      s?.state === 'failed'
+        ? `<span class="chat-error">${esc(`Could not open the item: ${s.error}`)}</span>`
+        : s?.state === 'opened'
+          ? `<span class="meta">${esc(`Opened item ${s.number} of ${s.bot}.`)}</span>`
+          : ''
+  }
 }
 
 /**
@@ -231,46 +329,69 @@ export function renderStuckList(rows: readonly StuckItem[], now: number): string
  * activity), on whichever Orca the bot lives. Every item whose bot id Bot Trace knows has it.
  */
 export function itemControl(i: NeedsYouItem, opens: OpenContext = current, label = 'Open item'): string {
-  if (!i.botId) return ''
-  const s = opens.states[i.key]
-  const opening = s?.state === 'opening'
-  const title = `Open ${i.bot}'s item ${i.number} in Orca`
-  const button =
-    `<button class="btn small" data-action="open-item"${attr('data-key', i.key)}${attr('title', title)}${opening ? ' disabled' : ''}>` +
-    `${esc(opening ? 'Opening…' : label)}</button>`
-  const after =
-    s?.state === 'failed'
-      ? `<span class="chat-error">${esc(`Could not open the item: ${s.error}`)}</span>`
-      : s?.state === 'opened'
-        ? `<span class="meta">${esc(`Opened item ${s.number} of ${s.bot}.`)}</span>`
-        : ''
-  return `<div class="chat-row">${button}${after}</div>`
+  const open = openButton(i, opens, label, 'inline')
+  return open ? `<div class="chat-row">${open.button}${open.note}</div>` : ''
+}
+
+/** The longest summary a card shows of an item that asks nothing it can pick out. */
+const SUMMARY_MAX = 240
+
+/**
+ * What the item needs from you, first: its question with the answers to pick from, or the bot's
+ * own one-line gist when no question stands out. The rest folds away under `label`.
+ */
+function itemQuestion(i: NeedsYouItem): { html: string; label: string; more: string } {
+  const text = i.question ?? ''
+  const { asks, rest } = splitQuestion(text)
+  if (asks.length === 0) {
+    const gist = i.ask ?? clip(plainText(text), SUMMARY_MAX)
+    return {
+      html: gist ? `<p class="card-gist">${inlineHtml(gist)}</p>` : '',
+      label: 'Full text',
+      more: text && plainText(text) !== plainText(gist) ? textHtml(text) : ''
+    }
+  }
+  const [first, ...others] = asks
+  // A question with no answers listed stays in the rest: count it, so it is not missed.
+  const restLines = rest.split('\n').filter((l) => l.trim())
+  const open = restLines.filter((l) => plainText(l).endsWith('?')).length
+  const hidden = others.length + open
+  return {
+    html: `<p class="card-head">${esc(first.question)}</p><ul class="options">${first.options.map(optionHtml).join('')}</ul>`,
+    label: [restLines.length > open ? 'Background' : '', hidden > 0 ? plural(hidden, 'more question') : ''].filter(Boolean).join(' and '),
+    more:
+      (rest ? textHtml(rest) : '') +
+      others.map((a) => `<p class="more-ask">${esc(a.question)}</p><ul class="options">${a.options.map(optionHtml).join('')}</ul>`).join('')
+  }
 }
 
 export function renderItemList(items: readonly NeedsYouItem[], now: number, showBot = true, opens: OpenContext = current): string {
   if (items.length === 0) return '<p class="muted">Nothing waits on you.</p>'
   return (
-    '<ul class="list item-list">' +
+    '<ul class="cards item-list">' +
     [...items]
       .sort((a, b) => a.since - b.since)
       .map((i) => {
-        const open = i.traceIds[0] ? `${attr('data-trace', i.traceIds[0])} tabindex="0" role="button"` : ''
         const meta = [
           showBot ? i.bot : '',
           shortMacs([i.mac]),
-          `waiting ${span(now - i.since)}`,
-          i.chat?.title ? `chat "${i.chat.title}"` : '',
+          // The Home chat is where items usually live; only another chat is worth naming.
+          i.chat?.title && i.chat.title !== 'Home' ? `chat "${i.chat.title}"` : '',
           i.snoozedUntil && i.snoozedUntil > now ? `snoozed until ${hhmm(i.snoozedUntil, now)} UTC` : ''
         ]
           .filter(Boolean)
           .join(' · ')
+        const question = itemQuestion(i)
+        const open = openButton(i, opens, 'Open item', 'foot')
+        const age = span(now - i.since)
         return (
-          `<li class="item${open ? ' link' : ''}"${open}>` +
-          `<div><span class="item-num">#${i.number}</span> <span class="item-title">${esc(i.title)}</span></div>` +
-          `<div class="meta">${esc(meta)}</div>` +
-          (i.question ? `<div class="question">${esc(i.question)}</div>` : i.ask ? `<div class="ask">${esc(i.ask)}</div>` : '') +
-          itemControl(i, opens) +
-          '</li>'
+          '<li class="card item"><div class="card-in">' +
+          `<div class="card-meta"><span class="item-num">#${i.number}</span><span>${esc(meta)}</span><span class="age"${attr('title', `Waiting ${age}`)}>${esc(age)}</span></div>` +
+          `<p class="item-title">${esc(i.title)}</p>` +
+          question.html +
+          fold(foldKey(i), question.label, question.more, i.traceIds[0], opens) +
+          (open?.note ? `<p class="card-note">${open.note}</p>` : '') +
+          `</div>${open?.button ?? ''}</li>`
         )
       })
       .join('') +
@@ -278,13 +399,14 @@ export function renderItemList(items: readonly NeedsYouItem[], now: number, show
   )
 }
 
-/** "Docs Bot 3 · Release Desk 2": the Needs you count of each bot; a click picks the bot. */
-export function renderBotCounts(items: readonly NeedsYouItem[]): string {
+/** "Docs Bot 3 · Release Desk 2": the Needs you count of each bot; a click picks the bot, or
+ * every bot again when it is the one picked. */
+export function renderBotCounts(items: readonly NeedsYouItem[], picked: string = ALL): string {
   const rows = itemsByBot(items)
   if (rows.length === 0) return ''
   return (
     '<div class="bot-counts">' +
-    rows.map((r) => `<button class="count-chip"${attr('data-bot', r.bot)} title="${esc(`${r.bot} on ${r.mac}`)}">${esc(r.bot)} <b>${r.count}</b></button>`).join('') +
+    rows.map((r) => `<button class="count-chip"${attr('data-bot', r.bot)} aria-pressed="${r.bot === picked}" title="${esc(`${r.bot} on ${r.mac}`)}">${esc(r.bot)} <b>${r.count}</b></button>`).join('') +
     '</div>'
   )
 }
@@ -322,31 +444,26 @@ function section(title: string, body: string, cls = ''): string {
   return `<section class="block ${cls}"><h2>${esc(title)}</h2>${body}</section>`
 }
 
+/** A list the counts at the top jump to: "Stuck 2". */
+function countedSection(name: 'stuck' | 'waiting', count: number, body: string, note = ''): string {
+  return (
+    `<section class="block ${name}" data-section="${name}"><div class="block-head"><h2>${esc(STATE_LABEL[name])} <span class="n">${count}</span></h2>` +
+    `${note ? `<span class="muted">${esc(note)}</span>` : ''}</div>${body}</section>`
+  )
+}
+
 function waitingSection(snap: Snapshot, f: Filters, now: number): string {
   const items = filterItems(snap.items, f)
-  return section(`Waiting on you (${items.length})`, renderBotCounts(items) + renderItemList(items, now), 'waiting')
+  return countedSection('waiting', items.length, renderBotCounts(items, f.bot) + renderItemList(items, now), items.length > 1 ? 'longest wait first' : '')
 }
 
 function stuckSection(snap: Snapshot, f: Filters, now: number): string {
   const rows = filterStuck(snap.stuck, snap.traces, f, now)
-  return section(`Stuck (${rows.length})`, renderStuckList(rows, now), rows.length > 0 ? 'stuck' : '')
+  return countedSection('stuck', rows.length, renderStuckList(rows, now))
 }
 
 // ---------------------------------------------------------------------------------------------
 // The graph tab
-
-function graphKey(snap: Snapshot, period: string): string {
-  const macs = snap.macs
-    .slice(0, HOST_COLORS)
-    .map((m, i) => `<span class="key-dot mac-${i}"></span>${esc(shortMacs([m]))}`)
-    .join(' ')
-  return (
-    '<p class="key">' +
-    `Arrows: handoffs and questions between bots in ${esc(period)}, thicker for more. Dashed: items a bot put in Needs you. ` +
-    '<span class="key-badge">3</span> Needs you count · <span class="key-ring"></span> stuck worker · <span class="key-live"></span> live worker · ' +
-    `${macs}</p>`
-  )
-}
 
 function linkRows(graph: Graph, a: string, b: string, now: number): string {
   const rows = graph.links.filter((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a)).reverse()
@@ -396,6 +513,7 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   const live = node.live.length > 0 ? `<ul class="list plain">${node.live.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '<p class="muted">No live worker.</p>'
   return (
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${close}</div>` +
+    (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
     `<h3>Live workers (${node.live.length})</h3>${live}` +
@@ -411,12 +529,10 @@ export function renderGraphTab(snap: Snapshot, ui: UiState, now: number, width: 
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
   const svg = graphSvg(graph, layout, { selection, macs: snap.macs, period: PERIOD_LABEL[ui.window] })
   const pick = selectionPanel(graph, snap, { ...ui, selection }, now)
-  const hint = '<p class="muted hint">Click a bot to see its items, stuck workers and traces; click an arrow to see the messages between two bots.</p>'
   return (
+    renderLegend(ui.explain, { snap, period: PERIOD_LABEL[ui.window] }) +
     `<div class="graph-wrap">${svg}</div>` +
-    graphKey(snap, PERIOD_LABEL[ui.window]) +
-    renderLegend(ui.legend) +
-    (pick || hint + stuckSection(snap, f, now) + waitingSection(snap, f, now))
+    (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
 }
 
@@ -438,7 +554,7 @@ export function renderBallTab(snap: Snapshot, ui: UiState, now: number): string 
     .map(([type, n]) => `<div class="kv"><span>${esc(TYPE_LABEL[type] ?? type)}</span><b>${n}</b></div>`)
     .join('')
   return (
-    renderLegend(ui.legend) +
+    renderLegend(ui.explain) +
     stuckSection(snap, f, now) +
     waitingSection(snap, f, now) +
     section(`Who has the ball (${active.length})`, renderTraceRows(active, now)) +
@@ -521,8 +637,9 @@ export function renderTrace(d: TraceDetail | null | undefined, snap: Snapshot | 
   const back = '<button class="btn ghost" data-action="back">← Back</button>'
   if (d === undefined) return `${back}<p class="muted">Loading the trace…</p>`
   if (d === null) return `${back}<p class="muted">This trace is gone: Orca no longer keeps its mail.</p>`
-  const stuck = (snap?.stuck ?? []).filter((s) => s.traceId === d.id)
-  const items = (snap?.items ?? []).filter((i) => d.items.includes(i.key))
+  // Their cards offer no Trace link back to the trace that is already open.
+  const stuck = (snap?.stuck ?? []).filter((s) => s.traceId === d.id).map((s) => ({ ...s, traceId: null }))
+  const items = (snap?.items ?? []).filter((i) => d.items.includes(i.key)).map((i) => ({ ...i, traceIds: i.traceIds.filter((id) => id !== d.id) }))
   const kv = [
     ['Has the ball', d.holderLabel],
     ['Since', `${hhmm(d.heldSince, now)} UTC`],
@@ -552,7 +669,7 @@ export function renderApp(input: ViewInput): string {
   // A server the list no longer has (turned off in the settings, or unpaired) filters nothing.
   const gone = snap !== null && input.ui.mac !== ALL && !snap.macs.includes(input.ui.mac)
   const v: ViewInput = gone ? { ...input, ui: { ...input.ui, mac: ALL } } : input
-  current = openContext(snap, v.opens)
+  current = openContext(snap, v.opens, v.folds)
   try {
     const head = renderHeader(v, snap)
     let body: string
@@ -576,7 +693,11 @@ export { YOU, edgeId }
 export const PANEL_CSS = `
 :root { color-scheme: light dark; }
 body { margin: 0; font: 13px/1.45 var(--orca-font-sans, system-ui, sans-serif); color: var(--orca-foreground); background: var(--orca-background); }
-.bt { padding: 10px 12px 28px; }
+.bt { padding: 10px 12px 28px; --bt-amber: color-mix(in srgb, #d97706 78%, var(--orca-foreground)); --bt-red: color-mix(in srgb, #ef4444 78%, var(--orca-foreground)); --bt-line: color-mix(in srgb, var(--orca-foreground) 13%, transparent); --bt-raise: color-mix(in srgb, var(--orca-foreground) 4%, var(--orca-background)); }
+.bt button:focus-visible, .bt select:focus-visible, .bt summary:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
+.icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.icon.down { transition: transform .15s; }
+[aria-expanded="true"] > .icon.down, details[open] > summary .icon.down { transform: rotate(180deg); }
 h1 { font-size: 15px; margin: 0; }
 h2 { font-size: 13px; margin: 0 0 6px; }
 h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); font-weight: 600; }
@@ -590,43 +711,93 @@ h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); f
 .tabs { display: flex; gap: 2px; margin: 10px 0 8px; border-bottom: 1px solid var(--orca-border); }
 .tab { font: inherit; font-weight: 600; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
 .tab[aria-selected="true"] { color: var(--orca-foreground); border-bottom-color: var(--orca-primary); }
-.filters { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--orca-muted-foreground); }
-.filters select { font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius, 6px); padding: 2px 4px; max-width: 170px; }
+.filters { display: flex; gap: 6px; font-size: 12px; }
+.filters select { font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius, 6px); padding: 2px 4px; flex: 1 1 0; min-width: 0; height: 26px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .chip, .state { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--orca-muted); color: var(--orca-foreground); white-space: nowrap; }
+button.chip { font-family: inherit; line-height: inherit; border: 0; cursor: pointer; }
+button.chip:hover { filter: brightness(1.2); }
 .s-stuck { background: color-mix(in srgb, #ef4444 22%, transparent); color: #ef4444; }
 .s-waiting { background: color-mix(in srgb, #f59e0b 24%, transparent); color: #d97706; }
 .s-moving { background: color-mix(in srgb, #3b82f6 20%, transparent); color: #3b82f6; }
 .s-done { background: color-mix(in srgb, #22c55e 20%, transparent); color: #16a34a; }
 .s-quiet { background: var(--orca-muted); color: var(--orca-muted-foreground); }
-.legend { font-size: 12px; border: 1px solid var(--orca-border); border-radius: var(--orca-radius, 6px); padding: 4px 8px; margin: 8px 0; }
-.legend summary { cursor: pointer; color: var(--orca-muted-foreground); }
-.legend-row { display: grid; grid-template-columns: 104px 1fr; gap: 6px; margin: 6px 0; align-items: start; }
-.legend-row .state { justify-self: start; }
+.legend { font-size: 12px; margin: 4px 0; }
+.legend summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 5px 0; list-style: none; cursor: pointer; font-size: 11.5px; color: var(--orca-muted-foreground); }
+.legend summary::-webkit-details-marker { display: none; }
+.legend summary > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend summary i { font-style: normal; }
+.legend .more { margin-left: auto; color: var(--orca-foreground); text-decoration: underline; text-decoration-color: var(--bt-line); text-underline-offset: 3px; }
+.legend summary:hover .more { text-decoration-color: currentColor; }
+.legend-body { border: 1px solid var(--bt-line); border-radius: var(--orca-radius, 6px); padding: 12px; margin: 2px 0 8px; }
+.legend-body h3 { margin: 0 0 8px; }
+.legend-body dl { display: grid; gap: 7px 10px; align-items: center; margin: 0 0 14px; }
+.legend-body dt, .legend-body dd { margin: 0; }
+.legend-body > :last-child { margin-bottom: 0; }
+.key { grid-template-columns: 34px 1fr; }
+.key dt { display: flex; justify-content: center; gap: 3px; }
+.states { grid-template-columns: auto 1fr; }
+.states dt { align-self: start; }
+.key-arrow .line { fill: none; stroke: color-mix(in srgb, var(--orca-foreground) 55%, transparent); stroke-width: 2.5; }
+.key-arrow .tip { fill: color-mix(in srgb, var(--orca-foreground) 70%, transparent); }
+.key-arrow.you .line { stroke: #f59e0b; stroke-width: 1.75; stroke-dasharray: 5 3; }
+.key-arrow.you .tip { fill: #f59e0b; }
 .callout { font-size: 12px; border-radius: var(--orca-radius, 6px); padding: 6px 8px; margin: 6px 0; }
 .callout.warn { background: color-mix(in srgb, #f59e0b 14%, transparent); }
 .callout.danger { background: color-mix(in srgb, #ef4444 14%, transparent); }
 .block { margin: 14px 0; }
 details.block > summary { cursor: pointer; font-weight: 600; }
-.block.stuck > h2 { color: #ef4444; }
-.block.waiting > h2 { color: #d97706; }
+.block.stuck > h2, .stuck .n { color: var(--bt-red); }
+.block.waiting > h2, .waiting .n { color: var(--bt-amber); }
+.block-head { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 8px; }
+.block-head h2 { font-size: 14px; margin: 0; }
+.block-head .muted { margin-left: auto; font-size: 11.5px; }
 .list { list-style: none; margin: 0; padding: 0; }
 .list > li { padding: 6px 0; border-bottom: 1px solid var(--orca-border); }
 .list.plain > li { padding: 2px 0; border: 0; }
 .link { cursor: pointer; }
 .link:hover, .link:focus-visible { background: var(--orca-accent); outline: none; }
-.stuck-who { font-weight: 600; font-size: 12px; }
-.stuck-reason { margin: 1px 0 2px; color: color-mix(in srgb, #ef4444 75%, var(--orca-foreground)); }
-.item-num { font-weight: 700; color: #d97706; }
-.item-title, .trace-label { font-weight: 600; }
-.ask { font-size: 12px; margin-top: 2px; }
-.question { font-size: 12px; margin-top: 4px; padding: 2px 0 2px 8px; border-left: 2px solid var(--orca-border); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14em; overflow-y: auto; }
-.chat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; }
-.btn.small { font-size: 11px; padding: 1px 8px; }
-.chat-error { font-size: 12px; color: #ef4444; }
-.bot-counts { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 6px; }
+.cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.card { border: 1px solid var(--bt-line); border-radius: 12px; overflow: hidden; background: var(--bt-raise); overflow-wrap: anywhere; }
+.card-in { padding: 11px 12px 10px; }
+.card p { margin: 0 0 6px; }
+.card-meta { display: flex; gap: 6px; font-size: 12px; color: var(--orca-muted-foreground); margin-bottom: 2px; }
+.card-meta .age { margin-left: auto; white-space: nowrap; }
+.card .card-head { font-size: 14px; line-height: 1.38; font-weight: 600; text-wrap: pretty; }
+.stuck-item .card-head { color: var(--bt-red); margin-bottom: 3px; }
+.stuck-reason, .stuck-task { font-size: 12.5px; }
+.item-num { font-weight: 700; color: var(--bt-amber); }
+.card .item-title { font-size: 12.5px; color: var(--orca-muted-foreground); margin-bottom: 8px; }
+.trace-label { font-weight: 600; }
+.options { margin: 0 0 6px; padding-left: 17px; font-size: 12.5px; }
+.options li { margin: 3px 0; }
+.options .why { color: var(--orca-muted-foreground); }
+.tag { font-size: 10.5px; font-weight: 600; border-radius: 4px; padding: 0 5px; white-space: nowrap; background: color-mix(in srgb, #22c55e 18%, transparent); color: color-mix(in srgb, #22c55e 60%, var(--orca-foreground)); }
+.card-tools { display: flex; gap: 2px; margin-left: -6px; }
+.quiet { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
+.quiet:hover { background: var(--orca-accent); color: var(--orca-foreground); }
+.card-more { font-size: 12.5px; border-top: 1px solid var(--bt-line); padding-top: 9px; margin-top: 6px; }
+.card-more .more-ask { font-weight: 600; margin-top: 10px; }
+.text p, .text ul { margin: 0 0 8px; }
+.text ul { padding-left: 17px; }
+.text li { margin: 2px 0; }
+.text .ref, .card-gist .ref { font-weight: 600; border-bottom: 1px dotted currentColor; }
+.text code, .options code, .card-gist code { font: 11.5px var(--orca-font-mono, ui-monospace, Menlo, monospace); background: var(--orca-muted); border-radius: 4px; padding: 0 4px; }
+.card .card-note { margin: 6px 0 0; }
+.open-item { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-weight: 600; border: 1px solid var(--bt-line); background: var(--orca-secondary); color: var(--orca-secondary-foreground); cursor: pointer; }
+.open-item:hover:not(:disabled) { background: var(--orca-primary); color: var(--orca-primary-foreground, var(--orca-background)); }
+.open-item:disabled { opacity: .6; cursor: default; }
+.open-item.foot { display: flex; width: 100%; height: 36px; border-width: 1px 0 0; }
+.bt .open-item.foot:focus-visible { outline-offset: -3px; }
+.open-item.inline { font-size: 12px; height: 26px; padding: 0 10px; border-radius: var(--orca-radius, 6px); }
+.chat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
+.chat-error { font-size: 12px; color: var(--bt-red); }
+.bot-counts { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 10px; }
 .count-chip { font: inherit; font-size: 11px; border: 1px solid var(--orca-border); border-radius: 999px; padding: 1px 8px; background: transparent; color: var(--orca-foreground); cursor: pointer; }
-.count-chip b { color: #d97706; }
+.count-chip:hover { background: var(--orca-accent); }
+.count-chip b { color: var(--bt-amber); }
+.count-chip[aria-pressed="true"] { background: var(--orca-foreground); color: var(--orca-background); }
+.count-chip[aria-pressed="true"] b { color: inherit; }
 .kvs { margin: 8px 0; }
 .kv { display: grid; grid-template-columns: 96px 1fr; gap: 6px; font-size: 12px; padding: 2px 0; }
 .kv > span { color: var(--orca-muted-foreground); }
@@ -635,14 +806,14 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .pick-head { display: flex; align-items: center; gap: 8px; }
 .pick-head h2 { margin: 0; flex: 0 1 auto; }
 .pick-head .muted { flex: 1; font-size: 12px; }
+.idle-note { margin: 6px 0 0; font-weight: 600; color: var(--bt-amber); }
 .pick { border-top: 2px solid var(--orca-primary); padding-top: 8px; }
-.hint { font-size: 12px; }
 .graph-wrap { overflow-x: auto; margin: 0 -12px; }
-.key { font-size: 11px; color: var(--orca-muted-foreground); margin: 4px 0 0; }
 .key-badge { display: inline-block; min-width: 14px; height: 14px; line-height: 14px; border-radius: 7px; background: #f59e0b; color: #1f1300; font-weight: 700; text-align: center; font-size: 10px; }
 .key-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #ef4444; vertical-align: -1px; }
+.key-ring.idle { border-color: #f59e0b; }
 .key-live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; vertical-align: 1px; }
-.key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin: 0 2px 0 6px; vertical-align: -1px; }
+.key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: -1px; }
 .key-dot.mac-0, .bt-graph .mac-0 .node-dot { background: #14b8a6; fill: #14b8a6; }
 .key-dot.mac-1, .bt-graph .mac-1 .node-dot { background: #3b82f6; fill: #3b82f6; }
 .key-dot.mac-2, .bt-graph .mac-2 .node-dot { background: #a855f7; fill: #a855f7; }
@@ -659,12 +830,13 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .bt-graph .node:focus-visible { outline: none; }
 .bt-graph .node:focus-visible .node-dot { stroke: var(--orca-ring); stroke-width: 3; }
 .bt-graph .stuck-ring { fill: none; stroke: #ef4444; stroke-width: 3; }
+.bt-graph .idle-ring { fill: none; stroke: #f59e0b; stroke-width: 2.5; }
 .bt-graph .badge { fill: #f59e0b; stroke: var(--orca-background); stroke-width: 1.5; }
 .bt-graph .badge-count { fill: #1f1300; font-size: 10px; font-weight: 700; text-anchor: middle; pointer-events: none; }
 .bt-graph .live-dot { fill: #22c55e; }
 .bt-graph .live-more { fill: #22c55e; font-size: 9px; }
 .bt-graph .outside { opacity: .55; }
-.bt-graph .idle { opacity: .45; }
+.bt-graph .quiet { opacity: .45; }
 .bt-graph .dim { opacity: .15; }
 .bt-graph .edge { cursor: pointer; }
 .bt-graph .edge-line { fill: none; stroke: color-mix(in srgb, var(--orca-foreground) 38%, transparent); }
@@ -702,4 +874,5 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .ev-subject.t-handoff, .ev-subject.t-question, .ev-subject.t-worker_done, .ev-subject.t-merge_ready { color: var(--orca-foreground); }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
+@media (prefers-reduced-motion: reduce) { .icon.down { transition: none; } }
 `

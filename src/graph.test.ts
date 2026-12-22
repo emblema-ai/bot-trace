@@ -88,6 +88,7 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
     items: [item('Release Desk', 41), item('Release Desk', 44), item('Test Bench', 55)],
     botHomes,
     liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ bot: 'App Builder', mac: 'Build Box', label: `Worker ${i}`, state: 'ready' })),
+    workingBots: [],
     links,
     counts: { '24h': { all: {} }, '7d': { all: {} } },
     macs: ['Laptop', 'Build Box'],
@@ -168,6 +169,31 @@ test('the SVG draws badges, red rings, live dots and arrows that grow with the c
   assert.match(svg, /<title>Release Desk → You: 2 items in Needs you<\/title>/)
 })
 
+test('a bot that needs you with nothing running is idle: an amber ring, unless its ring is red', () => {
+  const { snap: s, now } = bigSnapshot()
+  const all = { mac: 'all', bot: 'all', window: '24h' } as const
+  const idle = (snap: Snapshot) => buildGraph(snap, all, now).nodes.filter((n) => n.idle).map((n) => n.id)
+  const draw = (snap: Snapshot) => {
+    const g = buildGraph(snap, all, now)
+    return graphSvg(g, layoutGraph(g, 380, snap.macs), { macs: snap.macs })
+  }
+  assert.deepEqual(idle(s), ['Release Desk', 'Test Bench'])
+  const svg = draw(s)
+  // Test Bench has a stuck worker, so its one ring stays red.
+  assert.equal(svg.match(/class="idle-ring"/g)?.length, 1)
+  assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
+  assert.match(svg, /data-node="Release Desk"[^>]*aria-label="Release Desk: [^"]*idle until you answer/)
+  // A live worker, or a chat at work without one, means it is not idle.
+  const worker = { bot: 'Release Desk', mac: 'Build Box', label: 'Worker 9', state: 'ready' }
+  assert.deepEqual(idle({ ...s, liveWorkers: [...s.liveWorkers, worker] }), ['Test Bench'])
+  assert.deepEqual(idle({ ...s, workingBots: ['Release Desk'] }), ['Test Bench'])
+  assert.ok(!draw({ ...s, workingBots: ['Release Desk'] }).includes('idle-ring'))
+  // A server that was not fully read may hide a chat at work: no bot on it is called idle.
+  const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now }
+  assert.deepEqual(idle({ ...s, hosts: [host] }), [])
+  assert.deepEqual(idle({ ...s, hosts: [{ ...host, ok: true, errors: [] }] }), ['Release Desk', 'Test Bench'])
+})
+
 test('an arrow starts and ends at the rims of its nodes, and its reverse bends the other way', () => {
   const a = { id: 'a', x: 0, y: 0, r: 13, side: 'left' as const, lines: ['a'] }
   const b = { id: 'b', x: 200, y: 0, r: 13, side: 'right' as const, lines: ['b'] }
@@ -186,7 +212,7 @@ test('selecting a bot dims the rest; selecting an arrow lights both directions',
   const layout = layoutGraph(g, 380, s.macs)
   const node = graphSvg(g, layout, { selection: { kind: 'node', id: 'Release Desk' }, macs: s.macs })
   assert.match(node, /class="node mac-1 selected" data-node="Release Desk"/)
-  assert.match(node, /class="node mac-1 idle dim" data-node="Nudge Bot"/)
+  assert.match(node, /class="node mac-1 quiet dim" data-node="Nudge Bot"/)
   assert.ok(!/class="[^"]*dim[^"]*" data-node="Test Bench"/.test(node), 'Release Desk mailed Test Bench: not dimmed')
   const edge = graphSvg(g, layout, { selection: { kind: 'edge', id: edgeId('Release Desk', 'Desk Keeper') }, macs: s.macs })
   assert.equal(edge.match(/class="edge edge-mail edge-hot"/g)?.length, 2)

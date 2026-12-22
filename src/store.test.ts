@@ -144,7 +144,7 @@ test('an old-shaped snapshot draws instead of throwing; anything else counts as 
   assert.equal(snap.stuck[0].reason, 'Waiting for permission')
   for (const tab of ['graph', 'ball'] as const) {
     const html = renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, tab, window: '7d' }, now, width: 380 })
-    assert.ok(html.includes('Worker abc123'), tab)
+    assert.ok(html.includes('<p class="stuck-reason">Waiting for permission</p>'), tab)
   }
   for (const bad of [null, undefined, 'snapshot', [], {}, { generatedAt: 'today' }]) assert.equal(normalizeSnapshot(bad), null)
   // Rows without what identifies them are dropped, not drawn as "undefined".

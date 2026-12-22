@@ -2,27 +2,27 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.6.1",
-  "description": "Read-only graph and trace of the work between Orca bots and their workers, on this Orca and its paired Orca servers: who has the ball, what waits on you in Needs you, and which workers are stuck and why.",
+  "version": "0.7.0",
+  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. Read-only.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
-    "alt": "The Bot Trace graph: nine made-up bots around You, arrows for their handoffs, badges for items in Needs you and a red ring on a stuck worker."
+    "alt": "Nine made-up bots around You: arrows for handoffs, badges for items in Needs you, orange rings on three idle bots, a red ring on one with a stuck worker."
   },
   "screenshots": [
     {
       "path": "media/graph.png",
-      "alt": "The graph with Infra Keeper selected: its arrows stand out, and below are its item waiting on you and its worker stuck on a usage limit.",
-      "caption": "The graph: click a bot to see its items in Needs you, its stuck workers and its traces."
+      "alt": "The graph with Release Desk selected: its arrows stand out, and below it says the bot is idle until you answer, with the question it asks and its two answers.",
+      "caption": "The graph: an orange ring marks a bot that sits idle until you answer. Click a bot to see what it asks."
     },
     {
       "path": "media/ball.png",
-      "alt": "Who has the ball: one stuck worker and why it stopped, then five items waiting on you, each with its question and Open item.",
-      "caption": "Who has the ball: what is stuck and why, and what waits on you."
+      "alt": "Who has the ball: a card for a stuck worker and why it stopped, then cards for items waiting on you, with question, answers and Open item.",
+      "caption": "Who has the ball: what is stuck and why, and what each bot asks you, longest wait first."
     },
     {
       "path": "media/trace.png",
-      "alt": "One trace as a swimlane: handoffs, questions and done reports between Release Desk, two workers and Docs Bot over time.",
+      "alt": "One trace: the item it waits on, then a swimlane of handoffs, questions and done reports between Release Desk, two workers and Docs Bot over time.",
       "caption": "A trace as a swimlane: every handoff, question and report, lane by lane."
     }
   ],

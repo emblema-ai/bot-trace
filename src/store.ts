@@ -9,7 +9,7 @@ import { SNAPSHOT_VERSION, normalizeSnapshot, type Snapshot } from './snapshot'
 export const STORAGE_VALUE_MAX = 262_144
 /** Parts are kept well under the limit. */
 export const PART_BYTES_MAX = 200_000
-/** The head; the parts follow as `snapshot.v2.0`, `snapshot.v2.1`, ... */
+/** The head; the parts follow as `snapshot.v3.0`, `snapshot.v3.1`, ... */
 export const HEAD_KEY = `snapshot.v${SNAPSHOT_VERSION}`
 /** Keys older versions wrote: removed, so their old shape is never read again. */
 const OWN_PREFIX = 'snapshot'

@@ -277,6 +277,18 @@ const usageLimit = {
   payload: JSON.stringify({ dispatchId: 'ctx_s1', failureKind: 'usageLimitReached', error: 'Claude hit its weekly limit.', detail: 'Resets Dec 14 at 6am.', resetsAt: '2026-12-14T05:00:00.000Z' })
 }
 
+test('a bot works when Orca reports a chat of its workspaces as working, worker or not', () => {
+  const agents = (state: string) => [{ orcaSessionId: `s-${state}`, state }]
+  const worktrees = [
+    { path: '/w/release', displayName: 'Release Desk', bot: 'Release Desk', botHome: true, agents: agents('done') },
+    { path: '/w/deploy', displayName: 'Deploy Preview', bot: 'Release Desk', agents: [{ state: 'working' }] },
+    { path: '/w/tests', displayName: 'Test Bench', bot: 'Test Bench', botHome: true, agents: agents('permission') },
+    { path: '/w/docs', displayName: 'Docs Bot', bot: 'Docs Bot', botHome: true },
+    { path: '/w/mine', displayName: 'mine', agents: agents('working') }
+  ]
+  assert.deepEqual(buildModel([box({ worktrees })], NOW).workingBots, ['Release Desk'])
+})
+
 test('a stuck entry says why in full, names the worker and its bot, and since when', () => {
   const model = escalated(usageLimit)
   assert.equal(model.stuck.length, 1)
@@ -344,7 +356,7 @@ test('Needs you items come from each bot, by Orca, and mark the traces that name
   assert.equal(i41.key, `${BOX}:41`)
   assert.equal(i41.title, 'Ship v2.4.0 of the sample app')
   assert.equal(i41.botId, 'bot-release-desk')
-  assert.equal(i41.question, 'Pick a release day:\n\n- Tuesday\n- Thursday')
+  assert.equal(i41.question, 'The release checks pass and the docs are still in review. When should v2.4.0 ship?\n\n- Today, and the docs follow\n- Thursday, together with the docs')
   assert.ok(i41.since > 0 && i41.since < NOW)
   assert.equal(filterItems(items, { mac: LOCAL_NAME, bot: 'all' }).length, 0)
   assert.equal(filterItems(items, { mac: 'all', bot: 'Test Bench' }).length, 2)

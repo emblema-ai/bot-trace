@@ -178,6 +178,8 @@ export type Model = {
   botHomes: { name: string; mac: string }[]
   /** Workers whose terminal is still live, by bot. */
   liveWorkers: { bot: string; mac: string; label: string; state: string }[]
+  /** Bots with a chat at work right now, their own or one in a workspace of theirs. */
+  workingBots: string[]
   /** Handoffs and questions from one bot to another, newest last (7 days). */
   links: BotLink[]
   /** Messages per type, by window and then by Orca (`all` counts each message once). */
@@ -1102,6 +1104,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     items,
     botHomes: [...botMac.entries()].map(([name, mac]) => ({ name, mac })).sort((a, b) => a.name.localeCompare(b.name)),
     liveWorkers: liveWorkersOf(hosts, dir),
+    workingBots: workingBotsOf(hosts),
     links,
     counts,
     macs: hosts.map((h) => h.mac),
@@ -1125,6 +1128,18 @@ function liveWorkersOf(hosts: HostData[], dir: Directory): Model['liveWorkers'] 
       out.set(dispatchId, { bot: lane.bot, mac: !workerHost || workerHost === 'local' ? host.mac : workerHost, label: lane.label, state })
     }
   return [...out.values()]
+}
+
+/** Bots with an agent that Orca reports as working, in any workspace of theirs. */
+function workingBotsOf(hosts: HostData[]): string[] {
+  const out = new Set<string>()
+  for (const host of hosts)
+    for (const w of host.worktrees) {
+      const bot = str(w.bot)
+      const agents = Array.isArray(w.agents) ? (w.agents as Obj[]) : []
+      if (bot && agents.some((a) => str(a.state) === 'working')) out.add(bot)
+    }
+  return [...out].sort()
 }
 
 export const STUCK_LABEL: Record<StuckKind, string> = {

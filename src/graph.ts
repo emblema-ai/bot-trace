@@ -20,6 +20,8 @@ export type GraphNode = {
   stuck: number
   /** Live workers of this bot, by label. */
   live: string[]
+  /** Has items in Needs you while neither a worker nor a chat of it runs: it waits for the user. */
+  idle: boolean
   /** Handoffs and questions in and out in the period. */
   traffic: number
   /** Lives on another Orca than the one picked: shown because it mailed a bot on that Orca. */
@@ -97,6 +99,9 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
     edges.set(id, { id, from: bot, to: YOU, kind: 'needs-you', handoffs: 0, questions: list.length, count: list.length, lastAt: Math.max(...list.map((i) => i.since)) })
   }
 
+  // An Orca that was not fully read may hide a chat at work: its bots are never called idle.
+  const unread = new Set(snap.hosts.filter((h) => !h.ok).map((h) => h.mac))
+  const running = new Set([...snap.workingBots, ...snap.liveWorkers.map((w) => w.bot)])
   const nodes: GraphNode[] = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => ({
     id,
     label: id,
@@ -105,10 +110,11 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
     needsYou: waiting.get(id)?.length ?? 0,
     stuck: stuck.filter((s) => s.bot === id).length,
     live: snap.liveWorkers.filter((w) => w.bot === id).map((w) => w.label),
+    idle: waiting.has(id) && !running.has(id) && !unread.has(home.get(id) ?? ''),
     traffic: traffic.get(id) ?? 0,
     outside: !onMac(id)
   }))
-  nodes.unshift({ id: YOU, label: 'You', kind: 'you', mac: null, needsYou: items.length, stuck: 0, live: [], traffic: 0, outside: false })
+  nodes.unshift({ id: YOU, label: 'You', kind: 'you', mac: null, needsYou: items.length, stuck: 0, live: [], idle: false, traffic: 0, outside: false })
   return { nodes, edges: [...edges.values()], links, items, stuck }
 }
 
@@ -273,6 +279,7 @@ export function nodeTitle(n: GraphNode, period: string): string {
     `${n.needsYou} in Needs you`,
     plural(n.stuck, 'stuck worker'),
     plural(n.live.length, 'live worker'),
+    ...(n.idle ? ['idle until you answer'] : []),
     `${n.traffic} ${n.traffic === 1 ? 'handoff or question' : 'handoffs or questions'} in ${period}`
   ]
   return `${n.label}: ${parts.join(' · ')}`
@@ -353,7 +360,7 @@ export function graphSvg(g: Graph, layout: Layout, opts: { selection?: Selection
       'node',
       macClass,
       n.outside ? 'outside' : '',
-      quiet ? 'idle' : '',
+      quiet ? 'quiet' : '',
       dimNode(n.id) ? 'dim' : '',
       sel?.kind === 'node' && sel.id === n.id ? 'selected' : ''
     ]
@@ -362,11 +369,13 @@ export function graphSvg(g: Graph, layout: Layout, opts: { selection?: Selection
     const title = esc(nodeTitle(n, period))
     const parts: string[] = [`<title>${title}</title>`]
     if (n.stuck > 0) parts.push(`<circle class="stuck-ring" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 4}"/>`)
+    else if (n.idle) parts.push(`<circle class="idle-ring" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 4}"/>`)
     parts.push(`<circle class="node-dot" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r}"/>`)
     if (n.kind === 'you') parts.push(`<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>`)
     else {
       const anchor = p.side === 'left' ? 'end' : 'start'
-      const lx = p.side === 'left' ? p.x - p.r - 6 : p.x + p.r + 6
+      const gap = p.r + (n.stuck > 0 || n.idle ? 10 : 6)
+      const lx = p.side === 'left' ? p.x - gap : p.x + gap
       const y0 = p.lines.length > 1 ? p.y - 3 : p.y + 4
       parts.push(
         `<text class="node-label" x="${n1(lx)}" y="${n1(y0)}" text-anchor="${anchor}">` +

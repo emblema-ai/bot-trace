@@ -28,6 +28,7 @@ export type Snapshot = {
   /** Every bot, with the Orca it lives on. */
   botHomes: Model['botHomes']
   liveWorkers: Model['liveWorkers']
+  workingBots: Model['workingBots']
   /** Handoffs and questions between bots in the last 7 days. */
   links: BotLink[]
   counts: Model['counts']
@@ -41,7 +42,7 @@ export type Filters = { mac: string; bot: string; window: Window }
 export const ALL = 'all'
 export const MAX_EVENTS = 400
 /** Bump when the snapshot's shape changes: a stored snapshot of another version is not read. */
-export const SNAPSHOT_VERSION = 2
+export const SNAPSHOT_VERSION = 3
 
 export function toSnapshot(model: Model, now: number): Snapshot {
   const since = now - WINDOWS['7d']
@@ -68,6 +69,7 @@ export function toSnapshot(model: Model, now: number): Snapshot {
     items: model.items.map((item) => ({ ...item, traceIds: item.traceIds.filter((id) => ids.has(id)) })),
     botHomes: model.botHomes,
     liveWorkers: model.liveWorkers,
+    workingBots: model.workingBots,
     links: model.links.filter((l) => l.at >= since),
     counts: model.counts,
     macs: model.macs,
@@ -175,6 +177,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     liveWorkers: rows(raw.liveWorkers)
       .filter((w) => typeof w.bot === 'string')
       .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state) })),
+    workingBots: texts(raw.workingBots),
     links,
     counts: { '24h': window('24h'), '7d': window('7d') },
     macs: texts(raw.macs),
@@ -251,20 +254,16 @@ export const STATE_LABEL: Record<TraceState, string> = {
   quiet: 'Quiet'
 }
 
-/** How each state is decided, for the panel's legend. */
+/** What each state means, for the panel's legend. */
 export const LEGEND: { state: TraceState; text: string }[] = [
+  { state: 'waiting', text: 'A bot put an item in Needs you.' },
   {
     state: 'stuck',
-    text: "A worker mailed that it waits on a permission prompt, hit its usage limit, stopped without reporting or on an error, lost mail, or is blocked; or Orca shows a prompt now. It clears once later mail from or to that worker, or its coordinator's reply, shows it moved on."
+    text: 'A worker waits on a permission prompt, hit its usage limit, stopped without reporting, lost mail or is blocked. It clears once later mail shows it moved on.'
   },
-  {
-    state: 'waiting',
-    text: "A bot has an item in Needs you (orca bot item list, on every Orca read). A trace waits on you when its mail names that item's number."
-  },
-  {
-    state: 'moving',
-    text: 'Mail in the last 6 hours and none of the above. Done: it ended with a worker report over an hour ago. Quiet: no mail for 6 hours.'
-  }
+  { state: 'moving', text: 'Mail in the last 6 hours, and neither stuck nor waiting on you.' },
+  { state: 'done', text: 'Ended with a worker report over an hour ago.' },
+  { state: 'quiet', text: 'No mail for 6 hours.' }
 ]
 
 export type StatusBar = { text: string; tone: 'neutral' | 'warning' | 'danger' | 'success'; tooltip: string }

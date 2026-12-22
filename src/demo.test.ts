@@ -20,12 +20,13 @@ test('demo: nine made-up bots on two made-up Orcas, five items, one stuck worker
   assert.equal(new Set(s.items.map((i) => i.bot)).size, 5)
   assert.equal(s.stuck.length, 1)
   assert.equal(s.stuck[0].kind, 'usage-limit')
+  assert.deepEqual(bots.filter((n) => n.idle).map((n) => n.id), ['Release Desk', 'Support Desk', 'Test Bench'])
   assert.ok(graph.edges.length >= 10, `${graph.edges.length} arrows`)
   assert.ok(graph.edges.some((e) => e.from === 'Design Desk' && e.to === 'Infra Keeper'), 'an arrow between the two Orcas')
 })
 
 test('demo: the graph, a selected bot, Who has the ball and the release trace all draw', () => {
-  const shows: Record<string, string> = { graph: 'class="bt-graph"', selected: 'Usage limit', ball: 'Who has the ball (', trace: 'class="swimlane"' }
+  const shows: Record<string, string> = { graph: 'class="bt-graph"', selected: 'class="idle-note"', ball: 'Who has the ball (', trace: 'class="swimlane"' }
   for (const [name, ui] of Object.entries(demoViews())) {
     const html = renderApp({
       answer: demoList(),

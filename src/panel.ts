@@ -7,7 +7,7 @@
 import './protocol'
 import type { TraceDetail } from './model'
 import type { ListAnswer } from './protocol'
-import { normalizeSnapshot } from './snapshot'
+import { ALL, normalizeSnapshot } from './snapshot'
 import { readSnapshot } from './store'
 import { edgeId } from './graph'
 import { DEFAULT_UI, PAGE, PANEL_CSS, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
@@ -27,6 +27,8 @@ let detail: TraceDetail | null | undefined = undefined
 let earlier = 0
 let width = 0
 let opens: Record<string, OpenState> = {}
+/** The cards folded open; forgotten when the panel closes. */
+const folds = new Set<string>()
 
 const style = document.createElement('style')
 style.textContent = PANEL_CSS
@@ -43,10 +45,19 @@ function pageWidth(): number {
   return Math.round(root.getBoundingClientRect().width) || document.documentElement.clientWidth || window.innerWidth || 360
 }
 
+/** Finds the focused control again after the page is drawn anew: its tag and data attributes. */
+function focusedControl(): string | null {
+  const el = document.activeElement
+  if (!el || !root.contains(el)) return null
+  const data = Array.from(el.attributes).filter((a) => a.name.startsWith('data-'))
+  return data.length > 0 ? el.tagName.toLowerCase() + data.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : null
+}
+
 function render(): void {
   width = pageWidth()
+  const focused = focusedControl()
   try {
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens })
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -55,6 +66,7 @@ function render(): void {
       `<button class="btn" data-action="refresh">Refresh</button></div>` +
       `<div class="callout danger">Bot Trace could not draw this list: ${text}</div></div>`
   }
+  if (focused) root.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
 }
 
 /** The worker's answer, with its snapshot checked: an old or broken one counts as none. */
@@ -145,23 +157,43 @@ function select(kind: 'node' | 'edge', id: string): void {
   update({ selection: same || reverse ? null : { kind, id } })
 }
 
+/** Folds a card open or shut. Shutting a long one keeps its top in view. */
+function toggleFold(key: string): void {
+  const open = !folds.delete(key)
+  if (open) folds.add(key)
+  render()
+  if (open) return
+  const card = root.querySelector(`[data-action="fold"][data-key="${CSS.escape(key)}"]`)?.closest('li')
+  if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' })
+}
+
+/** Goes to the Stuck or Waiting on you list, which a selected bot or arrow hides. */
+function jump(name: string): void {
+  const find = () => root.querySelector(`[data-section="${CSS.escape(name)}"]`)
+  if (!find()) update({ selection: null })
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  find()?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' })
+}
+
 root.addEventListener('click', (event) => {
   const target = event.target as Element | null
-  const el = target?.closest('[data-action],[data-tab],[data-node],[data-edge],[data-trace],[data-bot]')
+  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-trace],[data-bot]')
   if (!el || el.tagName === 'INPUT') return
   const data = (el as HTMLElement | SVGElement).dataset
   if (data.action === 'refresh') void loadList(true)
   else if (data.action === 'open-item') void openItem(data.key ?? '')
+  else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'back') update({ trace: null })
   else if (data.action === 'clear-selection') update({ selection: null })
   else if (data.action === 'earlier') {
     earlier += PAGE
     render()
   } else if (data.tab === 'graph' || data.tab === 'ball') update({ tab: data.tab, trace: null })
+  else if (data.jump !== undefined) jump(data.jump)
   else if (data.node !== undefined) select('node', data.node)
   else if (data.edge !== undefined) select('edge', data.edge)
   else if (data.trace !== undefined) openTrace(data.trace)
-  else if (data.bot !== undefined) update({ bot: data.bot, selection: null })
+  else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: null })
 })
 
 root.addEventListener('keydown', (event) => {
@@ -190,8 +222,8 @@ root.addEventListener(
   'toggle',
   (event) => {
     const el = event.target as HTMLDetailsElement
-    if (el.dataset?.legend !== undefined && el.open !== ui.legend) {
-      ui = { ...ui, legend: el.open }
+    if (el.dataset?.legend !== undefined && el.open !== ui.explain) {
+      ui = { ...ui, explain: el.open }
       void orca.storage.set(UI_KEY, ui).catch(() => undefined)
     }
   },

@@ -9,10 +9,12 @@ import type { ListAnswer } from './protocol'
 import type { Snapshot, TraceRow } from './snapshot'
 import {
   DEFAULT_UI,
+  foldKey,
   openContext,
   normalizeUi,
   renderApp,
   renderItemList,
+  renderLegend,
   renderStuckList,
   renderTraceRows,
   span,
@@ -37,28 +39,54 @@ function view(ui: Partial<UiState> = {}, extra: Partial<ViewInput> = {}): string
 }
 
 const count = (html: string, needle: string) => html.split(needle).length - 1
-const ITEM = '<li class="item'
+const ITEM = '<li class="card item"'
 
 test('the panel opens on the graph, with filters, counts, the legend and what waits', () => {
   const html = view()
   assert.match(html, /<button role="tab" class="tab" data-tab="graph" aria-selected="true">Graph<\/button>/)
   assert.match(html, /data-tab="ball" aria-selected="false">Who has the ball</)
-  assert.ok(html.indexOf('<svg') < html.indexOf('Waiting on you ('), 'the graph comes before the lists')
+  assert.ok(html.indexOf('class="bt-graph"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
   for (const filter of ['mac', 'bot', 'window']) assert.ok(html.includes(`data-filter="${filter}"`))
-  assert.match(html, /<label>Server <select data-filter="mac"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
-  assert.match(html, /<span class="chip s-waiting">10 waiting on you<\/span>/)
-  assert.match(html, /<span class="chip s-stuck">2 stuck<\/span>/)
-  // The legend says how each state is decided.
-  assert.match(html, /How Stuck, Waiting on you and Moving are decided/)
-  assert.match(html, /orca bot item list, on every Orca read/)
-  assert.match(html, /coordinator&#39;s reply/)
+  assert.match(html, /<select data-filter="mac" aria-label="Server" title="Server"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
+  // The counts jump to their lists.
+  assert.match(html, /<button class="chip s-waiting" data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
+  assert.match(html, /<button class="chip s-stuck" data-jump="stuck"[^>]*>2 stuck<\/button>/)
+  for (const name of ['waiting', 'stuck']) assert.equal(count(html, `data-section="${name}"`), 1)
   // Per-bot counts and every item: number, title, bot, server, how long.
   assert.match(html, /data-bot="Docs Bot"[^>]*>Docs Bot <b>3<\/b>/)
   assert.equal(count(html, ITEM), 10)
-  assert.match(html, /#41<\/span> <span class="item-title">Ship v2\.4\.0 of the sample app<\/span>/)
-  assert.match(html, /Release Desk · Build Box · waiting \d/)
-  // Each Orca has its colour in the key.
-  assert.match(html, /<span class="key-dot mac-0"><\/span>Laptop <span class="key-dot mac-1"><\/span>Build Box/)
+  assert.match(html, /#41<\/span><span>Release Desk · Build Box<\/span><span class="age" title="Waiting 13m">13m<\/span><\/div><p class="item-title">Ship v2\.4\.0 of the sample app<\/p>/)
+})
+
+test('a picked bot that is idle says so; one with a live worker does not', () => {
+  const pick = (id: string) => view({ selection: { kind: 'node', id } })
+  assert.match(pick('Support Desk'), /<p class="idle-note">Idle: nothing of this bot runs until you answer\.<\/p>/)
+  assert.ok(!pick('Docs Bot').includes('class="idle-note"'))
+})
+
+test('the legend is one line above the graph until it is opened', () => {
+  const html = view()
+  const line = /<details class="legend" data-legend><summary>(.*?)<\/summary>/.exec(html)?.[1] ?? ''
+  assert.ok(html.includes('class="bt-graph"'))
+  assert.ok(html.indexOf('data-legend') < html.indexOf('class="bt-graph"'), 'the legend comes before the graph')
+  // The line is a short key: each Orca's colour, then the graph's marks.
+  assert.match(line, /<i class="key-dot mac-0"><\/i>Laptop<\/span><span><i class="key-dot mac-1"><\/i>Build Box<\/span>/)
+  assert.match(line, /needs you<\/span>.*idle<\/span>.*stuck<\/span>.*live<\/span><span class="more">Explain /)
+  assert.match(view({ explain: true }), /<details class="legend" data-legend open>/)
+  // Opened, it explains every mark and every state.
+  assert.match(html, /Handoffs and questions between bots in the last 7 days, thicker for more/)
+  assert.match(html, /teal is Laptop, blue is Build Box/)
+  assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
+  for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
+  // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
+  const snap = fixtureList().snapshot!
+  const spare = renderLegend(false, { snap: { ...snap, macs: ['Spare Box', ...snap.macs] }, period: 'the last 24 hours' })
+  assert.ok(!spare.includes('Spare Box'))
+  assert.match(spare, /<i class="key-dot mac-1"><\/i>Laptop/)
+  // Where there is no graph, it explains the states only.
+  const ball = view({ tab: 'ball' })
+  assert.match(ball, /<summary><span>What the states mean<\/span>/)
+  assert.ok(!ball.includes('On the graph'))
 })
 
 test('the server filter shows only with more than one Orca, and a server no longer read filters nothing', () => {
@@ -69,14 +97,14 @@ test('the server filter shows only with more than one Orca, and a server no long
   assert.ok(html.includes('data-filter="bot"'))
   // A server the user turned off since: everything shows, as with Every server.
   const gone = view({ mac: 'Spare Box' })
-  assert.match(gone, /<span class="chip s-waiting">10 waiting on you<\/span>/)
+  assert.match(gone, /data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
   assert.match(gone, /<option value="all" selected>Every server<\/option>/)
 })
 
 test('Who has the ball lists stuck workers, items and the traces by state', () => {
   const html = view({ tab: 'ball' })
-  assert.ok(!html.includes('<svg class="bt-graph"'))
-  assert.match(html, /Stuck \(2\)/)
+  assert.ok(!html.includes('class="bt-graph"'))
+  assert.match(html, /<h2>Stuck <span class="n">2<\/span><\/h2>/)
   assert.match(html, /Hit its usage limit and stopped working: Weekly limit reached\. Resets Dec 13 at 5am\./)
   assert.match(html, /Who has the ball \(\d+\)/)
   const id = fixtureTraceId('Item 41')
@@ -103,12 +131,21 @@ test('a stuck entry shows the worker, its bot and server, the reason in full, si
     live: false
   }
   const html = renderStuckList([s], FIXTURE_NOW)
-  assert.match(html, /<div class="stuck-who">Worker s1 · Deploy Preview · Release Desk · Build Box<\/div>/)
-  assert.match(html, /<div class="stuck-reason">Hit its usage limit and stopped working: Claude hit its weekly limit\. Resets Dec 14 at 6am\.<\/div>/)
-  assert.match(html, /since 16:30 UTC \(1h 30m\) · the limit lifts 12-13 05:00 UTC/)
-  assert.match(html, /Task: Item 77: fix the deploy/)
-  assert.match(html, /data-trace="tr_1"/)
-  assert.match(renderStuckList([{ ...s, bot: null, traceId: null, live: true }], FIXTURE_NOW), /bot unknown · Build Box[^]*Orca shows the prompt now/)
+  assert.match(html, /<span>Release Desk · Build Box<\/span><span class="age">1h 30m<\/span>/)
+  assert.match(html, /<p class="card-head">Usage limit<\/p><p class="stuck-reason">Hit its usage limit and stopped working: Claude hit its weekly limit\. Resets Dec 14 at 6am\.<\/p>/)
+  assert.match(html, /<p class="meta">the limit lifts 12-13 05:00 UTC<\/p><p class="stuck-task">Item 77: fix the deploy<\/p>/)
+  assert.match(html, /<button class="quiet" data-trace="tr_1"[^>]*>Trace<\/button>/)
+  // The worker's name and the exact time are folded under Details.
+  assert.ok(!html.includes('Worker s1'))
+  const open = renderStuckList([s], FIXTURE_NOW, openContext(null, {}, new Set([foldKey(s)])))
+  assert.match(open, /aria-expanded="true">Show less[^]*Worker s1 · Deploy Preview · since 16:30 UTC/)
+  // A stopped worker's reason only spells out its label, so it is folded away too.
+  const stopped: StuckItem = { ...s, kind: 'stopped', reason: 'Stopped without reporting: it ended its turn.', until: null }
+  assert.ok(!renderStuckList([stopped], FIXTURE_NOW).includes('it ended its turn'))
+  assert.ok(renderStuckList([stopped], FIXTURE_NOW, openContext(null, {}, new Set([foldKey(stopped)]))).includes('<p>Stopped without reporting: it ended its turn.</p>'))
+  const bare = renderStuckList([{ ...s, bot: null, traceId: null, live: true }], FIXTURE_NOW)
+  assert.match(bare, /bot unknown · Build Box[^]*Orca shows the prompt now/)
+  assert.ok(!bare.includes('data-trace'))
   assert.equal(renderStuckList([], FIXTURE_NOW), '<p class="muted">No worker is stuck.</p>')
   assert.equal(span(59_000), 'under a minute')
   assert.equal(span(26 * 3_600_000), '1d 2h')
@@ -124,7 +161,7 @@ test('clicking a bot lists its items, stuck workers, live workers and traces', (
   assert.match(html, /<h3>Traces in the last 7 days \(\d+\)<\/h3>/)
   assert.match(html, /class="node mac-1 selected" data-node="Infra Keeper"/)
   // The lists under the graph give way to the selection.
-  assert.ok(!html.includes('Click a bot to see'))
+  assert.ok(!html.includes('data-section='))
 })
 
 test('clicking an arrow lists the messages between the two bots; You lists every item', () => {
@@ -150,6 +187,7 @@ test('a trace opens as a swimlane with its items and stuck workers; a gone one s
   assert.match(html, /data-action="back"/)
   assert.ok(!html.includes('data-filter='), 'no filters over a trace')
   assert.match(html, /<h2 class="trace-title">Item 41: Ship v2\.4\.0 of the sample app<\/h2>/)
+  assert.ok(!html.includes(`data-trace="${id}"`), 'no link to the trace that is open')
   assert.match(html, /<span class="chip s-waiting">Waiting on you<\/span>/)
   assert.match(html, /Waiting on you<\/h2>[^]*#41<\/span>/)
   assert.match(html, /<div class="lane-head holder" title="Release Desk">● Release Desk<\/div>/)
@@ -183,7 +221,7 @@ test('text read from Orca is escaped everywhere', () => {
   const snap: Snapshot = {
     ...s,
     traces: s.traces.map((t) => ({ ...t, label: `${evil} ${t.label}`, holderLabel: evil })),
-    items: s.items.map((i) => ({ ...i, title: evil, ask: evil, bot: i.bot === 'Release Desk' ? evil : i.bot })),
+    items: s.items.map((i) => ({ ...i, title: evil, ask: evil, question: `Why ${evil}?\n- ${evil}: ${evil}\n\n**${evil}** \`${evil}\` [${evil}](https://x.test/"onclick="${evil})`, bot: i.bot === 'Release Desk' ? evil : i.bot })),
     stuck: s.stuck.map((x) => ({ ...x, reason: evil, laneLabel: evil, task: evil })),
     links: s.links.map((l) => ({ ...l, subject: evil })),
     botHomes: [...s.botHomes, { name: evil, mac: BOX }],
@@ -195,6 +233,7 @@ test('text read from Orca is escaped everywhere', () => {
   const detail = fixtureDetail(id)!
   const pages = [
     view({}, { answer }),
+    view({ explain: true }, { answer, folds: new Set([...snap.items, ...snap.stuck].map(foldKey)) }),
     view({ tab: 'ball' }, { answer }),
     view({ selection: { kind: 'node', id: evil } }, { answer }),
     view({ selection: { kind: 'edge', id: edgeId('Design Desk', 'Infra Keeper') } }, { answer }),
@@ -209,8 +248,8 @@ test('text read from Orca is escaped everywhere', () => {
 
 test('the remembered UI state falls back to defaults for anything unknown', () => {
   assert.deepEqual(normalizeUi(null), DEFAULT_UI)
-  assert.deepEqual(normalizeUi({ tab: 'nope', window: 'year', selection: { kind: 'x', id: 1 }, legend: 'yes' }), DEFAULT_UI)
-  assert.deepEqual(normalizeUi({ tab: 'ball', mac: BOX, bot: 'Release Desk', window: '7d', selection: { kind: 'edge', id: 'a→b' }, trace: 'tr_1', showStatus: true, legend: false }), {
+  assert.deepEqual(normalizeUi({ tab: 'nope', window: 'year', selection: { kind: 'x', id: 1 }, explain: 'yes' }), DEFAULT_UI)
+  assert.deepEqual(normalizeUi({ tab: 'ball', mac: BOX, bot: 'Release Desk', window: '7d', selection: { kind: 'edge', id: 'a→b' }, trace: 'tr_1', showStatus: true, explain: true }), {
     tab: 'ball',
     mac: BOX,
     bot: 'Release Desk',
@@ -218,8 +257,10 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     selection: { kind: 'edge', id: 'a→b' },
     trace: 'tr_1',
     showStatus: true,
-    legend: false
+    explain: true
   })
+  // 0.6.0 stored its legend open for everybody: that is not somebody who asked for this one.
+  assert.equal(normalizeUi({ legend: true }).explain, false)
 })
 
 // ---------------------------------------------------------------------------------------------
@@ -244,19 +285,49 @@ test('each item shows its question and an Open item button, on every Orca and wh
   const html = renderItemList(snap.items, FIXTURE_NOW, true, openContext(snap))
   // One button per item, the 2 in chats other than the Home chat included; each names the item only.
   assert.equal(count(html, 'data-action="open-item"'), snap.items.length)
-  assert.match(html, /<button class="btn small" data-action="open-item" data-key="Laptop:17" title="Open Design Desk&#39;s item 17 in Orca">Open item<\/button>/)
-  assert.match(html, /<button class="btn small" data-action="open-item" data-key="Build Box:41" title="Open Release Desk&#39;s item 41 in Orca">Open item<\/button>/)
+  assert.match(html, /<button class="open-item foot" data-action="open-item" data-key="Laptop:17" title="Open Design Desk&#39;s item 17 in Orca">Open item<svg/)
+  assert.match(html, /<button class="open-item foot" data-action="open-item" data-key="Build Box:41" title="Open Release Desk&#39;s item 41 in Orca">Open item<svg/)
   const elsewhere = snap.items.filter((i) => !i.here && i.chat?.title !== 'Home')
   assert.equal(elsewhere.length, 2)
   for (const i of elsewhere) assert.ok(html.includes(`data-key="${i.key}"`), i.key)
   assert.ok(!html.includes('open-chat') && !html.includes('class="note"'))
-  // The whole question, line breaks kept, under the item; the chat's title in its line.
-  assert.ok(html.includes('<div class="question">Pick a release day:\n\n- Tuesday\n- Thursday</div>'))
-  assert.match(html, /Release Desk · Build Box · waiting [^<]* · chat &quot;Home&quot;/)
-  assert.match(html, /Docs Bot · Build Box · waiting [^<]* · chat &quot;API review&quot;/)
+  // Only a chat other than the bot's Home chat is named.
+  assert.match(html, /<span>Docs Bot · Build Box · chat &quot;API review&quot;<\/span>/)
+  assert.ok(!html.includes('&quot;Home&quot;'))
   // An item whose bot id is not known has no button.
   const unknown = renderItemList([{ ...release, botId: null }], FIXTURE_NOW, true, openContext(snap))
   assert.equal(count(unknown, 'data-action="open-item"'), 0)
+})
+
+test('an item shows what it asks first and folds the rest away; without a question it shows the gist', () => {
+  const base = fixtureList().snapshot!.items.find((i) => i.number === 41)!
+  const draw = (question: string | null, ask: string | null, open = false) =>
+    renderItemList([{ ...base, question, ask }], FIXTURE_NOW, true, openContext(null, {}, new Set(open ? [foldKey(base)] : [])))
+  const text = 'The candidate passed **every** check.\n\n1. Ship today?\n- Yes (recommended): the docs follow tomorrow\n- No\n\n2. Tell the customers?\n- Yes\n- Later'
+  const shut = draw(text, 'The candidate passed every check.')
+  assert.match(shut, /<p class="card-head">Ship today\?<\/p><ul class="options"><li>Yes <span class="tag">recommended<\/span> <span class="why">the docs follow tomorrow<\/span><\/li><li>No<\/li><\/ul>/)
+  assert.match(shut, /data-action="fold" data-key="item Build Box:41" aria-expanded="false">Background and 1 more question</)
+  assert.ok(!shut.includes('passed') && !shut.includes('Tell the customers'), 'the rest is folded away')
+  const open = draw(text, null, true)
+  assert.match(open, /aria-expanded="true">Show less</)
+  assert.match(open, /<div class="card-more"><div class="text"><p>The candidate passed <b>every<\/b> check\.<\/p><\/div><p class="more-ask">Tell the customers\?<\/p>/)
+  // A question with no answers listed is counted too, so it is not missed.
+  assert.match(draw('Ship today?\n- Yes\n- No\n\n2. Where should the backup go?', null), />1 more question</)
+  assert.match(draw('It is ready.\n\nShip today?\n- Yes\n- No\n\n2. Where should the backup go?', null), />Background and 1 more question</)
+  // Only a question: nothing to fold away.
+  assert.ok(!draw('Ship today?\n- Yes\n- No', null).includes('data-action="fold"'))
+  // No question with answers: the gist, and the full text only where it says more.
+  assert.match(draw('Pick a release day:\n\n- Tuesday\n- Thursday', 'Which day?'), /<p class="card-gist">Which day\?<\/p>[^]*>Full text</)
+  assert.ok(!draw('The **same** words.', 'The same words.').includes('data-action="fold"'))
+  assert.match(draw('Long. '.repeat(100), null), /<p class="card-gist">Long\. [^<]*…<\/p>[^]*>Full text</)
+  assert.match(draw(null, null), /<p class="item-title">Ship v2\.4\.0 of the sample app<\/p>/)
+  // The messages behind an item are one press away.
+  assert.match(shut, /<button class="quiet" data-trace="tr_[^"]*"[^>]*>Trace<\/button>/)
+})
+
+test('a picked bot shows as pressed, so a second press shows every bot again', () => {
+  assert.match(view({ bot: 'Docs Bot' }), /data-bot="Docs Bot" aria-pressed="true"/)
+  assert.ok(!view().includes('aria-pressed="true"'))
 })
 
 test('Open item shows that it is opening, then a short line or the error', () => {
@@ -264,19 +335,19 @@ test('Open item shows that it is opening, then a short line or the error', () =>
   const key = `${BOX}:41`
   const items = snap.items.filter((i) => i.key === key)
   const state = (s: OpenState) => renderItemList(items, FIXTURE_NOW, true, openContext(snap, { [key]: s }))
-  assert.match(state({ state: 'opening' }), /data-key="Build Box:41"[^>]* disabled>Opening…<\/button>/)
+  assert.match(state({ state: 'opening' }), /data-key="Build Box:41"[^>]* disabled>Opening…<svg/)
   assert.ok(state({ state: 'opened', bot: 'Release Desk', number: 41 }).includes('<span class="meta">Opened item 41 of Release Desk.</span>'))
   const failed = state({ state: 'failed', error: 'Item <41> is not in Needs you now.' })
   assert.ok(failed.includes('<span class="chat-error">Could not open the item: Item &lt;41&gt; is not in Needs you now.</span>'))
-  assert.match(failed, /data-key="Build Box:41"[^>]*>Open item<\/button>/, 'the button stays to try again')
+  assert.match(failed, /data-key="Build Box:41"[^>]*>Open item<svg/, 'the button stays to try again')
 })
 
 test('a trace that names items gets an Open item button for each', () => {
   const snap = withLocalItem()
   const row: TraceRow = { id: 'tr_demo', label: 'Item 17: Pick the icon set', state: 'waiting', holderLabel: 'You', heldSince: FIXTURE_NOW - 60_000, lastAt: FIXTURE_NOW - 60_000, macs: [LOCAL_NAME], bots: ['Design Desk'], stuck: [], count: 2, items: [`${LOCAL_NAME}:17`, `${BOX}:41`] }
   const html = renderTraceRows([row], FIXTURE_NOW, openContext(snap))
-  assert.match(html, /<li class="trace-row link" data-trace="tr_demo"[^>]*>.*data-action="open-item" data-key="Laptop:17"[^>]*>Open item #17<\/button>/s)
-  assert.match(html, /data-action="open-item" data-key="Build Box:41"[^>]*>Open item #41<\/button>/)
+  assert.match(html, /<li class="trace-row link" data-trace="tr_demo"[^>]*>.*data-action="open-item" data-key="Laptop:17"[^>]*>Open item #17<svg/s)
+  assert.match(html, /data-action="open-item" data-key="Build Box:41"[^>]*>Open item #41<svg/)
   assert.equal(count(html, 'data-action="open-item"'), 2)
   // Drawn through the whole panel: the Who has the ball tab lists the item with its button.
   const answer: ListAnswer = { snapshot: snap, refreshing: false, error: null }

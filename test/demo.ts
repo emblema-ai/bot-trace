@@ -48,8 +48,8 @@ export function demoViews(): Record<'graph' | 'selected' | 'ball' | 'trace', UiS
   const base: UiState = { ...DEFAULT_UI, window: '7d' }
   return {
     graph: base,
-    selected: { ...base, legend: false, selection: { kind: 'node', id: 'Infra Keeper' } },
-    ball: { ...base, tab: 'ball', legend: false },
-    trace: { ...base, legend: false, trace: demoTraceId('Item 41') }
+    selected: { ...base, selection: { kind: 'node', id: 'Release Desk' } },
+    ball: { ...base, tab: 'ball' },
+    trace: { ...base, trace: demoTraceId('Item 41') }
   }
 }

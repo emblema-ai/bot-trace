@@ -185,16 +185,16 @@ function item(bot: string, number: number, title: string, since: string, ask: st
 
 /** Build Box's items in Needs you, each tagged with the bot it was read for. */
 export const serverItems: Row[] = [
-  item('Release Desk', 41, 'Ship v2.4.0 of the sample app', '2026-12-12T17:46:38Z', 'Ship today or wait for the docs?', 'Pick a release day:\n\n- Tuesday\n- Thursday'),
+  item('Release Desk', 41, 'Ship v2.4.0 of the sample app', '2026-12-12T17:46:38Z', 'Ship today or wait for the docs?', 'The release checks pass and the docs are still in review. When should v2.4.0 ship?\n\n- Today, and the docs follow\n- Thursday, together with the docs'),
   item('Release Desk', 44, 'Pick the next release date', '2026-12-11T09:00:00Z', 'Which week?', 'Which week should the next release go out?'),
   item('Test Bench', 55, 'Retire the old browser matrix', '2026-12-10T15:00:00Z', 'Drop the two oldest browsers?', 'Can the test matrix drop the two oldest browsers?'),
-  item('Test Bench', 57, 'Approve the new test runner', '2026-12-12T08:00:00Z', 'Switch runners now?', 'The new runner is twice as fast. Switch now or after the release?'),
+  item('Test Bench', 57, 'Approve the new test runner', '2026-12-12T08:00:00Z', 'Switch runners now?', 'The new runner is twice as fast. When should the tests switch to it?\n\n- Now\n- After the release'),
   item('Docs Bot', 60, 'Choose a docs theme', '2026-12-09T10:00:00Z', 'Light or dark first?', 'Which theme should the docs site launch with?'),
   item('Docs Bot', 61, 'Review the API reference', '2026-12-11T14:00:00Z', 'Is the reference complete?', 'Please read the API reference draft and say what is missing.', 'chat-api-review', 'API review'),
-  item('Docs Bot', 62, 'Name the tutorial series', '2026-12-12T11:00:00Z', 'Pick a name', 'Three names to pick from:\n1. First steps\n2. Build along\n3. Hands on'),
-  item('Support Desk', 70, 'Answer the pricing page questions', '2026-12-12T17:11:33Z', 'Who answers pricing?', 'Customers ask about the pricing page. Who should answer them?'),
+  item('Docs Bot', 62, 'Name the tutorial series', '2026-12-12T11:00:00Z', 'Pick a name', 'The first three tutorials are written. Which name should the series get?\n\n1. First steps\n2. Build along\n3. Hands on'),
+  item('Support Desk', 70, 'Answer the pricing page questions', '2026-12-12T17:11:33Z', 'Who answers pricing?', 'Customers ask about the pricing page. Who should answer them?\n\n- Support Desk, from the published prices\n- You, one by one'),
   item('Roadmap Bot', 80, "Rank the next quarter's ideas", '2026-12-10T08:00:00Z', 'Which three first?', 'Rank the ideas for next quarter; the top three get planned.', 'chat-planning', 'Planning'),
-  item('Infra Keeper', 90, 'Approve a bigger build machine', '2026-12-12T09:45:00Z', 'Double the build machine?', 'The nightly import needs twice the memory. Approve the bigger machine?')
+  item('Infra Keeper', 90, 'Approve a bigger build machine', '2026-12-12T09:45:00Z', 'Double the build machine?', 'The nightly import needs twice the memory. Approve the bigger machine?\n\n- Yes, double it\n- No, split the import in two')
 ]
 
 /** An item of a bot on this Orca, for Open item on this Orca. */
