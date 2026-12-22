@@ -127,14 +127,15 @@ function change(now: number | null, before: number | null, period: Period): stri
   return `${now > before ? 'up' : 'down'} from ${took(before)} in ${period.before}`
 }
 
-function answersGroup(r: Report, period: Period, folds: Folds): string {
+/** `end` stands at the right of what waits for the user, in every case. */
+function answersGroup(r: Report, period: Period, folds: Folds, end: string): string {
   const w = r.waits
-  if (!w) return `<section class="group lead" data-metric="answers"><h2>Waiting for you</h2>${NOT_READ}</section>`
+  if (!w) return `<section class="group lead" data-metric="answers"><div class="now"><div class="waits"><div><h2>Waiting for you</h2>${NOT_READ}</div></div>${end}</div></section>`
   const { count, oldestMinutes } = w.openNow
   const { all } = w.answered
   return (
     `<section class="group lead" data-metric="answers">${gaps(r, w)}` +
-    `<div class="now"><b class="main${count > 0 ? ' due' : ''}">${count}</b><div><h2>waiting for you</h2>${oldestMinutes === null ? '' : `<p>the oldest for ${esc(took(oldestMinutes))}</p>`}</div></div>` +
+    `<div class="now"><div class="waits"><b class="main${count > 0 ? ' due' : ''}">${count}</b><div><h2>waiting for you</h2>${oldestMinutes === null ? '' : `<p>the oldest for ${esc(took(oldestMinutes))}</p>`}</div></div>${end}</div>` +
     `<p class="typical">Typical wait ${esc(took(all.now.medianMinutes))}</p><p class="soft">${esc(change(all.now.medianMinutes, all.before.medianMinutes, period))}</p>` +
     `${opens('metrics answers', 'By day and at night, slowest quarter', '', () => answersPart(w), folds, 'more')}</section>`
   )
@@ -347,9 +348,11 @@ export type MetricsView = {
   timeZone: string
   opens: Readonly<Record<string, OpenState>>
   folds: ReadonlySet<string>
+  /** Analyze it: its button goes beside what waits for the user, its preview right under that. */
+  analyze?: { button: string; preview: string }
 }
 
-export function renderMetricsTab({ state, filters, timeZone, opens: states, folds }: MetricsView): string {
+export function renderMetricsTab({ state, filters, timeZone, opens: states, folds, analyze }: MetricsView): string {
   const { data, reading, error } = state
   if (!data) {
     if (!reading) return `<p class="muted">${error ? 'No numbers yet. Refresh tries again.' : 'Looking for the last numbers…'}</p>`
@@ -360,7 +363,7 @@ export function renderMetricsTab({ state, filters, timeZone, opens: states, fold
   }
   const r = reportFor(data, filters, timeZone)
   const period = PERIOD[filters.window]
-  return `<div class="metrics">${answersGroup(r, period, folds)}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
+  return `<div class="metrics">${answersGroup(r, period, folds, analyze?.button ?? '')}${analyze?.preview ?? ''}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
 }
 
 // Greys carry the order: the lead has the strongest surface and the largest number, the load a
@@ -380,8 +383,10 @@ export const METRICS_CSS = `
 .metrics .group { padding: 12px var(--side); border-radius: 12px; background: color-mix(in srgb, var(--orca-foreground) 5%, var(--orca-background)); overflow: hidden; }
 .metrics .group > .unread { margin-bottom: 8px; }
 .metrics .main { font-weight: 650; }
-.metrics .lead { padding-top: 16px; background: color-mix(in srgb, var(--orca-foreground) 11%, var(--orca-background)); }
-.metrics .now { display: flex; align-items: center; gap: 12px; }
+.metrics .lead { padding-top: 16px; overflow: visible; background: color-mix(in srgb, var(--orca-foreground) 11%, var(--orca-background)); }
+.metrics .lead > .opens:last-child { border-radius: 0 0 12px 12px; }
+.metrics .now { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.metrics .waits { display: flex; flex: 1000 0 auto; align-items: center; gap: 12px; white-space: nowrap; }
 .metrics .now .main { font-size: 44px; line-height: 1; letter-spacing: -.02em; }
 .metrics .now .main.due { color: var(--bt-amber); }
 .metrics .now h2 { font-size: 16px; font-weight: 500; line-height: 1.3; }

@@ -2,7 +2,7 @@
 // item or run methods, so the worker runs the CLI itself: on this Orca, and with
 // `--environment <id>` on each paired Orca server `orca environment list` names. Every command here
 // reads. Open item hands Orca's own orca://bot/<id>?botItem=<n> link to macOS `open` (`macOpener`).
-// The one command that starts something is in src/launch.ts, for Analyze it.
+// The two commands that send something are in src/send.ts, for Analyze it.
 import { execFile } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { BOT_ID, THIS_ORCA, type HostData } from './model'
@@ -95,18 +95,20 @@ export class CliError extends Error {
     /** The CLI's own name for the error; null when it printed none, so what it did is not known. */
     readonly code: string | null,
     /** False: the CLI never ran, so it did nothing. */
-    readonly ran: boolean
+    readonly ran: boolean,
+    /** What the CLI adds to the error. It may repeat the command, so it is never shown or logged. */
+    readonly data: Readonly<Record<string, unknown>> = {}
   ) {
     super(message)
   }
 }
 
-function errorCode(stdout: string): string | null {
+function errorOf(stdout: string): { code: string | null; data: Record<string, unknown> } {
   try {
-    const code = (JSON.parse(stdout) as Envelope).error?.code
-    return typeof code === 'string' && code ? code : null
+    const { code, data } = (JSON.parse(stdout) as Envelope).error ?? {}
+    return { code: typeof code === 'string' && code ? code : null, data: Obj(data) ? data : {} }
   } catch {
-    return null
+    return { code: null, data: {} }
   }
 }
 
@@ -128,13 +130,14 @@ export function execRunner(bin: string, env: Record<string, string | undefined>,
           const [out, err] = [String(stdout ?? ''), String(stderr ?? '')]
           // A program that could not start has a name for the reason (ENOENT, E2BIG), not a number.
           const ran = typeof error.code === 'number' || error.killed === true || error.signal != null || out !== ''
-          reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, out, err)}`, errorCode(out), ran))
+          const { code, data } = errorOf(out)
+          reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, out, err)}`, code, ran, data))
         }
       )
     })
 }
 
-type Envelope = { ok?: boolean; result?: Record<string, unknown>; error?: { code?: string; message?: string } }
+type Envelope = { ok?: boolean; result?: Record<string, unknown>; error?: { code?: string; message?: string; data?: unknown } }
 
 export function parse(text: string, label: string): Record<string, unknown> {
   let envelope: Envelope
@@ -360,6 +363,13 @@ export function itemLink(botId: string, number: number): string {
   if (!BOT_ID.test(botId)) throw new Error(`Bot Trace does not open a link for bot id "${botId}".`)
   if (!Number.isSafeInteger(number) || number <= 0 || number >= 1e10) throw new Error(`Bot Trace does not open item "${number}".`)
   return `orca://bot/${botId}?botItem=${number}`
+}
+
+/** Orca's link to a bot: the window that opens it shows the bot's chat. Orca looks for the bot the
+ * same way as for an item: on this computer and on every paired server. */
+export function botLink(botId: string): string {
+  if (!BOT_ID.test(botId)) throw new Error(`Bot Trace does not open a link for bot id "${botId}".`)
+  return `orca://bot/${botId}`
 }
 
 /** Hands a URL to macOS, which passes an orca:// link to Orca. No shell. */

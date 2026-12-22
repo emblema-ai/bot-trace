@@ -1,15 +1,16 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
 // It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
 // and `metrics.get` and `metrics.refresh` while the Metrics tab shows) and, when the user presses
-// the button for it, to open an item in Orca (`item.open`) or to start a chat that analyzes the
-// numbers (`analyze.start`); it keeps its tab, filters and selection in the plugin's storage.
+// the button for it, to open an item in Orca (`item.open`) or to send the numbers to a new chat or
+// to a bot (`analyze.send`); it keeps its tab, filters and selection in the plugin's storage.
 // Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts
 // and graph.ts; this file puts the HTML on the page and turns clicks into state.
 import './protocol'
-import { ANALYZE_PROMPT, analysisData, analysisText, type AnalysisData } from './analyze'
-import { NO_ANALYSIS, type AnalyzeState } from './analyze-view'
+import { analysisData, analysisText, type AnalysisData } from './analyze'
+import { NO_ANALYSIS, PROMPTS, type AnalyzeState, type Picked } from './analyze-view'
 import type { TraceDetail } from './model'
 import type { ListAnswer, MetricsStatus } from './protocol'
+import type { HomeChat, SendRequest, SendTargets } from './send'
 import { ALL, normalizeSnapshot } from './snapshot'
 import { readMetrics, readSnapshot } from './store'
 import { edgeId } from './graph'
@@ -206,62 +207,77 @@ function setAnalyze(next: Partial<AnalyzeState>): void {
 
 const menuOpen = () => analyze.step === 'menu'
 
-/** Opens or shuts the menu; opening it asks Orca which agent and workspaces there are. */
+/** Opens or shuts the menu; opening it asks Orca for the agent, the workspaces and the bots. */
 async function toggleAnalyzeMenu(): Promise<void> {
   if (menuOpen()) return setAnalyze({ step: 'shut' })
   if (analyze.send?.state === 'sending') return
-  setAnalyze({ step: 'menu', targets: null, send: null, copied: null })
-  let targets: AnalyzeState['targets']
+  setAnalyze({ step: 'menu', targets: null, send: null })
+  let targets: SendTargets
   try {
     targets = await orca.plugin.request('analyze.targets', undefined, TIMEOUT)
   } catch (err) {
-    targets = { agent: null, workspaces: [], error: message(err) }
+    targets = { chat: { agent: null, workspaces: [], error: message(err) }, servers: [], unread: [] }
   }
   // The user may have shut the menu meanwhile.
-  if (menuOpen()) setAnalyze({ targets, workspace: targets.workspaces[0]?.id ?? null })
+  if (menuOpen()) setAnalyze({ targets, workspace: targets.chat.workspaces[0]?.id ?? null })
 }
 
-function showAnalyzePreview(): void {
-  setAnalyze({ step: 'preview' })
-  root.querySelector<HTMLElement>('.analyze-card')?.focus({ preventScroll: true })
+/** Shows what would go to the one picked; for a bot it also asks Orca for the bot's Home Chat. */
+async function showAnalyzePreview(to: Picked): Promise<void> {
+  setAnalyze({ step: 'preview', to, home: null, send: null, opened: null })
+  const card = root.querySelector<HTMLElement>('.analyze-card')
+  card?.focus({ preventScroll: true })
+  card?.scrollIntoView({ block: 'nearest' })
+  if (to.kind === 'chat') return
+  let home: HomeChat
+  try {
+    home = await orca.plugin.request('analyze.bot', { server: to.server, bot: to.bot }, TIMEOUT)
+  } catch (err) {
+    home = { ok: false, error: message(err) }
+  }
+  // The user may have picked another one meanwhile.
+  if (analyze.to === to) setAnalyze({ home })
 }
 
-/** Starts the chat: only from a click on the button, once, with what the preview shows. */
-async function startAnalysis(): Promise<void> {
-  const { targets, workspace, prompt, show, send } = analyze
-  const agent = targets?.agent
-  const where = targets?.workspaces.find((w) => w.id === workspace)?.name
-  if (send?.state === 'sending' || !agent || !workspace || !where || !analysis) return
-  const request = { id: crypto.randomUUID(), agent: agent.id, workspace, text: analysisText(prompt, analysis), show }
-  setAnalyze({ send: { state: 'sending' }, copied: null })
+/** Sends what the preview shows: only from a click on the button, and once. */
+async function sendAnalysis(): Promise<void> {
+  const { targets, to, home, workspace, prompts, show, send } = analyze
+  if (send?.state === 'sending' || !analysis) return
+  const where = targets?.chat.workspaces.find((w) => w.id === workspace)?.name ?? ''
+  let address: SendRequest['to']
+  if (to.kind === 'bot') {
+    if (!home?.ok) return
+    address = { ...to, chat: home.chat }
+  } else {
+    const agent = targets?.chat.agent?.id
+    if (!agent || !workspace || !where) return
+    address = { kind: 'chat', agent, workspace, show }
+  }
+  const request: SendRequest = { id: crypto.randomUUID(), to: address, text: analysisText(prompts[to.kind], analysis) }
+  setAnalyze({ send: { state: 'sending' }, opened: null })
   let next: AnalyzeState['send']
   try {
-    next = { ...(await orca.plugin.request('analyze.start', request, TIMEOUT)), agent: agent.name, where }
+    next = { ...(await orca.plugin.request('analyze.send', request, TIMEOUT)), where }
   } catch (err) {
-    // The worker did not answer, but it may have started the chat.
-    next = { state: 'unknown', error: message(err), agent: agent.name, where }
+    // The worker did not answer, but it may have sent it.
+    next = { state: 'unknown', error: message(err), where }
   }
   setAnalyze({ send: next })
 }
 
-async function copyAnalysis(): Promise<void> {
-  if (!analysis) return
-  const text = analysisText(analyze.prompt, analysis)
-  let copied = false
+/** Has Orca show the bot that got the numbers. */
+async function showAnalyzedBot(): Promise<void> {
+  const { to, opened } = analyze
+  if (to.kind !== 'bot' || opened?.state === 'opening') return
+  setAnalyze({ opened: { state: 'opening' } })
+  let next: AnalyzeState['opened']
   try {
-    await navigator.clipboard.writeText(text)
-    copied = true
-  } catch {
-    // Where the page may not use the clipboard, a selected field can still be copied from.
-    const field = document.createElement('textarea')
-    field.value = text
-    document.body.appendChild(field)
-    field.select()
-    copied = document.execCommand('copy')
-    field.remove()
-    root.querySelector<HTMLElement>('[data-action="analyze-copy"]')?.focus({ preventScroll: true })
+    const result = await orca.plugin.request('analyze.open', { server: to.server, bot: to.bot }, { timeoutMs: 30_000 })
+    next = result.ok ? { state: 'asked' } : { state: 'failed', error: result.error }
+  } catch (err) {
+    next = { state: 'failed', error: message(err) }
   }
-  setAnalyze({ copied: copied ? 'yes' : 'no' })
+  if (analyze.to === to) setAnalyze({ opened: next })
 }
 
 function openTrace(id: string): void {
@@ -318,11 +334,12 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'open-item') void openItem(data.key ?? '')
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
-  else if (data.action === 'analyze-chat') showAnalyzePreview()
+  else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
+  else if (data.action === 'analyze-bot') void showAnalyzePreview({ kind: 'bot', server: data.server ?? '', bot: data.name ?? '' })
   else if (data.action === 'analyze-close') setAnalyze({ step: 'shut', send: null })
-  else if (data.action === 'analyze-reset') setAnalyze({ prompt: ANALYZE_PROMPT, copied: null })
-  else if (data.action === 'analyze-copy') void copyAnalysis()
-  else if (data.action === 'analyze-send') void startAnalysis()
+  else if (data.action === 'analyze-reset') setAnalyze({ prompts: { ...analyze.prompts, [analyze.to.kind]: PROMPTS[analyze.to.kind] } })
+  else if (data.action === 'analyze-send') void sendAnalysis()
+  else if (data.action === 'analyze-show-bot') void showAnalyzedBot()
   else if (data.action === 'back') update({ trace: null })
   else if (data.action === 'clear-selection') update({ selection: null })
   else if (data.action === 'earlier') {
@@ -368,7 +385,7 @@ root.addEventListener('change', (event) => {
 root.addEventListener('input', (event) => {
   const el = event.target as HTMLTextAreaElement
   if (el.dataset.field !== 'analyze-prompt') return
-  analyze = { ...analyze, prompt: el.value, copied: null }
+  analyze = { ...analyze, prompts: { ...analyze.prompts, [analyze.to.kind]: el.value } }
   late = true
 })
 

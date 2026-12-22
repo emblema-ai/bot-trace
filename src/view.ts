@@ -250,13 +250,13 @@ function tabBar(ui: UiState): string {
   )
 }
 
-function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters, end = ''): string {
+function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters): string {
   return (
     '<div class="filters">' +
     (of.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(of.macs, f.mac, 'Every server')}</select>` : '') +
     `<select data-filter="bot" aria-label="Bot" title="Bot">${options(of.bots, f.bot, 'Every bot')}</select>` +
     `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${f.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${f.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
-    `${end}</div>`
+    '</div>'
   )
 }
 
@@ -268,7 +268,7 @@ function metricsHeader(v: ViewInput, m: MetricsState): string {
     '<header class="top">' +
     titleRow([read, m.reading ? 'reading…' : ''].filter(Boolean).join(' · '), m.reading, "Read every Orca's history now") +
     tabBar(v.ui) +
-    (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }, analyzeButton(v.analyze ?? NO_ANALYSIS)) : '') +
+    (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }) : '') +
     (m.error ? `<div class="callout danger">${esc(`The last read failed: ${m.error}`)}</div>` : '') +
     (m.data ? metricsWarnings(m.data) : '') +
     '</header>'
@@ -702,9 +702,10 @@ export function renderApp(input: ViewInput): string {
     if (input.ui.tab === 'metrics' && !input.ui.trace) {
       const state = input.metrics ?? NO_METRICS
       const timeZone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-      const body = renderMetricsTab({ state, filters: filtersOf(input.ui), timeZone, opens: input.opens ?? {}, folds: input.folds ?? new Set() })
-      const preview = state.data && input.analyze && input.analysis ? analyzePreview(input.analyze, input.analysis, analyzedPart(state.data, filtersOf(input.ui)), input.folds?.has(DATA_FOLD) ?? false) : ''
-      return `<div class="bt">${metricsHeader(input, state)}<main>${preview}${body}</main></div>`
+      const filters = filtersOf(input.ui)
+      const { analyze: a = NO_ANALYSIS, analysis, folds = new Set<string>() } = input
+      const analyze = { button: analyzeButton(a), preview: state.data && analysis ? analyzePreview(a, analysis, analyzedPart(state.data, filters), folds.has(DATA_FOLD)) : '' }
+      return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, analyze })}</main></div>`
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     const head = renderHeader(v, snap, graph)

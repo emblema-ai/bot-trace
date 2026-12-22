@@ -30,7 +30,7 @@ test('shut, the tab says what waits, where the load sits and what stands still, 
   assert.match(html, /data-tab="metrics" aria-selected="true">Metrics</)
   assert.match(words(html), /read 5m ago/)
   assert.deepEqual([...html.matchAll(/data-metric="(\w+)"/g)].map((m) => m[1]), GROUPS)
-  assert.equal(part(html, 'answers'), '1 waiting for you the oldest for 1d Typical wait 1h down from 2h in the 7 days before By day and at night, slowest quarter')
+  assert.equal(part(html, 'answers'), '1 waiting for you the oldest for 1d Analyze it Typical wait 1h down from 2h in the 7 days before By day and at night, slowest quarter')
   // Questions only: the handoffs are behind the line below them.
   assert.equal(part(html, 'load'), 'Who gets asked 3 questions between bots Docs Bot 3 Busiest pairs Release Desk → Docs Bot 3 All bots and pairs, first reply, handoffs')
   assert.equal(part(html, 'still'), 'What stands still Unchanged items 2 for over 7 days Stuck workers 3 times in 7 days, 1 still stuck now')
@@ -170,7 +170,7 @@ test('a server that was not read is named at the top and on every group, with no
 
 test('what was not read says so, never zero', async () => {
   const html = tab({ data: await rows({ spare: true }) }, { mac: 'Spare Box' }, { folds: FOLDS })
-  assert.equal(part(html, 'answers'), 'Waiting for you Not read')
+  assert.equal(part(html, 'answers'), 'Waiting for you Not read Analyze it')
   assert.equal(part(html, 'load'), 'Who gets asked Not read')
   assert.equal(part(html, 'still'), 'What stands still Unchanged items Not read Stuck workers Not read')
   assert.match(part(html, 'rest'), /^Items opened and closed Not read How/)

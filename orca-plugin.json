@@ -3,7 +3,7 @@
   "id": "bot-trace",
   "name": "Bot Trace",
   "version": "0.9.0",
-  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. The Metrics tab counts how long your answers take, who gets asked and what stands still, and can hand the numbers to your own agent. It reads only, until you press a button.",
+  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. The Metrics tab counts how long your answers take, who gets asked and what stands still, and can send the numbers to your own agent or to one of your bots. It reads only, until you press a button.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",

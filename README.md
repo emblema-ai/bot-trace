@@ -28,9 +28,9 @@ And it counts, over the last 24 hours or 7 days and beside the period before: **
 take, which bots get asked most, and what stands still**.
 
 It reads, and does two things more, each only when you press its button. **Open item** asks Orca to
-show an item in its bot's Home tab. **Analyze it**, on the Metrics tab, starts a new chat with your own
-agent and gives it the numbers with a prompt you can read and edit first; that chat uses your agent
-and its tokens. Everything else uses no language model, and nothing needs an API key or a network
+show an item in its bot's Home tab. **Analyze it**, on the Metrics tab, sends the numbers with a prompt
+you can read and edit first, to a new chat with your own agent or to the bot you pick. The bot gets it
+in its Home Chat as a message from you. Either uses that agent and its tokens. Everything else uses no language model, and nothing needs an API key or a network
 service: what Bot Trace shows comes from the `orca` CLI on your machine.
 
 ## What you see
@@ -47,8 +47,8 @@ A sidebar panel, **Bot Trace**, with three tabs:
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands
   still, over the last 24 hours or 7 days. Each part opens for the details, with the number of the
-  period before under each one. See [The numbers](#the-numbers). **Analyze it** has your own agent say
-  what they mean. See [Analyze it](#analyze-it).
+  period before under each one. See [The numbers](#the-numbers). **Analyze it** has your own agent, or
+  one of your bots, say what they mean. See [Analyze it](#analyze-it).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
@@ -72,7 +72,7 @@ It asks for:
 | `trusted-worker` | Orca's plugin API has no way to read orchestration mail, runs, bots or items, so the worker runs the `orca` CLI itself. |
 | `agent:read` | To read the new mail soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
-| `agent:launch` | To start a new chat with your own agent when you press **Start the chat** in Analyze it, and at no other time. The worker does it with the `orca` CLI, which would not need this entry: it is here so that you decide about it. |
+| `agent:launch` | To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission that names a message to a chat, and this one is the closest. The worker does both with the `orca` CLI, which would not need this entry: it is here so that you decide about it. |
 | `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's filters. |
 | `settings:own` | To read its own settings: which Orcas to read. |
 
@@ -105,15 +105,22 @@ For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number
 `open` (no shell), and Orca shows the item. That button needs macOS; everything else works wherever
 the `orca` CLI runs.
 
-For **Analyze it** it runs these three, on this Orca only (`src/launch.ts`):
+For **Analyze it** it runs these (`src/send.ts`). For a bot on a paired server they go there, with
+`--environment <id>`:
 
 | Command | Used for |
 | --- | --- |
 | `orca agent installed --json` | which agent is your default, when you open the menu |
 | `orca worktree ps --json` | in which workspaces the chat can start, when you open the menu |
-| `orca agent launch --agent <id> --worktree <workspace> --prompt=<text> --json` | the new chat, when you press **Start the chat**; with `--focus` if you ticked **Go to the chat when it starts** |
+| `orca bot list --json` | the bots on each Orca, when you open the menu |
+| `orca bot chats --json --bot <name>` | which chat is the Home Chat of the bot you picked, and again when you send. Orca's answer also has the last words of each chat; Bot Trace does not use, show or keep them. |
+| `orca agent show --json --id=<chat>` | whether that bot is working, so that you know if the message waits |
+| `orca agent launch --agent <id> --worktree <workspace> --prompt=<text> --json` | the new chat, when you press **Start the chat**; with `--focus` if **Go to the chat when it starts** is ticked |
+| `orca agent send --id=<chat> --text=<text> --json` | the message to a bot, when you press **Send to** that bot. If Orca's answer is lost, it runs once more with `--retry-request <request id>`: Orca then says what became of the message, and never sends it twice. |
 
-Apart from that chat it changes nothing: it sends no mail and writes to no bot, answers no prompts,
+**Open** a bot, after a message, hands Orca's link `orca://bot/<bot-id>` to macOS `open`.
+
+Apart from that chat and that message it changes nothing: it sends no other mail, answers no prompts,
 and changes no items, bots, terminals or workspaces. It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short reason
 (an error message, or the command a permission prompt asks about). For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
@@ -202,17 +209,24 @@ What to keep in mind:
 
 ### Analyze it
 
-**Analyze it**, beside the filters of the Metrics tab, asks your own agent where you do well, where
+**Analyze it**, beside what waits for you on the Metrics tab, asks an agent where you do well, where
 not, and what to change. Nothing is sent when you open it, on a refresh or on a timer: only the button
-**Start the chat** sends, once for each press.
+of the preview sends, once for each press.
 
-1. The menu names your default agent, the one Orca starts for a new agent tab.
-2. The preview shows the prompt, which you can edit, and says what goes with it. **Show the numbers
-   that go along** opens all of it.
-3. You pick the workspace the chat starts in. It proposes the one you look at. The home of a bot is not
-   offered, as an agent started there would be that bot; then it proposes the one used last.
-4. **Start the chat** starts it, and the panel says what Orca answered. If Orca does not say whether
-   the chat started, the panel tells you to look before you start another; it never tries again by itself.
+1. The menu has a new chat first, with your default agent: the one Orca starts for a new agent tab.
+   Under it are your bots, by the server they live on. The bots of a server that could not be read are
+   not there, and the menu says so.
+2. The preview says who gets it and shows the prompt, which you can edit. **Show the numbers that go
+   along** opens the rest.
+3. For a **new chat** you pick the workspace it starts in. It proposes the one you look at. The home of
+   a bot is not offered, as an agent started there would be that bot; then it proposes the one used last.
+4. A **bot** gets the text in its Home Chat, and sees it as a message from you: Orca offers no way to
+   open a separate chat with it. The prompt has one sentence more for it, to answer in that chat
+   without starting workers. If the bot is working, or waits for an answer from you, the preview says
+   that the message waits behind that. It never goes into the middle of the bot's work.
+5. **Start the chat** or **Send to** the bot sends it, and the panel says what Orca answered. That a
+   bot's chat took the message does not mean that the bot has read it. If Orca does not say what
+   happened, the panel tells you to look before you send again; it does not send again by itself.
 
 | What goes along | What never does |
 | --- | --- |
@@ -221,7 +235,7 @@ not, and what to change. Nothing is sent when you open it, on a refresh or on a 
 | the titles of the items that wait for you or have not changed for 7 days, at most 12 of each | the reason a read failed |
 | which reads failed, on which server | |
 
-It goes to your agent as any chat does, so to the company that runs its model. The whole text is an
+It goes to the agent as any chat does, so to the company that runs its model. The whole text is an
 argument of the `orca` command, so for the moment that command runs, other programs on your computer
 can see it in the list of processes.
 
@@ -229,10 +243,6 @@ The prompt tells the agent not to claim more than the numbers say: they show wha
 small counts and single days do not compare; waits at night are not slow answers; a server that was not
 read is left out. It treats names and titles as data, and tells the agent to change nothing and to
 write to no bot. The agent works with the rights you gave it, so that is a request, not a lock.
-
-A bot cannot be picked. Orca takes mail for a bot only from a terminal or a chat, and a plugin has
-neither (`no_active_sender_terminal`). **Copy** puts the prompt and the numbers on the clipboard, to
-paste into a bot's chat yourself.
 
 ### As a report
 
@@ -245,10 +255,10 @@ bun tools/report.ts --days 7 --json   # everything, with each ask listed
 bun tools/report.ts --help            # night hours, servers to leave out, writing to files
 ```
 
-It runs the commands listed above except the two for new mail and Needs you. It names the servers it
-read, the first day their mail covers, and every read that failed. The report holds the names of your
-bots, subjects and item titles, but no text of a message or an item. Keep it out of any repository;
-`--out` refuses to write into one.
+It runs the read commands of the first two tables above, except the two for new mail and Needs you. It
+names the servers it read, the first day their mail covers, and every read that failed. The report
+holds the names of your bots, subjects and item titles, but no text of a message or an item. Keep it
+out of any repository; `--out` refuses to write into one.
 
 ## Install
 

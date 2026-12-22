@@ -1,6 +1,6 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
-import type { LaunchAnswer, LaunchRequest, LaunchTargets } from './launch'
 import type { TraceDetail } from './model'
+import type { BotName, HomeChat, OpenBotAnswer, SendAnswer, SendRequest, SendTargets } from './send'
 import type { Snapshot } from './snapshot'
 
 export type ListAnswer = { snapshot: Snapshot | null; refreshing: boolean; error: string | null }
@@ -38,11 +38,15 @@ declare module 'orca' {
      * item's key (`<mac>:<number>`): the worker finds the item and its bot itself, so nothing else
      * can be asked for. */
     'item.open': { input: { key: string }; output: ItemOpenAnswer }
-    /** Which agent and workspaces a new chat can have. A read, when the user opens Analyze it. */
-    'analyze.targets': { output: LaunchTargets }
-    /** Starts one new chat with the text the user saw, when they press the button for it. The same
-     * `id` never starts a second one. */
-    'analyze.start': { input: LaunchRequest; output: LaunchAnswer }
+    /** Who can get the numbers: a new chat, or a bot. A read, when the user opens Analyze it. */
+    'analyze.targets': { output: SendTargets }
+    /** The Home Chat of the bot the user picked, and whether it is busy. A read. */
+    'analyze.bot': { input: BotName; output: HomeChat }
+    /** Sends the text the user saw, to a new chat or to a bot, when they press the button for it.
+     * The same `id` never sends a second time. */
+    'analyze.send': { input: SendRequest; output: SendAnswer }
+    /** Has Orca show a bot from the menu, through its orca://bot/ link, on the user's press. */
+    'analyze.open': { input: BotName; output: OpenBotAnswer }
     /** The panel is showing (or not): while it shows, the worker reads mail on agent events
      * and items every minute; while it does not, only what the status bar needs. */
     'panel.seen': { input: { visible: boolean }; output: { open: boolean } }

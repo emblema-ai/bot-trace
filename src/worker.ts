@@ -13,12 +13,13 @@
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
 // a setting changes. It only reads, apart from two buttons, each only when the user presses it:
 // Open item hands Orca's orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item;
-// Analyze it starts a new chat with the user's own agent, on the text they saw (launch.ts).
+// Analyze it sends the text they saw to a new chat with their own agent, or to a bot (send.ts).
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import type { ItemOpenAnswer, ListAnswer } from './protocol'
 import {
   DEFAULT_SERVER_SETTINGS,
+  botLink,
   collectHost,
   execRunner,
   findOrcaCli,
@@ -35,9 +36,9 @@ import {
   type ServerSettings,
   type UrlOpener
 } from './cli'
-import { LAUNCH_TIMEOUT_MS, launcher } from './launch'
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
+import { SEND_TIMEOUT_MS, sender as analyzeSender } from './send'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, writeSnapshot } from './store'
 
@@ -119,8 +120,8 @@ export function afterPass(s: Schedule, pass: Pass, startedAt: number, plan = pla
 type Options = {
   /** Replaces the CLI; tests answer from fixtures. */
   runner?: Runner | null
-  /** Replaces the CLI for the one command that starts a chat. Without it a replaced `runner` starts
-   * none, so no test can. */
+  /** Replaces the CLI for the two commands that send. Without it a replaced `runner` sends nothing,
+   * so no test can. */
   sender?: Runner
   now?: () => number
   /** Reads exactly these Orcas, without listing the servers or reading the settings. */
@@ -171,7 +172,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     const bin = findOrcaCli(process.execPath, process.env)
     if (bin) {
       runner = execRunner(bin, process.env)
-      sender ??= execRunner(bin, process.env, LAUNCH_TIMEOUT_MS)
+      sender ??= execRunner(bin, process.env, SEND_TIMEOUT_MS)
     }
   }
   const openUrl: UrlOpener = options.openUrl ?? macOpener
@@ -193,6 +194,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   let hostsStale = true
   let servers: Server[] = []
   let serversError: string | null = null
+  /** What the panel calls this Orca. */
+  let here = THIS_ORCA
   let schedule: Schedule = NEW_SCHEDULE
   let inflight: Promise<void> | null = null
   let inflightPass: Pass | null = null
@@ -284,6 +287,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       // Named as a paired server calls it, unless a server already goes by that name.
       const name = inferLocalMac(local, data.filter((d) => !d.local), THIS_ORCA)
       local.mac = data.some((d) => !d.local && d.mac === name) ? THIS_ORCA : name
+      here = local.mac
     }
     // An Orca's errors are logged when they change, not on every pass.
     const errors = data
@@ -386,9 +390,13 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('metrics.get', () => metrics.get())
   orca.panels.handle('metrics.refresh', () => metrics.refresh())
 
-  const analyze = launcher({
+  const analyze = analyzeSender({
     read: counted,
     send: counting(sender),
+    async hosts(run) {
+      const hosts = await currentHosts(false, run)
+      return { hosts: hosts.map((h) => (h.environment === null ? { ...h, mac: here } : h)), error: serversError }
+    },
     async focused() {
       try {
         return (await orca.host.call('workspace.readContext', undefined))?.workspaceId ?? null
@@ -396,10 +404,16 @@ export default function activate(orca: OrcaWorkerApi): void {
         return null
       }
     },
+    async openBot(id) {
+      stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1
+      await openUrl(botLink(id))
+    },
     log: (line) => orca.log(line)
   })
   orca.panels.handle('analyze.targets', () => analyze.targets())
-  orca.panels.handle('analyze.start', (input) => analyze.start(input))
+  orca.panels.handle('analyze.bot', (input) => analyze.homeChat(input))
+  orca.panels.handle('analyze.send', (input) => analyze.send(input))
+  orca.panels.handle('analyze.open', (input) => analyze.open(input))
 
   orca.panels.handle('trace.list', async () => {
     seen()

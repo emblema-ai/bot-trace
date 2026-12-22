@@ -1,15 +1,17 @@
-// Analyze it: the prompt and the data that go out, what the preview says about them, and the one
-// command that starts a chat. The sender is a stand-in everywhere: no test starts an agent.
+// Analyze it: the prompt and the data that go out, what the preview says about them, and the two
+// commands that send: one starts a chat, one puts a message into a bot's Home Chat. The sender is a
+// stand-in everywhere: no test starts an agent or reaches a bot.
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import { NOW, SECRET, ZONE, fakeOrca, type FakeOptions } from '../test/fixtures/report'
 import { METRICS_NOW, demoMetrics } from '../test/demo-metrics'
-import { ANALYZE_PROMPT, analysisData, analysisText, dataText, namesIn } from './analyze'
-import { NO_ANALYSIS, type AnalyzeState } from './analyze-view'
-import { CliError } from './cli'
+import { ANALYZE_PROMPT, BOT_PROMPT, analysisData, analysisText, dataText, namesIn } from './analyze'
+import { NO_ANALYSIS, PROMPTS, type AnalyzeState } from './analyze-view'
+import { CliError, botLink } from './cli'
 import { readHistory } from './history'
-import { TEXT_MAX, launchChat, launchTargets, type LaunchRequest, type LaunchTargets } from './launch'
 import { buildReport, metricsData, type MetricsData, type Report } from './metrics'
 import { NIGHT, NO_METRICS } from './metrics-view'
+import { THIS_ORCA } from './model'
+import { TEXT_MAX, chatTargets, sendToChat, startChat, type HomeChat, type SendAnswer, type SendTargets, type SendTo } from './send'
 import { DEFAULT_UI, renderApp, type UiState } from './view'
 import * as main from './worker'
 
@@ -43,6 +45,13 @@ test('the prompt asks for what was agreed and warns of each known mistake', () =
     /Change no file, item or setting, and write to no bot/
   ])
     assert.match(ANALYZE_PROMPT, needed)
+})
+
+test('a bot gets the same prompt and one sentence more', () => {
+  const more = 'This is for you to answer yourself, in this chat, without starting workers.\n\n'
+  assert.equal(BOT_PROMPT.replace(more, ''), ANALYZE_PROMPT)
+  assert.match(BOT_PROMPT, /at the end of this message\.\n\nThis is for you to answer yourself.*workers\.\n\nAnswer in plain words/)
+  assert.ok(!ANALYZE_PROMPT.includes('answer yourself'))
 })
 
 test('the data has the numbers of both periods, and no text of any message or subject', async () => {
@@ -135,45 +144,46 @@ const answers = (agents: unknown = AGENTS, worktrees: unknown = WORKTREES) => as
   JSON.stringify({ ok: true, result: args[0] === 'agent' ? { agents } : { worktrees } })
 
 test('the user\'s default agent, in the workspace they look at, never in a bot\'s home', async () => {
-  const seen = await launchTargets(answers(), 'r1::/w/alpha')
+  const seen = await chatTargets(answers(), 'r1::/w/alpha')
   assert.deepEqual(seen, {
     agent: { id: 'claude', name: 'Claude' },
     workspaces: [{ id: 'r1::/w/alpha', name: 'Alpha (shop)' }, { id: 'r1::/w/beta', name: 'Beta (shop)' }, { id: 'folder:notes', name: 'Notes' }],
     error: null
   })
   // Looking at a bot's home, at a workspace elsewhere or at nothing: the one used last.
-  for (const focused of ['folder:home-1', 'r1::/w/far', null]) assert.equal((await launchTargets(answers(), focused)).workspaces[0].id, 'r1::/w/beta')
-  const twins = await launchTargets(answers(AGENTS, [WORKTREES[0], { ...WORKTREES[1], displayName: 'Alpha' }]), null)
+  for (const focused of ['folder:home-1', 'r1::/w/far', null]) assert.equal((await chatTargets(answers(), focused)).workspaces[0].id, 'r1::/w/beta')
+  const twins = await chatTargets(answers(AGENTS, [WORKTREES[0], { ...WORKTREES[1], displayName: 'Alpha' }]), null)
   assert.deepEqual(twins.workspaces.map((w) => w.name), ['Alpha (shop), beta', 'Alpha (shop), alpha'])
-  assert.equal((await launchTargets(answers([{ id: 'codex', name: 'Codex' }]), null)).agent?.id, 'codex')
-  assert.equal((await launchTargets(answers([]), null)).error, 'Orca finds no agent on this computer.')
-  assert.match((await launchTargets(answers(AGENTS, [HOME]), null)).error ?? '', /no workspace/)
-  const down = await launchTargets(async () => Promise.reject(new Error('Orca is not running')), null)
+  assert.equal((await chatTargets(answers([{ id: 'codex', name: 'Codex' }]), null)).agent?.id, 'codex')
+  assert.equal((await chatTargets(answers([]), null)).error, 'Orca finds no agent on this computer.')
+  assert.match((await chatTargets(answers(AGENTS, [HOME]), null)).error ?? '', /no workspace/)
+  const down = await chatTargets(async () => Promise.reject(new Error('Orca is not running')), null)
   assert.deepEqual(down, { agent: null, workspaces: [], error: 'Orca is not running' })
 })
 
 // ---------------------------------------------------------------------------------------------
-// The one command that starts something
+// The two commands that send something
 
-const TO = { agent: 'claude', workspace: 'r1::/w/alpha', text: '--help "me" $(rm) `x`\n; all of it', show: false }
+const TO = { agent: 'claude', workspace: 'r1::/w/alpha', show: false }
+const TEXT = '--help "me" $(rm) `x`\n; all of it'
 const started = (outcome: unknown, prompt: unknown, warning?: string) => async () => JSON.stringify({ ok: true, result: { outcome, prompt, warning, worktreeId: 'r1::/w/alpha' } })
 
 test('the prompt is one argument, whatever is in it', async () => {
   const calls: (readonly string[])[] = []
   const send = async (args: readonly string[]) => (calls.push(args), started({ kind: 'structured' }, { outcome: 'journaled' })())
-  await launchChat(send, TO)
-  await launchChat(send, { ...TO, workspace: 'folder:notes', show: true })
-  assert.deepEqual(calls[0], ['agent', 'launch', '--agent', 'claude', '--worktree', 'id:r1::/w/alpha', `--prompt=${TO.text}`, '--json'])
-  assert.deepEqual(calls[1].slice(4), ['--worktree', 'folder:notes', `--prompt=${TO.text}`, '--focus', '--json'])
+  await startChat(send, TO, TEXT)
+  await startChat(send, { ...TO, workspace: 'folder:notes', show: true }, TEXT)
+  assert.deepEqual(calls[0], ['agent', 'launch', '--agent', 'claude', '--worktree', 'id:r1::/w/alpha', `--prompt=${TEXT}`, '--json'])
+  assert.deepEqual(calls[1].slice(4), ['--worktree', 'folder:notes', `--prompt=${TEXT}`, '--focus', '--json'])
 })
 
 test('what Orca said about the start is told as it said it', async () => {
   const chat = { kind: 'structured', sessionId: 's' }
-  assert.deepEqual(await launchChat(started(chat, { outcome: 'journaled' }), TO), { state: 'started', kind: 'chat', prompt: 'arrived', warning: null })
-  assert.deepEqual(await launchChat(started({ kind: 'terminal' }, { outcome: 'handed-to-terminal' }, 'Slow start'), TO), { state: 'started', kind: 'terminal', prompt: 'arrived', warning: 'Slow start' })
-  assert.deepEqual(await launchChat(started(chat, { outcome: 'not-delivered' }), TO), { state: 'started', kind: 'chat', prompt: 'missing', warning: null })
-  assert.deepEqual(await launchChat(started(chat, { outcome: 'unconfirmed' }), TO), { state: 'started', kind: 'chat', prompt: 'unknown', warning: null })
-  const fails = (err: Error) => launchChat(async () => Promise.reject(err), TO)
+  assert.deepEqual(await startChat(started(chat, { outcome: 'journaled' }), TO, TEXT), { state: 'started', kind: 'chat', prompt: 'arrived', warning: null })
+  assert.deepEqual(await startChat(started({ kind: 'terminal' }, { outcome: 'handed-to-terminal' }, 'Slow start'), TO, TEXT), { state: 'started', kind: 'terminal', prompt: 'arrived', warning: 'Slow start' })
+  assert.deepEqual(await startChat(started(chat, { outcome: 'not-delivered' }), TO, TEXT), { state: 'started', kind: 'chat', prompt: 'missing', warning: null })
+  assert.deepEqual(await startChat(started(chat, { outcome: 'unconfirmed' }), TO, TEXT), { state: 'started', kind: 'chat', prompt: 'unknown', warning: null })
+  const fails = (err: Error) => startChat(async () => Promise.reject(err), TO, TEXT)
   // A refusal, and a CLI that never ran: nothing started.
   assert.equal((await fails(new CliError('no such workspace', 'selector_not_found', true))).state, 'failed')
   assert.equal((await fails(new CliError('it did not run (ENOENT)', null, false))).state, 'failed')
@@ -181,8 +191,62 @@ test('what Orca said about the start is told as it said it', async () => {
   assert.equal((await fails(new CliError('lost', 'agent_session_operation_unknown', true))).state, 'unknown')
   assert.equal((await fails(new CliError('no answer in time', null, true))).state, 'unknown')
   assert.equal((await fails(new Error('odd'))).state, 'unknown')
-  assert.equal((await launchChat(async () => 'half an ans', TO)).state, 'unknown')
-  assert.equal((await launchChat(started(null, null), TO)).state, 'unknown')
+  assert.equal((await startChat(async () => 'half an ans', TO, TEXT)).state, 'unknown')
+  assert.equal((await startChat(started(null, null), TO, TEXT)).state, 'unknown')
+})
+
+const HERE = { mac: 'Laptop', environment: null }
+const FAR = { mac: 'Build Box', environment: 'env-1' }
+const took = (delivery = 'delivered') => JSON.stringify({ ok: true, result: { status: 'accepted', receipt: { orcaSessionId: 'x', requestId: 'r-1', delivery } } })
+
+test('a message to a chat is one argument, goes to its server, and never into the middle of the work', async () => {
+  const calls: (readonly string[])[] = []
+  const send = async (args: readonly string[]) => (calls.push(args), took(calls.length === 1 ? 'admitted_queued' : 'delivered'))
+  assert.deepEqual(await sendToChat(send, HERE, 'chat-1', TEXT), { state: 'accepted', queued: true })
+  assert.deepEqual(await sendToChat(send, FAR, 'chat-2', TEXT), { state: 'accepted', queued: false })
+  assert.deepEqual(calls[0], ['agent', 'send', '--id=orca_session_id:chat-1', `--text=${TEXT}`, '--json'])
+  assert.deepEqual(calls[1], ['agent', 'send', '--id=orca_session_id:chat-2', `--text=${TEXT}`, '--environment', 'env-1', '--json'])
+  assert.ok(!calls.flat().includes('--now'))
+})
+
+test('a lost answer is asked for once more with the same request id, and never sent anew', async () => {
+  const lost = (data: Record<string, unknown>, code: string | null = 'runtime_timeout') =>
+    new CliError('orca agent send failed: No answer. Orchestration mutation request ID: r-7 The message may have been accepted. Rerun the exact command with --text=secret --retry-request r-7', code, true, data)
+  const play = async (...answers: (string | Error)[]) => {
+    const calls: (readonly string[])[] = []
+    const answer = await sendToChat(async (args) => {
+      const next = answers[calls.push(args) - 1]
+      if (typeof next !== 'string') throw next
+      return next
+    }, FAR, 'chat-1', TEXT)
+    return { answer, calls }
+  }
+  const good = await play(lost({ orchestrationRequestId: 'r-7' }), took('admitted_queued'))
+  assert.deepEqual(good.answer, { state: 'accepted', queued: true })
+  assert.deepEqual(good.calls[1], [...good.calls[0], '--retry-request', 'r-7'])
+  // Orca has no receipt for it, or is gone: it may have arrived.
+  const still = await play(lost({ orchestrationRequestId: 'r-7' }), new CliError('has no receipt to replay', 'retry_not_replayable', true))
+  assert.deepEqual(still.answer, { state: 'unknown', error: 'orca agent send failed: No answer.' })
+  assert.equal(still.calls.length, 2)
+  // Without a request id there is nothing to ask with, so nothing is repeated.
+  for (const [code, data] of [['runtime_timeout', {}], ['runtime_unavailable', {}], ['operation_unknown', {}], ['runtime_error', {}], [null, {}]] as const) {
+    const { answer, calls } = await play(lost(data, code))
+    assert.equal(answer.state, 'unknown', String(code))
+    assert.equal(calls.length, 1)
+  }
+  assert.equal((await play('half an ans')).answer.state, 'unknown')
+  assert.equal((await play(JSON.stringify({ ok: true, result: {} }))).answer.state, 'unknown')
+  // These say that nothing was sent.
+  for (const err of [
+    new CliError('no such agent', 'agent_unknown', true, { effectsApplied: false }),
+    new CliError('no such server', 'invalid_argument', true),
+    lost({ requestSent: false, orchestrationRequestId: 'r-7' }),
+    new CliError('it did not run (ENOENT)', null, false)
+  ]) {
+    const { answer, calls } = await play(err)
+    assert.equal(answer.state, 'failed')
+    assert.equal(calls.length, 1)
+  }
 })
 
 let worker: TestWorker | undefined
@@ -192,21 +256,54 @@ afterEach(async () => {
   main.configure({})
 })
 
+type Bots = Record<string, { bots: Record<string, unknown>[] | Error; chats?: Record<string, Record<string, unknown>[] | Error>; states?: Record<string, unknown> }>
+const home = (id: string, more: Record<string, unknown> = {}) => ({ id, home: true, closed: false, title: SECRET, lastAsked: SECRET, lastSaid: SECRET, ...more })
+/** Two Orcas: "" is this one, which also lists the paired server's bot. */
+const BOTS: Bots = {
+  '': {
+    bots: [{ id: 'b-1', name: 'Test Lab', chats: { home: true } }, { id: 'b-2', name: 'Docs Bot', chats: { home: true } }, { id: 'b-9', name: 'Release Desk', server: { id: 'env-1' }, chats: { home: null } }, { id: 'b-3', name: 'New Bot', chats: { home: false } }],
+    chats: { 'Docs Bot': [home('old', { closed: true }), home('guest', { homeOf: 'grant-1' }), { id: 'side', home: false, closed: false }, home('docs-home', { homeOf: 'owner' })], 'Test Lab': [home('gone', { closed: true })] },
+    states: { 'docs-home': [{ state: 'working', lastAssistantMessage: SECRET }] }
+  },
+  'env-1': { bots: [{ id: 'b-9', name: 'Release Desk', chats: { home: true } }], chats: { 'Release Desk': [home('desk-home')] }, states: { 'desk-home': [] } }
+}
+const flag = (args: readonly string[], name: string) => args[args.indexOf(name) + 1]
+const orcaWith = (bots: Bots) => async (args: readonly string[]) => {
+  const at = bots[args.includes('--environment') ? flag(args, '--environment') : '']
+  const give = (key: string, value: unknown) => {
+    if (value instanceof Error) throw value
+    return JSON.stringify({ ok: true, result: { [key]: value } })
+  }
+  const kind = args.slice(0, 2).join(' ')
+  if (kind === 'bot list') return give('bots', at.bots)
+  if (kind === 'bot chats') return give('chats', at.chats?.[flag(args, '--bot')] ?? [])
+  if (kind === 'agent show') return give('places', at.states?.[args[3].replace('--id=orca_session_id:', '')])
+  return answers()(args)
+}
+
 /** The worker over the made-up answers above, and a sender that only takes notes. */
-async function mounted(send?: (args: readonly string[]) => Promise<string>) {
+async function mounted(send?: (args: readonly string[]) => Promise<string>, bots: Bots = BOTS) {
   const reads: string[] = []
   const sent: (readonly string[])[] = []
+  const urls: string[] = []
+  const logs: string[] = []
   let clock = NOW
   main.configure({
-    runner: async (args) => (reads.push(args.slice(0, 2).join(' ')), answers()(args)),
-    sender: async (args) => (sent.push(args), (send ?? started({ kind: 'structured' }, { outcome: 'journaled' }))(args)),
+    runner: async (args) => (reads.push(args.slice(0, 2).join(' ')), orcaWith(bots)(args)),
+    sender: async (args) => (sent.push(args), (send ?? (args[1] === 'send' ? async () => took() : started({ kind: 'structured' }, { outcome: 'journaled' })))(args)),
+    hosts: [HERE, FAR],
+    openUrl: async (url) => void urls.push(url),
     now: () => clock,
     timer: false
   })
   worker = await mountWorker(main, { host: mockHost() })
-  const start = (r: Partial<LaunchRequest> = {}) => (worker as TestWorker).request('analyze.start', { id: 'press-1', agent: 'claude', workspace: 'r1::/w/alpha', text: 'Look', show: false, ...r })
-  return { worker, reads, sent, start, later: (ms: number) => (clock += ms) }
+  const ask = <T>(name: string, input?: Record<string, unknown>) => (worker as TestWorker).request(name, input as never) as Promise<T>
+  const press = (to: Partial<SendTo>, r: { id?: string; text?: string } = {}) => ask<SendAnswer>('analyze.send', { id: 'press-1', text: 'Look', ...r, to })
+  const start = (r: { id?: string; text?: string; agent?: string; workspace?: string } = {}) => press({ kind: 'chat', agent: r.agent ?? 'claude', workspace: r.workspace ?? 'r1::/w/alpha', show: false }, { ...('id' in r ? { id: r.id } : {}), ...('text' in r ? { text: r.text } : {}) })
+  return { ask, press, reads, sent, urls, logs, start, later: (ms: number) => (clock += ms) }
 }
+const DOCS = { kind: 'bot', server: THIS_ORCA, bot: 'Docs Bot', chat: 'docs-home' } as const
+const DESK = { kind: 'bot', server: 'Build Box', bot: 'Release Desk', chat: 'desk-home' } as const
 
 test('a double click starts one chat, and so does the same press sent again', async () => {
   let release = () => {}
@@ -218,7 +315,7 @@ test('a double click starts one chat, and so does the same press sent again', as
   assert.equal((first as { state: string }).state, 'started')
   assert.deepEqual(second, first)
   // Another press while one is being started is refused, not queued.
-  assert.deepEqual(other, { state: 'failed', error: 'Another analysis is being started now.' })
+  assert.deepEqual(other, { state: 'failed', error: 'Another analysis is being sent now.' })
   assert.deepEqual(await start(), first)
   assert.equal(sent.length, 1)
 })
@@ -235,9 +332,11 @@ test('a start whose end is not known is not repeated', async () => {
 })
 
 test('no refresh, timer or open menu sends anything', async () => {
-  const { worker, reads, sent, later } = await mounted()
-  const targets = (await worker.request('analyze.targets')) as LaunchTargets
-  assert.equal(targets.agent?.id, 'claude')
+  const { reads, sent, urls, later } = await mounted()
+  if (!worker) return
+  const targets = (await worker.request('analyze.targets')) as SendTargets
+  assert.equal(targets.chat.agent?.id, 'claude')
+  assert.equal(((await worker.request('analyze.bot', { server: 'Build Box', bot: 'Release Desk' })) as HomeChat).ok, true)
   assert.ok(reads.includes('agent installed') && reads.includes('worktree ps'))
   await worker.request('panel.seen', { visible: true })
   await worker.request('trace.refresh')
@@ -246,13 +345,13 @@ test('no refresh, timer or open menu sends anything', async () => {
     later(60_000)
     await main.runDuePass()
   }
-  assert.equal(sent.length, 0)
-  assert.ok(!reads.includes('agent launch') && !reads.includes('orchestration send'))
+  assert.equal(sent.length + urls.length, 0)
+  for (const sends of ['agent launch', 'agent send', 'orchestration send']) assert.ok(!reads.includes(sends))
 })
 
 test('only what the menu offered can be started', async () => {
   const { sent, start } = await mounted()
-  const refused = async (r: Partial<LaunchRequest>, why: RegExp) => assert.match(((await start(r)) as { error: string }).error, why)
+  const refused = async (r: Parameters<typeof start>[0], why: RegExp) => assert.match(((await start(r)) as { error: string }).error, why)
   await refused({ id: 'a', workspace: 'folder:home-1' }, /that workspace/)
   await refused({ id: 'b', workspace: 'r1::/w/far' }, /that workspace/)
   await refused({ id: 'c', agent: 'codex' }, /that agent/)
@@ -262,36 +361,150 @@ test('only what the menu offered can be started', async () => {
   assert.equal(sent.length, 0)
 })
 
-test('a replaced runner alone can start nothing', async () => {
-  main.configure({ runner: answers(), now: () => NOW, timer: false })
+test('a replaced runner alone can send nothing', async () => {
+  main.configure({ runner: orcaWith(BOTS), hosts: [HERE, FAR], now: () => NOW, timer: false })
   worker = await mountWorker(main, { host: mockHost() })
-  const answer = await worker.request('analyze.start', { id: 'a', agent: 'claude', workspace: 'r1::/w/alpha', text: 'Look', show: false })
-  assert.equal((answer as { state: string }).state, 'failed')
+  for (const to of [{ kind: 'chat', agent: 'claude', workspace: 'r1::/w/alpha', show: false }, DOCS] as const)
+    assert.equal(((await worker.request('analyze.send', { id: to.kind, text: 'Look', to })) as SendAnswer).state, 'failed')
+})
+
+test('the menu has the bots with a Home Chat, by the server they live on', async () => {
+  const { ask, reads } = await mounted()
+  assert.deepEqual((await ask<SendTargets>('analyze.targets')).servers, [{ server: THIS_ORCA, bots: ['Docs Bot', 'Test Lab'] }, { server: 'Build Box', bots: ['Release Desk'] }])
+  // Their chats are looked up only for the bot that is picked.
+  assert.ok(!reads.includes('bot chats') && !reads.includes('agent show'))
+})
+
+test('bots of a server that was not read are not offered, and the server is named', async () => {
+  const { ask, press, sent } = await mounted(undefined, { ...BOTS, 'env-1': { bots: new Error('ssh said something private') } })
+  const t = await ask<SendTargets>('analyze.targets')
+  assert.deepEqual(t.servers.map((s) => s.server), [THIS_ORCA])
+  assert.deepEqual(t.unread, ['Build Box'])
+  assert.equal(t.chat.error, null)
+  assert.match(((await press(DESK)) as { error: string }).error, /does not offer that bot/)
+  assert.equal(sent.length, 0)
+})
+
+test('the Home Chat is the open one of the owner, and the preview knows if the bot is busy', async () => {
+  const look = async (states: unknown, bot = 'Docs Bot') => {
+    await worker?.deactivate()
+    const { ask } = await mounted(undefined, { ...BOTS, '': { ...BOTS[''], states: { 'docs-home': states } } })
+    return ask<HomeChat>('analyze.bot', { server: THIS_ORCA, bot })
+  }
+  const is = (busy: string | null) => ({ ok: true, chat: 'docs-home', busy })
+  assert.deepEqual(await look([{ state: 'working', lastAssistantMessage: SECRET }]), is('works'))
+  assert.deepEqual(await look([{ state: 'blocked' }]), is('asks'))
+  assert.deepEqual(await look([{ state: 'waiting' }]), is('asks'))
+  assert.deepEqual(await look([{ state: 'done' }]), is('no'))
+  assert.deepEqual(await look([]), is('no'))
+  // A word Bot Trace does not know, or no answer: it says that it does not know.
+  assert.deepEqual(await look([{ state: 'dreaming' }]), is(null))
+  assert.deepEqual(await look(new Error('no answer')), is(null))
+  assert.deepEqual(await look([], 'Test Lab'), { ok: false, error: 'Test Lab has no open Home Chat.' })
+  assert.deepEqual(await look([], 'New Bot'), { ok: false, error: 'Orca does not offer that bot now.' })
+})
+
+test('a bot gets the text in its Home Chat, on its own server, and a double click sends once', async () => {
+  const { press, sent, logs } = await mounted(async () => took('admitted_queued'))
+  const [first, second] = await Promise.all([press(DESK, { text: 'Look here' }), press(DESK, { text: 'Look here' })])
+  assert.deepEqual(first, { state: 'accepted', queued: true })
+  assert.deepEqual(second, first)
+  assert.deepEqual(sent, [['agent', 'send', '--id=orca_session_id:desk-home', '--text=Look here', '--environment', 'env-1', '--json']])
+  assert.deepEqual(await press(DOCS, { id: 'press-2' }), { state: 'accepted', queued: true })
+  assert.deepEqual(sent[1], ['agent', 'send', '--id=orca_session_id:docs-home', '--text=Look', '--json'])
+  // The log says that something went out, never what.
+  assert.ok(logs.every((line) => !line.includes('Look')))
+})
+
+test('only the Home Chat the preview named gets the text', async () => {
+  const bots = structuredClone(BOTS)
+  const { press, sent } = await mounted(undefined, bots)
+  const refused = async (to: Partial<SendTo>, id: string, why: RegExp) => {
+    const answer = await press(to, { id })
+    assert.equal(answer.state, 'failed')
+    assert.match((answer as { error: string }).error, why)
+  }
+  await refused({ ...DOCS, chat: 'side' }, 'a', /another Home Chat now/)
+  await refused({ ...DOCS, chat: 'desk-home' }, 'b', /another Home Chat now/)
+  await refused({ ...DOCS, server: 'Build Box' }, 'c', /does not offer that bot/)
+  await refused({ ...DOCS, bot: 'New Bot' }, 'd', /does not offer that bot/)
+  await refused({ ...DOCS, bot: 'Test Lab' }, 'e', /another Home Chat now/)
+  await refused({ kind: 'mail' as 'bot' }, 'f', /not complete/)
+  // The bot started fresh after the preview opened.
+  bots[''].chats = { 'Docs Bot': [home('docs-home', { closed: true }), home('new-home')] }
+  await refused(DOCS, 'g', /another Home Chat now/)
+  assert.equal(sent.length, 0)
+})
+
+test('the bot can be opened afterwards, and only one the menu offered', async () => {
+  const { ask, urls } = await mounted()
+  const open = (b: { server: string; bot: string }) => ask<{ ok: boolean }>('analyze.open', { server: b.server, bot: b.bot })
+  assert.deepEqual(await open(DESK), { ok: true })
+  assert.deepEqual(await open(DOCS), { ok: true })
+  assert.equal((await open({ server: 'Build Box', bot: 'Docs Bot' })).ok, false)
+  assert.equal((await open({ server: THIS_ORCA, bot: 'New Bot' })).ok, false)
+  assert.deepEqual(urls, ['orca://bot/b-9', 'orca://bot/b-2'])
+  assert.throws(() => botLink('b-1?x=1'))
 })
 
 // ---------------------------------------------------------------------------------------------
 // The menu and the preview
 
-const TARGETS: LaunchTargets = { agent: { id: 'claude', name: 'Claude' }, workspaces: [{ id: 'w1', name: 'Alpha (shop)' }, { id: 'w2', name: 'Notes' }], error: null }
-const page = (analyze: Partial<AnalyzeState>, ui: Partial<UiState> = {}, folds: string[] = []) => {
-  const data = demoMetrics()
-  return renderApp({
+const TARGETS: SendTargets = {
+  chat: { agent: { id: 'claude', name: 'Claude' }, workspaces: [{ id: 'w1', name: 'Alpha (shop)' }, { id: 'w2', name: 'Notes' }], error: null },
+  servers: [{ server: 'Laptop', bots: ['Docs Bot'] }, { server: 'Build Box', bots: ['Release Desk', 'Test <Lab>'] }],
+  unread: []
+}
+const page = (analyze: Partial<AnalyzeState>, ui: Partial<UiState> = {}, folds: string[] = [], data = demoMetrics()) =>
+  renderApp({
     answer: null, busy: false, requestError: null, detail: undefined, width: 432, timeZone: ZONE, now: METRICS_NOW, folds: new Set(folds),
     ui: { ...DEFAULT_UI, tab: 'metrics', window: '7d', ...ui }, metrics: { ...NO_METRICS, data },
     analyze: { ...NO_ANALYSIS, ...analyze }, analysis: analysisData(report(data), every)
   })
-}
 const preview = (analyze: Partial<AnalyzeState> = {}, ui: Partial<UiState> = {}, folds: string[] = []) => page({ step: 'preview', targets: TARGETS, workspace: 'w1', ...analyze }, ui, folds)
+const TO_DESK = { to: { kind: 'bot', server: 'Build Box', bot: 'Release Desk' }, home: { ok: true, chat: 'desk-home', busy: 'no' } } as const
+const strong = (html: string) => [...html.matchAll(/class="btn[^"]* ?strong"[^>]*data-action="([^"]+)"/g)].map((m) => m[1])
 
-test('the button stands beside the filters, only on the Metrics tab, and opens the menu', () => {
-  assert.match(page({}), /class="filters">.*data-action="analyze" aria-expanded="false".*<\/header>/)
+test('the button stands beside what waits for the user, in every case, and nowhere else', () => {
+  const data = demoMetrics()
+  const inLead = /data-metric="answers">(?:<p class="unread">[^<]*<\/p>)?<div class="now"><div class="waits">.*?<\/div><\/div><div class="analyze"><button[^>]*data-action="analyze" aria-expanded="false".*?<\/section>/
+  const cases = {
+    waiting: data,
+    nobody: { ...data, waits: data.waits.filter((w) => w.end !== null) },
+    'one server not read': { ...data, servers: data.servers.map((s, i) => (i === 0 ? { ...s, messages: null, items: null, read: 'nothing' as const } : s)) },
+    'nothing read': { ...data, servers: data.servers.map((s) => ({ ...s, messages: null, items: null, read: 'nothing' as const })) }
+  }
+  for (const [name, rows] of Object.entries(cases)) {
+    const html = page({}, {}, [], rows)
+    assert.match(html, inLead, name)
+    assert.deepEqual(strong(html), ['analyze'], name)
+    assert.ok(!html.split('</header>')[0].includes('data-action="analyze"'), name)
+  }
+  assert.match(words(page({}, {}, [], cases.nobody)), /0 waiting for you Analyze it Typical wait/)
+  assert.match(words(page({}, {}, [], cases['nothing read'])), /Waiting for you Not read Analyze it/)
   assert.ok(!page({}, { tab: 'graph' }).includes('data-action="analyze"'))
+})
+
+test('only one button is filled: the one that sends takes over while the preview is open', () => {
+  assert.deepEqual(strong(page({ step: 'menu', targets: TARGETS })), ['analyze'])
+  assert.deepEqual(strong(preview()), ['analyze-send'])
+  assert.deepEqual(strong(preview(TO_DESK)), ['analyze-send'])
+  assert.deepEqual(strong(preview({ ...TO_DESK, send: { state: 'unknown', error: 'x', where: '' } })), ['analyze-send'])
+  assert.deepEqual(strong(preview({ ...TO_DESK, send: { state: 'accepted', queued: false, where: '' } })), [])
+})
+
+test('the menu has a new chat first, then the bots by server, and names a server it could not read', () => {
   assert.ok(!page({}).includes('data-action="analyze-chat"'))
   const menu = page({ step: 'menu', targets: TARGETS })
-  assert.match(words(menu), /New chat Claude answers on this computer Not for bots yet/)
-  // Until Orca has answered, and when it found nothing, there is nothing to pick.
+  assert.match(words(menu), /New chat Claude answers on this computer Bots on Laptop Docs Bot Bots on Build Box Release Desk Test &lt;Lab&gt;/)
+  assert.match(menu, /data-action="analyze-bot" data-server="Build Box" data-name="Release Desk"/)
+  assert.match(words(page({ step: 'menu', targets: { ...TARGETS, unread: ['Farm'] } })), /this computer Farm was not read, so its bots are not here\. Bots on Laptop/)
+  assert.match(words(page({ step: 'menu', targets: { ...TARGETS, unread: ['Farm', 'Attic'] } })), /Farm and Attic were not read, so their bots are not here\./)
+  // Until Orca has answered there is nothing to pick; without an agent there are still the bots.
   assert.match(page({ step: 'menu' }), /data-action="analyze-chat" disabled/)
-  assert.match(page({ step: 'menu', targets: { agent: null, workspaces: [], error: 'Orca <finds> no agent' } }), /disabled><b>New chat<\/b><span class="unread">Orca &lt;finds&gt; no agent/)
+  const noAgent = page({ step: 'menu', targets: { ...TARGETS, chat: { agent: null, workspaces: [], error: 'Orca <finds> no agent' } } })
+  assert.match(noAgent, /disabled><b>New chat<\/b><span class="unread">Orca &lt;finds&gt; no agent/)
+  assert.ok(noAgent.includes('data-action="analyze-bot"'))
 })
 
 test('before anything is sent the preview shows the prompt, the data and who gets it', () => {
@@ -299,28 +512,61 @@ test('before anything is sent the preview shows the prompt, the data and who get
   assert.match(html, /<textarea data-field="analyze-prompt"[^>]*>Look at how I work/)
   assert.match(words(html), /Claude gets this prompt and the numbers of these 7 days and the 7 days before, for every bot: \d+ bot names, \d+ item titles, no message text\./)
   assert.match(html, /<option value="w1" selected>Alpha \(shop\)<\/option>/)
+  // Whoever starts a chat wants to read its answer.
+  assert.match(html, /<input type="checkbox" data-field="analyze-show" checked>/)
   assert.equal([...html.matchAll(/data-action="analyze-send"/g)].length, 1)
-  assert.match(words(html), /Start the chat Copy Uses your agent and its tokens\./)
+  assert.match(words(html), /Start the chat Uses your agent and its tokens\./)
   // The filters are named, and the data opens in place.
   assert.match(words(preview({}, { bot: 'Docs Bot' })), /for Docs Bot: \d/)
   assert.match(words(preview({}, { window: '24h' })), /these 24 hours and the 24 hours before/)
   assert.match(preview({}, {}, ['analyze data']), /<pre data-scroll="data"[^>]*>\{\n &quot;howToRead/)
   // Edits stay, as text, and can be taken back.
   assert.ok(!html.includes('analyze-reset'))
-  const edited = preview({ prompt: 'Mine </textarea><b>' })
+  const edited = preview({ prompts: { ...PROMPTS, chat: 'Mine </textarea><b>' } })
   assert.match(edited, />Mine &lt;\/textarea&gt;&lt;b&gt;<\/textarea><button class="quiet" data-action="analyze-reset"/)
 })
 
+test('the preview for a bot names it and its server, and says before sending if the message waits', () => {
+  const html = preview(TO_DESK)
+  assert.match(words(html), /Analyze with Release Desk on Build Box/)
+  assert.match(html, /This is for you to answer yourself, in this chat, without starting workers\./)
+  assert.match(words(html), /Release Desk on Build Box gets this prompt and the numbers of .* no message text\. It comes into the Home Chat of the bot, as a message from you\./)
+  assert.match(words(html), /Send to Release Desk Uses the bot's agent and its tokens\./)
+  // The workspace and the tick box belong to a new chat.
+  assert.ok(!html.includes('analyze-workspace') && !html.includes('analyze-show"'))
+  assert.ok(!html.includes('waits behind'))
+  const busy = (b: 'works' | 'asks' | null) => words(preview({ ...TO_DESK, home: { ok: true, chat: 'desk-home', busy: b } }))
+  assert.match(busy('works'), /Release Desk is working now, so the message waits behind that work\. Send to/)
+  assert.match(busy('asks'), /Release Desk waits for an answer from you now, so the message waits behind that\. Send to/)
+  assert.match(busy(null), /Orca does not say whether Release Desk is working now\. If it is, the message waits/)
+  // Nothing can be sent until the Home Chat is known.
+  for (const none of [null, { ok: false, error: 'Release Desk has no open Home Chat.' }] as const) assert.match(preview({ ...TO_DESK, home: none }), /data-action="analyze-send" disabled/)
+  assert.match(words(preview({ ...TO_DESK, home: { ok: false, error: 'Release Desk has no open Home Chat.' } })), /This cannot be sent\. Release Desk has no open Home Chat\./)
+})
+
 test('after the click it says what happened, and offers to send again only by hand', () => {
-  const sent = (send: Record<string, unknown>) => preview({ send: { agent: 'Claude', where: 'Alpha (shop)', ...send } as AnalyzeState['send'] })
+  const sent = (send: Record<string, unknown>) => preview({ send: { where: 'Alpha (shop)', ...send } as AnalyzeState['send'] })
   const sending = sent({ state: 'sending' })
   for (const action of ['analyze-send', 'analyze-close']) assert.match(sending, new RegExp(`data-action="${action}" disabled`))
   assert.match(sending, /<textarea[^>]* readonly>/)
   const good = sent({ state: 'started', kind: 'chat', prompt: 'arrived', warning: null })
   assert.match(words(good), /Claude started in a new chat in Alpha \(shop\)\. The answer comes there, in its newest tab\./)
   assert.ok(!good.includes('analyze-send'))
-  assert.match(words(sent({ state: 'started', kind: 'terminal', prompt: 'missing', warning: null })), /new terminal in Alpha \(shop\), but the prompt did not arrive\. Copy it and paste it there\. Start another chat/)
+  assert.match(words(sent({ state: 'started', kind: 'terminal', prompt: 'missing', warning: null })), /new terminal in Alpha \(shop\), but the prompt did not arrive\. Close that tab and start another chat\. Start another chat/)
   assert.match(words(sent({ state: 'started', kind: 'chat', prompt: 'unknown', warning: 'Slow.' })), /could not confirm that the prompt arrived\. Look there first\. Orca adds: Slow\./)
   assert.match(words(sent({ state: 'failed', error: 'No <room>' })), /No chat was started\. No &lt;room&gt; Start the chat/)
   assert.match(words(sent({ state: 'unknown', error: 'no answer in time' })), /did not say whether the chat started, so it may be running\. Look for a new tab in Alpha \(shop\) before you start another\. no answer in time Start another chat/)
+})
+
+test('a chat that took the message is not said to have read it', () => {
+  const sent = (send: SendAnswer, opened: AnalyzeState['opened'] = null) => preview({ ...TO_DESK, send: { where: '', ...send }, opened })
+  const good = sent({ state: 'accepted', queued: false })
+  assert.match(words(good), /The Home Chat of Release Desk took the message\. That does not mean that the bot has read it\. The answer comes in that chat\. Open Release Desk/)
+  assert.ok(!good.includes('analyze-send') && good.includes('data-action="analyze-show-bot"'))
+  assert.match(words(sent({ state: 'accepted', queued: true })), /took the message, and it waits there behind what the bot does now\./)
+  assert.match(words(sent({ state: 'accepted', queued: true }, { state: 'asked' })), /Orca was asked to show it\. If it does not, look for Release Desk among the bots in Orca, on Build Box\./)
+  assert.match(words(sent({ state: 'accepted', queued: true }, { state: 'failed', error: 'No way.' })), /No way\. Look for Release Desk among the bots in Orca, on Build Box\./)
+  const unknown = words(sent({ state: 'unknown', error: 'no answer in time' }))
+  assert.match(unknown, /did not say whether the message arrived, so it may have\. Look in the Home Chat of Release Desk before you send it again\. no answer in time Open Release Desk Send again to Release Desk/)
+  assert.match(words(sent({ state: 'failed', error: 'No such chat.' })), /Nothing was sent\. No such chat\. Send to Release Desk/)
 })
