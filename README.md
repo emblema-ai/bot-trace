@@ -24,6 +24,9 @@ worker that stopped without reporting, mail that did not arrive, or a worker tha
 blocked), and **who has the ball**: for each piece of bot work, who was handed it last, and since
 when.
 
+And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
+take, which bots get asked most, and what stands still**.
+
 It only reads. The one thing it does that is not a read is **Open item**, a button that asks Orca to
 show an item in its bot's Home tab. It uses no LLM, no API key and no network service: everything it
 shows comes from the `orca` CLI on your machine.
@@ -225,12 +228,13 @@ with eight bots, and this Orca, which Build Box calls "Laptop", with three. `tes
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
 tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
 9000 messages and 800 items. `test/fixtures/report.ts` makes up the mail and items for the metrics,
-with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for a picture of
-the tab.
+with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
+picture of the tab.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in
-a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph.
+a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph. The
+picture of the Metrics tab shows the numbers of `test/demo-metrics.ts`.
 
 ## License
 

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.8.0",
-  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. Read-only.",
+  "version": "0.9.0",
+  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. The Metrics tab counts how long your answers take, who gets asked and what stands still. Read-only.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
@@ -24,6 +24,11 @@
       "path": "media/trace.png",
       "alt": "One trace: the item it waits on, then a swimlane of handoffs, questions and done reports between Release Desk, two workers and Docs Bot over time.",
       "caption": "A trace as a swimlane: every handoff, question and report, lane by lane."
+    },
+    {
+      "path": "media/metrics.png",
+      "alt": "The Metrics tab: 4 items wait for you, with your typical wait. Below, bars for the bots asked most, the busiest pairs, and what stands still.",
+      "caption": "Metrics: how long your answers take, which bots get asked most, and what stands still."
     }
   ],
   "engines": {
