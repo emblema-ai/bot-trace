@@ -1,9 +1,9 @@
 // The metrics report: `bun tools/report.ts --days 7 --json`. See tools/args.ts for the options.
 // Plain Node cannot run it, because Bot Trace's files import each other without an extension.
 import { execRunner, findOrcaCli } from '../src/cli'
+import { readHistory } from '../src/history'
+import { buildReport, metricsData } from '../src/metrics'
 import { USAGE, parseArgs, repositoryOf, writePrivate } from './args'
-import { readHistory } from './history'
-import { buildReport } from './metrics'
 import { plain, renderText } from './text'
 
 async function main(): Promise<void> {
@@ -19,8 +19,9 @@ async function main(): Promise<void> {
   const bin = findOrcaCli(process.execPath, process.env)
   if (!bin) throw new Error('The orca CLI was not found.')
   const now = Date.now()
-  const history = await readHistory(execRunner(bin, process.env), { since: now - 2 * args.days * 86_400_000, now, skip: args.skip })
-  const report = buildReport(history, { now, days: args.days, night: args.night, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
+  const since = now - 2 * args.days * 86_400_000
+  const history = await readHistory(execRunner(bin, process.env), { since, now, skip: args.skip })
+  const report = buildReport(metricsData(history, { now, since, subjects: true }), { days: args.days, night: args.night, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
   // JSON escapes the control characters below U+0020 itself; a terminal can act on these too.
   const json = `${JSON.stringify(report, null, 2).replace(/[\u007f-\u009f]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`)}\n`
   if (args.out !== null) {

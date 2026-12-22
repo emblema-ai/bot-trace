@@ -1,15 +1,16 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
-// It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`)
-// and, when the user presses Open item, to open an item in Orca (`item.open`); it keeps its tab,
-// filters and selection in the plugin's storage. Everything it shows is built
-// by the pure functions in view.ts and graph.ts; this file puts the HTML on the page and turns
-// clicks into state.
+// It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
+// and `metrics.get` and `metrics.refresh` while the Metrics tab shows) and, when the user presses
+// Open item, to open an item in Orca (`item.open`); it keeps its tab, filters and selection in the
+// plugin's storage. Everything it shows is built by the pure functions in view.ts, metrics-view.ts
+// and graph.ts; this file puts the HTML on the page and turns clicks into state.
 import './protocol'
 import type { TraceDetail } from './model'
-import type { ListAnswer } from './protocol'
+import type { ListAnswer, MetricsStatus } from './protocol'
 import { ALL, normalizeSnapshot } from './snapshot'
-import { readSnapshot } from './store'
+import { readMetrics, readSnapshot } from './store'
 import { edgeId } from './graph'
+import { NO_METRICS, type MetricsState } from './metrics-view'
 import { DEFAULT_UI, PAGE, PANEL_CSS, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
 
 const UI_KEY = 'ui'
@@ -27,6 +28,7 @@ let detail: TraceDetail | null | undefined = undefined
 let earlier = 0
 let width = 0
 let opens: Record<string, OpenState> = {}
+let metrics: MetricsState = NO_METRICS
 /** The cards folded open; forgotten when the panel closes. */
 const folds = new Set<string>()
 
@@ -57,7 +59,7 @@ function render(): void {
   width = pageWidth()
   const focused = focusedControl()
   try {
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds })
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, metrics })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -109,6 +111,31 @@ async function loadList(refresh = false): Promise<void> {
   }
 }
 
+const onMetrics = () => ui.tab === 'metrics' && !ui.trace
+
+/** The rows as the worker stored them, when they are not the ones shown. */
+async function takeMetrics(status: MetricsStatus): Promise<void> {
+  if (status.readAt !== null && status.readAt !== metrics.data?.readAt) metrics = { ...metrics, data: (await readMetrics(orca.storage)) ?? metrics.data }
+  metrics = { ...metrics, reading: status.reading, error: status.error }
+}
+
+/** Shows the last numbers at once and has the worker read the history when they are old, or now. */
+async function loadMetrics(refresh = false): Promise<void> {
+  if (refresh) metrics = { ...metrics, reading: true }
+  render()
+  try {
+    if (!metrics.data) {
+      metrics = { ...metrics, data: await readMetrics(orca.storage) }
+      if (metrics.data) render()
+    }
+    const ask = refresh ? orca.plugin.request('metrics.refresh', undefined, TIMEOUT) : orca.plugin.request('metrics.get', undefined, TIMEOUT)
+    await takeMetrics(await ask)
+  } catch (err) {
+    metrics = { ...metrics, reading: false, error: message(err) }
+  }
+  render()
+}
+
 async function loadDetail(id: string): Promise<void> {
   try {
     const d = await orca.plugin.request('trace.detail', { id }, TIMEOUT)
@@ -157,6 +184,17 @@ function select(kind: 'node' | 'edge', id: string): void {
   update({ selection: same || reverse ? null : { kind, id } })
 }
 
+/** A pair of the Metrics tab, on the graph with its messages. */
+function showPair(id: string): void {
+  update({ tab: 'graph', trace: null, selection: { kind: 'edge', id } })
+  root.querySelector('.pick')?.scrollIntoView({ block: 'nearest' })
+}
+
+function showTab(tab: UiState['tab']): void {
+  update({ tab, trace: null })
+  if (tab === 'metrics') void loadMetrics()
+}
+
 /** Folds a card open or shut. Shutting a long one keeps its top in view. */
 function toggleFold(key: string): void {
   const open = !folds.delete(key)
@@ -177,10 +215,10 @@ function jump(name: string): void {
 
 root.addEventListener('click', (event) => {
   const target = event.target as Element | null
-  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-trace],[data-bot]')
+  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-pair],[data-trace],[data-bot]')
   if (!el || el.tagName === 'INPUT') return
   const data = (el as HTMLElement | SVGElement).dataset
-  if (data.action === 'refresh') void loadList(true)
+  if (data.action === 'refresh') void (onMetrics() ? loadMetrics(true) : loadList(true))
   else if (data.action === 'open-item') void openItem(data.key ?? '')
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'back') update({ trace: null })
@@ -188,10 +226,11 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'earlier') {
     earlier += PAGE
     render()
-  } else if (data.tab === 'graph' || data.tab === 'ball') update({ tab: data.tab, trace: null })
+  } else if (data.tab === 'graph' || data.tab === 'ball' || data.tab === 'metrics') showTab(data.tab)
   else if (data.jump !== undefined) jump(data.jump)
   else if (data.node !== undefined) select('node', data.node)
   else if (data.edge !== undefined) select('edge', data.edge)
+  else if (data.pair !== undefined) showPair(data.pair)
   else if (data.trace !== undefined) openTrace(data.trace)
   else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: null })
 })
@@ -239,8 +278,14 @@ window.addEventListener('resize', () => {
   }, 120)
 })
 
-// "read 3m ago" and the waiting times move on by themselves.
-setInterval(render, 60_000)
+// "read 3m ago" and the waiting times move on by themselves. While the Metrics tab shows, the
+// worker is asked too: it reads the history anew once the numbers are old.
+setInterval(() => (onMetrics() && showing() ? void loadMetrics() : render()), 60_000)
+
+orca.plugin.on('metrics.updated', (status) => {
+  if (!status || !onMetrics()) return
+  void takeMetrics(status).then(render)
+})
 
 // After each pass: reload what changed, or only move "read … ago" on (unless the last reload
 // failed, so what is shown may be old).
@@ -284,6 +329,7 @@ async function start(): Promise<void> {
   }
   render()
   if (ui.trace) void loadDetail(ui.trace)
+  if (onMetrics()) void loadMetrics()
   await loadList()
 }
 

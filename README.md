@@ -30,7 +30,7 @@ shows comes from the `orca` CLI on your machine.
 
 ## What you see
 
-A sidebar panel, **Bot Trace**, with two tabs:
+A sidebar panel, **Bot Trace**, with three tabs:
 
 - **Graph**: your bots as a ring around **You**. Arrows are handoffs and questions between bots
   (thicker for more); dashed arrows point at You for items in Needs you. Badges count those items,
@@ -40,6 +40,9 @@ A sidebar panel, **Bot Trace**, with two tabs:
   how the bots are split between your servers; **Explain** opens what every mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
+- **Metrics**: how long your answers take, who gets asked, and what stands still, over the last 24
+  hours or 7 days, with the same number for the period before beside each one. See
+  [The numbers](#the-numbers).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
@@ -63,13 +66,13 @@ It asks for:
 | `trusted-worker` | Orca's plugin API has no way to read orchestration mail, runs, bots or items, so the worker runs the `orca` CLI itself. |
 | `agent:read` | To read the new mail soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them. |
-| `storage:own` | To keep the last list it showed, so the panel opens at once, and the panel's filters. |
+| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's filters. |
 | `settings:own` | To read its own settings: which Orcas to read. |
 
 ### The commands it runs
 
 Only these read commands, on this Orca and, with `--environment <id>`, on each paired server
-(`src/cli.ts`, `READ_COMMANDS`):
+(`READ_COMMANDS` in `src/cli.ts`, `HISTORY_COMMANDS` in `src/history.ts`):
 
 | Command | Used for |
 | --- | --- |
@@ -82,13 +85,26 @@ Only these read commands, on this Orca and, with `--environment <id>`, on each p
 | `orca bot list --json` | the bots on each Orca |
 | `orca bot item list --status needs-you --json --limit 100 --bot <name>` | the items in Needs you, one bot at a time |
 
+The Metrics tab reads the history with these three, and with the ones above for runs, workers,
+workspaces and bots (there with every page). They run only while that tab is open:
+
+| Command | Used for |
+| --- | --- |
+| `orca orchestration inbox --json --full --limit 100000` | the whole inbox, for asks and first replies up to 14 days back |
+| `orca bot item list --all --json --limit 100 --bot <name>` | every item of a bot, closed ones too |
+| `orca bot item show --json <number>` | when the status of an item changed, for the items that changed in the last 14 days or are in Needs you |
+
 For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number>`, to macOS
 `open` (no shell), and Orca shows the item. That button needs macOS; everything else works wherever
 the `orca` CLI runs.
 
 It never sends mail, answers prompts, or changes items, bots, terminals or workspaces. It stores
 the list it last showed: subjects, item titles and questions, and for stuck workers a short reason
-(an error message, or the command a permission prompt asks about). It never stores message bodies.
+(an error message, or the command a permission prompt asks about). For the Metrics tab it stores
+14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
+and when workers were stuck; and the titles, numbers and states of items. If a server could not be
+read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
+item's history.
 
 ## Settings
 
@@ -111,6 +127,12 @@ changes. A server that cannot be reached shows a warning; the others still show.
 | slow | each minute while the panel shows, and on Refresh | the newest 200 messages, worktrees, runs, workers, bots, items |
 | fast | after an agent changes status while the panel shows, at most every 10 s | the newest 200 messages |
 | counts | each minute while the panel is closed | the newest 200 messages, and every 3 minutes the items |
+
+The Metrics tab is on none of these timers. Its history is read when you open the tab and the
+numbers are over 10 minutes old, every 10 minutes while it stays open, and on Refresh there. It shows
+the last numbers with their time until the new ones are in, and runs four commands at a time, so that
+the other tabs do not wait for it. The first read opens every item that changed in 14 days and can
+take half a minute or more; a later one opens only what changed since.
 
 Item reads are one CLI call per bot, so with many bots they are most of the calls. With the panel
 closed, the status bar's Needs you count can be up to 3 minutes old. The storage key `stats` counts
@@ -137,11 +159,36 @@ shows in the lists and on the graph but on no piece of work. Item numbers count 
 on one server is not item 41 on another. Each Orca's name comes from `orca environment list`; this
 Orca takes the name its servers' mail gives it, or "This Orca".
 
-## A report in numbers
+## The numbers
 
-`tools/report.ts` counts how your bots work together and wait on you, in the last days and in as many
-days before them. It is a command for a terminal, run with [Bun](https://bun.sh) from a copy of this
-repository. The plugin does not run it, and its approval does not cover it.
+The **Metrics** tab, and the report command below, count the same way with the same code
+(`src/metrics.ts`):
+
+| Part | What it counts |
+| --- | --- |
+| Your answers | from an item entering Needs you until your answer: the typical wait, what the slowest quarter took at least, by day and at night, and how many wait now. Waits a bot ended, waits you ended without an answer and open ones are counted apart |
+| Who gets asked | the questions each bot got from other bots, its share of all questions, and its typical time to a first reply; the handoffs it got stand apart, as many only bring news |
+| Busiest pairs | questions and handoffs from one bot to another; click a pair to see it on the graph |
+| Items | opened, closed and open now. The open ones without a change for 7 days unfold by bot, each with **Open item** |
+| Stuck workers | how often, per kind, and how long |
+
+An ask, a wait or a stuck worker counts in the period it began in. Typical is the median: half took
+less. Night is 23:00 to 08:00 by your computer's clock. The filters for server, bot and period work
+here too; a bot's share stays its share of all questions.
+
+What to keep in mind:
+
+- A first reply may only say "on it". Orca's automatic notices are not replies.
+- A wait that a bot ended may be one you answered in its chat, or one the bot took back: Orca does not
+  record which.
+- Orca does not record when a stuck worker moved on, so those times are estimated from its later mail.
+- Asks whose bot is not known, and a bot's mail with its own workers, are left out.
+- A server that could not be read shows as not read, never as zero.
+
+### As a report
+
+`tools/report.ts` prints the same numbers in a terminal, for any number of days, with each ask listed.
+It runs with [Bun](https://bun.sh) from a copy of this repository; the plugin does not run it.
 
 ```sh
 bun tools/report.ts --days 7          # a short text
@@ -149,32 +196,10 @@ bun tools/report.ts --days 7 --json   # everything, with each ask listed
 bun tools/report.ts --help            # night hours, servers to leave out, writing to files
 ```
 
-| Part | What it counts |
-| --- | --- |
-| Who asks whom | questions and handoffs between two bots, apart, in each direction; the JSON lists each with date, type, subject and first reply |
-| Load per bot | what each bot received and sent, its share, and how long the first reply took |
-| Waits on you | from an item entering Needs you until your answer, by day and at night; waits a bot ended, waits you ended without an answer, and open ones are counted apart |
-| Items | opened, closed, open now, and open without a change for 7 days |
-| Stuck workers | how often, per kind, and how long until later mail shows the worker moved on |
-
-An ask, a wait or a stuck worker counts in the period it began in. Asks whose bot is not known, and a
-bot's mail with its own workers, are left out and counted apart. A first reply may only say "on it";
-Orca's automatic notices are not replies.
-
-It names the servers it read, the first day their mail covers, and every read that failed: a part
-that could not be read is marked incomplete or empty, never counted as zero.
-
-It only reads: the commands listed above except the two for new mail and Needs you, and these
-(`tools/history.ts`, `REPORT_COMMANDS`):
-
-| Command | Used for |
-| --- | --- |
-| `orca orchestration inbox --json --full --limit 100000` | the whole inbox |
-| `orca bot item list --all --json --limit 100 --bot <name>` | every item, closed ones too |
-| `orca bot item show --json <number>` | the history of the items that changed in the two periods |
-
-The report holds the names of your bots, subjects and item titles, but no text of a message or an
-item. Keep it out of any repository; `--out` refuses to write into one.
+It runs the commands listed above except the two for new mail and Needs you. It names the servers it
+read, the first day their mail covers, and every read that failed. The report holds the names of your
+bots, subjects and item titles, but no text of a message or an item. Keep it out of any repository;
+`--out` refuses to write into one.
 
 ## Install
 
@@ -190,7 +215,7 @@ for more asks again.
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, store, panel view and report tests
+orca plugin test . --json      # model, CLI, worker, graph, store, metrics, panel view and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -198,8 +223,10 @@ npx tsc -p .                   # type-check
 The tests run on made-up data in `test/fixtures/sample.ts`: a paired server called "Build Box"
 with eight bots, and this Orca, which Build Box calls "Laptop", with three. `test/live-size.ts`
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
-tests check that every stored value stays under Orca's 256 KiB cap. `test/fixtures/report.ts` makes up
-the mail and items for the metrics report, with the expected answer beside each.
+tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
+9000 messages and 800 items. `test/fixtures/report.ts` makes up the mail and items for the metrics,
+with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for a picture of
+the tab.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in

@@ -9,6 +9,7 @@
 //           200 messages of each Orca, merged by id into the mail held
 //   counts  every minute while the panel is closed: the newest mail, and every 3 minutes the
 //           Needs you items, enough for the status bar
+// The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
 // a setting changes. It only reads, apart from Open item: on the user's press it hands Orca's
 // orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item.
@@ -33,6 +34,7 @@ import {
   type ServerSettings,
   type UrlOpener
 } from './cli'
+import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, writeSnapshot } from './store'
@@ -120,6 +122,8 @@ type Options = {
   hosts?: readonly HostSpec[]
   /** false stops the timer and the first pass: tests drive passes with `runDuePass`. */
   timer?: boolean
+  /** How long the metrics wait before they try a failed command again. */
+  retryWaitMs?: number
   /** Replaces macOS `open` for Orca's orca://bot/ link; tests record the URL. */
   openUrl?: UrlOpener
 }
@@ -357,6 +361,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { snapshot: await cached(), refreshing: inflight !== null, error }
   }
 
+  const metrics = metricsReader({
+    run: counted,
+    now,
+    storage: orca.storage,
+    retryWaitMs: options.retryWaitMs,
+    async hosts(fresh, run) {
+      if (fresh) hostsStale = true
+      return { hosts: await currentHosts(false, run), error: serversError }
+    },
+    done: (status) => orca.panels.post('metrics.updated', status),
+    log: (line) => orca.log(line)
+  })
+  orca.panels.handle('metrics.get', () => metrics.get())
+  orca.panels.handle('metrics.refresh', () => metrics.refresh())
+
   orca.panels.handle('trace.list', async () => {
     seen()
     if (!(await cached())) await firstRead()
@@ -388,13 +407,17 @@ export default function activate(orca: OrcaWorkerApi): void {
    * Open item: the only thing Bot Trace does that is not a read. It hands Orca's
    * orca://bot/<bot-id>?botItem=<n> link to macOS `open`; Orca's window then shows the item in its
    * bot's Home tab, on whichever Orca the bot lives, and changes no data. Only an item in Needs
-   * you now opens.
+   * you now opens, or one that is open in the metrics.
    */
   async function openItem(key: unknown): Promise<ItemOpenAnswer> {
     const k = typeof key === 'string' ? key : ''
     const refuse = (error: string): ItemOpenAnswer => ({ ok: false, key: k, error })
-    await firstRead()
-    const item = model?.items.find((i) => i.key === k)
+    const waiting = () => model?.items.find((i) => i.key === k)
+    let item = waiting() ?? (await metrics.find(k))
+    if (!item) {
+      await firstRead()
+      item = waiting() ?? null
+    }
     if (!item) return refuse(`${k ? `Item ${k}` : 'That item'} is not in Needs you now.`)
     if (!item.botId) return refuse(`Bot Trace does not know the id of ${item.bot} on ${item.mac}.`)
     try {

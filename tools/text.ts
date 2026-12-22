@@ -1,5 +1,5 @@
 // The metrics report as a short text for a person. Every number is "this period (the one before)".
-import type { FirstReply, Periods, Report, Times } from './metrics'
+import type { FirstReply, Periods, Report, Times } from '../src/metrics'
 
 /** How many pairs, bots and items the text names; the JSON has them all. */
 const TOP = 8

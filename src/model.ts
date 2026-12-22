@@ -1122,7 +1122,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
 }
 
 // ---------------------------------------------------------------------------------------------
-// The whole mail, for the metrics report (tools/metrics.ts)
+// The whole mail, for the metrics (src/metrics.ts)
 
 /** One message with the bots at its two ends; null where Bot Trace cannot tell the bot. */
 export type BotMail = {
@@ -1141,7 +1141,7 @@ export type BotMail = {
 
 /** One time a worker was stuck. `cleared`: later mail showed it moved on, at `clearedAt`. `ended`:
  * its worker ended, nobody wrote when. `open`: nothing since says it moved on. */
-export type StuckSpell = { kind: StuckKind; since: number; end: 'cleared' | 'ended' | 'open'; clearedAt: number | null }
+export type StuckSpell = { kind: StuckKind; bot: string | null; mac: string; since: number; end: 'cleared' | 'ended' | 'open'; clearedAt: number | null }
 
 export function mailHistory(hosts: HostData[]): { mail: BotMail[]; stuck: StuckSpell[] } {
   const { dir, msgs } = readMail(hosts)
@@ -1190,7 +1190,7 @@ function stuckSpells(trace: Msg[], dir: Directory): StuckSpell[] {
       continue
     }
     clear(key, m.at)
-    const spell: StuckSpell = { kind, since: m.at, end: 'open', clearedAt: null }
+    const spell: StuckSpell = { kind, bot: dir.workspaceOfDispatch(m.dispatch)?.bot ?? from.bot ?? to.bot, mac: from.mac, since: m.at, end: 'open', clearedAt: null }
     out.push(spell)
     open.set(key, { at, spell })
   }

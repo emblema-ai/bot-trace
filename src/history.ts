@@ -1,15 +1,15 @@
-// Reads what the metrics report needs from one Orca or several, through the `orca` CLI: the whole
-// inbox, the directory that says which bot is behind a chat or worker, every item, and the history
-// of the items that changed in the periods compared. Only reads. The plugin does not run this: a
-// person or an agent does, with tools/report.ts.
+// Reads what the metrics need from one Orca or several, through the `orca` CLI: the whole inbox,
+// the directory that says which bot is behind a chat or worker, every item, and the history of the
+// items that changed in the periods compared. Only reads. The panel's Metrics tab and the report
+// command (tools/report.ts) both read through here.
 //
-// A read that fails is never an empty answer here: it goes into `missing`, with the server and the
-// item, and the report says so beside the numbers it touches.
-import { READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from '../src/cli'
-import { THIS_ORCA, inferLocalMac, type HostData } from '../src/model'
+// A read that fails is never an empty answer: it goes into `missing`, with the server and the
+// item, and both say so beside the numbers it touches.
+import { READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from './cli'
+import { THIS_ORCA, inferLocalMac, type HostData } from './model'
 
-/** The commands the report runs that the plugin does not. */
-export const REPORT_COMMANDS = {
+/** The commands the metrics run besides READ_COMMANDS in cli.ts. */
+export const HISTORY_COMMANDS = {
   /** Without a limit the CLI prints 20 messages; this asks for far more than an inbox holds. */
   inbox: ['orchestration', 'inbox', '--json', '--full', '--limit', '100000'],
   /** Followed by `--bot <name>`: every item of one bot, closed ones too. */
@@ -18,9 +18,9 @@ export const REPORT_COMMANDS = {
   item: ['bot', 'item', 'show', '--json']
 } as const satisfies Record<string, readonly string[]>
 
-export const REPORT_INBOX_LIMIT = 100_000
+export const WHOLE_INBOX_LIMIT = 100_000
 /** CLI processes at a time, over all servers together. */
-const READS_AT_ONCE = 8
+export const READS_AT_ONCE = 8
 /** Pages of one list or one item's history. Far above what an Orca has today; reaching it is
  * reported as a read that did not finish. */
 const MAX_PAGES = 400
@@ -58,6 +58,10 @@ export type ServerHistory = {
 }
 
 export type History = { servers: ServerHistory[]; skipped: string[]; missing: Missing[] }
+
+/** Item histories read before, by server and item number: an item that has not changed since is
+ * not opened again. */
+export type HeldItems = Map<string, Map<number, ItemHistory>>
 
 /** What went wrong, in one line. `execRunner` keeps what a command printed out of its errors. */
 const whyFailed = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 240)
@@ -139,7 +143,7 @@ export function statusChanges(events: readonly Row[]): StatusChange[] {
   return out.sort((a, b) => a.at - b.at)
 }
 
-async function readServer(run: Runner, host: HostSpec, since: number, now: number): Promise<ServerHistory> {
+async function readServer(run: Runner, host: HostSpec, since: number, now: number, heldItems: HeldItems): Promise<ServerHistory> {
   const where = host.environment ? ['--environment', host.environment] : []
   const missing: Missing[] = []
   /** The rows, or null with a note in `missing`. */
@@ -152,7 +156,13 @@ async function readServer(run: Runner, host: HostSpec, since: number, now: numbe
     }
   }
   const one = (part: Part, args: readonly string[], key: string) => attempt(part, async () => rowsOf(parse(await run([...args, ...where]), part), key, part))
-  const paged = (part: Part, args: readonly string[], key: string) => attempt(part, async () => (await pages(run, [...args, ...where], key, part)).rows)
+  const paged = (part: Part, args: readonly string[], key: string) =>
+    attempt(part, async () => {
+      const { rows, first } = await pages(run, [...args, ...where], key, part)
+      // In a terminal bound to a Run the CLI lists only that Run's: a part, not all.
+      if (object(first.scope).source === 'bound') throw new Error(`${part}: the CLI listed only the Run this terminal is bound to`)
+      return rows
+    })
 
   const readItems = async (bots: Row[] | null): Promise<ItemHistory[]> => {
     if (!bots) return []
@@ -162,7 +172,7 @@ async function readServer(run: Runner, host: HostSpec, since: number, now: numbe
         attempt(
           'items',
           async () => {
-            const { rows } = await pages(run, [...REPORT_COMMANDS.items, '--bot', bot, ...where], 'items', `items of ${bot}`)
+            const { rows } = await pages(run, [...HISTORY_COMMANDS.items, '--bot', bot, ...where], 'items', `items of ${bot}`)
             for (const item of rows.map((row) => itemOf(row, bot))) byNumber.set(item.number, item)
           },
           { bot }
@@ -172,18 +182,26 @@ async function readServer(run: Runner, host: HostSpec, since: number, now: numbe
     const items = [...byNumber.values()].sort((a, b) => a.number - b.number)
     // An item untouched since then has no wait in the periods compared, unless one is still open.
     const touched = items.filter((item) => item.updatedAt >= since || item.status === 'needs_you')
+    const held = heldItems.get(host.environment ?? '') ?? new Map<number, ItemHistory>()
+    heldItems.set(host.environment ?? '', held)
     await Promise.all(
       touched.map(async (item) => {
+        const before = held.get(item.number)
+        if (before && before.updatedAt === item.updatedAt && before.status === item.status) {
+          item.changes = before.changes
+          return
+        }
         const read = await attempt(
           'item',
           async () => {
-            const { rows, first } = await pages(run, [...REPORT_COMMANDS.item, String(item.number), ...where], 'events', `item ${item.number}`, '--after')
+            const { rows, first } = await pages(run, [...HISTORY_COMMANDS.item, String(item.number), ...where], 'events', `item ${item.number}`, '--after')
             // The history is read after the list: take the item as it was then.
             return { ...itemOf(object(first.item), item.bot), changes: statusChanges(rows) }
           },
           { bot: item.bot, item: item.number }
         )
         Object.assign(item, read ?? { changes: 'failed' })
+        if (read) held.set(item.number, item)
       })
     )
     return items
@@ -191,7 +209,7 @@ async function readServer(run: Runner, host: HostSpec, since: number, now: numbe
 
   const botRows = one('bots', READ_COMMANDS.bots, 'bots')
   const [messages, worktrees, runs, workers, bots, items] = await Promise.all([
-    one('inbox', REPORT_COMMANDS.inbox, 'messages'),
+    one('inbox', HISTORY_COMMANDS.inbox, 'messages'),
     one('worktrees', READ_COMMANDS.worktrees, 'worktrees'),
     paged('runs', READ_COMMANDS.runs, 'runs'),
     paged('workers', READ_COMMANDS.workers, 'workers'),
@@ -212,34 +230,49 @@ async function readServer(run: Runner, host: HostSpec, since: number, now: numbe
     errors: []
   }
   missing.sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || (a.item ?? 0) - (b.item ?? 0) || (a.bot ?? '').localeCompare(b.bot ?? ''))
-  return { data, items, inboxAtLimit: (messages?.length ?? 0) >= REPORT_INBOX_LIMIT, missing }
+  return { data, items, inboxAtLimit: (messages?.length ?? 0) >= WHOLE_INBOX_LIMIT, missing }
 }
 
-/**
- * This Orca and its paired servers, except the ones named (or given by id) in `skip`. Item
- * histories are read for the items changed at or after `since` and for the ones in Needs you.
- */
-export async function readHistory(
-  cli: Runner,
-  options: { since: number; now: number; skip?: readonly string[]; retryWaitMs?: number }
-): Promise<History> {
-  const run = pooled(cli, READS_AT_ONCE, options.retryWaitMs ?? 1000)
-  const skip = (options.skip ?? []).map((name) => name.toLowerCase())
+export type HistoryOptions = {
+  /** Item histories are read for the items changed at or after this, and for the ones in Needs you. */
+  since: number
+  now: number
+  /** The Orcas to read. Without it: this Orca and its paired servers, except the ones in `skip`. */
+  hosts?: readonly HostSpec[]
+  /** Servers to leave out, by name or id. */
+  skip?: readonly string[]
+  held?: HeldItems
+  atOnce?: number
+  retryWaitMs?: number
+}
+
+export async function readHistory(cli: Runner, options: HistoryOptions): Promise<History> {
+  const run = pooled(cli, options.atOnce ?? READS_AT_ONCE, options.retryWaitMs ?? 1000)
+  const { hosts, skipped, missing } = options.hosts ? { hosts: options.hosts, skipped: [], missing: [] } : await listHosts(run, options.skip ?? [])
+  const held: HeldItems = options.held ?? new Map()
+  const servers = await Promise.all(hosts.map((host) => readServer(run, host, options.since, options.now, held)))
+  nameThisOrca(servers)
+  return { servers, skipped, missing }
+}
+
+/** `error` as the reason the list of paired servers is missing. */
+export const serversMissing = (error: unknown): Missing => ({ server: 'paired servers', part: 'servers', bot: null, item: null, error: whyFailed(error) })
+
+async function listHosts(run: Runner, skipNames: readonly string[]): Promise<{ hosts: HostSpec[]; skipped: string[]; missing: Missing[] }> {
   const missing: Missing[] = []
   let paired: Server[] = []
   try {
     paired = await listServers(run)
   } catch (error) {
-    missing.push({ server: 'paired servers', part: 'servers', bot: null, item: null, error: whyFailed(error) })
+    missing.push(serversMissing(error))
   }
+  const skip = skipNames.map((name) => name.toLowerCase())
   const every = hostsToRead(paired, { readThisOrca: true, readServers: true, skipServers: [] })
   const names = (host: HostSpec) => [host.mac.toLowerCase(), ...(host.environment ? [host.environment.toLowerCase()] : [])]
   const isSkipped = (host: HostSpec) => names(host).some((name) => skip.includes(name))
   const unknown = skip.find((name) => !every.some((host) => names(host).includes(name)))
   if (unknown !== undefined) throw new Error(`No server is called "${unknown}". There are: ${every.map((host) => host.mac).join(', ')}.`)
-  const servers = await Promise.all(every.filter((host) => !isSkipped(host)).map((host) => readServer(run, host, options.since, options.now)))
-  nameThisOrca(servers)
-  return { servers, skipped: every.filter(isSkipped).map((host) => host.mac), missing }
+  return { hosts: every.filter((host) => !isSkipped(host)), skipped: every.filter(isSkipped).map((host) => host.mac), missing }
 }
 
 /** This Orca goes by the name its servers' mail gives it, as in the panel. */

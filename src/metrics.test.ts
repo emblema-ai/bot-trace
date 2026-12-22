@@ -2,17 +2,22 @@
 // out by hand from the comments there.
 import { assert, test } from 'orca/testing'
 import { NOW, SECRET, ZONE, fakeOrca, type FakeOptions } from '../test/fixtures/report'
-import { readHistory } from './history'
-import { buildReport, clock, isNight, quantile, waitsOf, type Report } from './metrics'
-import { renderText } from './text'
+import { readHistory, type History } from './history'
+import { buildReport, clock, isNight, metricsData, quantile, waitsOf, type Report } from './metrics'
+import { renderText } from '../tools/text'
 
 const DAY = 86_400_000
 const NIGHT = { from: 23, to: 8 }
 
+/** The report as tools/report.ts makes it. */
+function count(history: History, days = 7, only?: { server: string | null; bot: string | null }): Report {
+  return buildReport(metricsData(history, { now: NOW, since: NOW - 2 * days * DAY, subjects: true }), { days, night: NIGHT, timeZone: ZONE, only })
+}
+
 async function report(options: FakeOptions = {}, days = 7, skip: string[] = []): Promise<{ report: Report; calls: string[][] }> {
   const { run, calls } = fakeOrca(options)
   const history = await readHistory(run, { since: NOW - 2 * days * DAY, now: NOW, skip, retryWaitMs: 0 })
-  return { report: buildReport(history, { now: NOW, days, night: NIGHT, timeZone: ZONE }), calls }
+  return { report: count(history, days), calls }
 }
 const times = (count: number, medianMinutes: number | null, slowestQuarterOverMinutes: number | null) => ({ count, medianMinutes, slowestQuarterOverMinutes })
 const none = times(0, null, null)
@@ -179,7 +184,7 @@ test('an answer of another shape is a failed read, not an empty one', async () =
 test('a full inbox is said', async () => {
   const history = await readHistory(fakeOrca().run, { since: NOW - 14 * DAY, now: NOW, retryWaitMs: 0 })
   history.servers[1].inboxAtLimit = true
-  const { notes } = buildReport(history, { now: NOW, days: 7, night: NIGHT, timeZone: ZONE })
+  const { notes } = count(history)
   assert.deepEqual(notes, ['Build Box: the inbox answered with as many messages as asked for (26), so older mail may be missing.'])
 })
 
@@ -224,7 +229,7 @@ test('control characters in a title, a name or an error do not reach the termina
   for (const item of box.items) Object.assign(item, { title: `Title${nasty}`, bot: `Bot${nasty}` })
   for (const w of box.data.worktrees) w.bot = `${String(w.bot)}${nasty}`
   for (const m of history.servers[2].missing) m.error = `Error${nasty}`
-  const text = renderText(buildReport(history, { now: NOW, days: 7, night: NIGHT, timeZone: ZONE }))
+  const text = renderText(count(history))
   assert.ok(text.includes('Title') && text.includes('Docs Bot') && text.includes('Error'))
   assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/.test(text))
   assert.ok(!text.split('\n').some((line) => line.startsWith('Fake line')))

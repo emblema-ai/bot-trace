@@ -1,8 +1,9 @@
-// The snapshot in the plugin's storage, so the panel and a restarted worker have something to
-// show at once. Orca refuses any one storage value over 256 KiB, and the snapshot of a few busy
-// Orcas' mail is bigger than that, so its JSON text is cut into parts under separate keys, with a small
+// The snapshot and the metrics in the plugin's storage, so the panel and a restarted worker have
+// something to show at once. Orca refuses any one storage value over 256 KiB, and either is bigger
+// than that on a few busy Orcas, so its JSON text is cut into parts under separate keys, with a small
 // head that names them. Pure apart from the storage it is handed: the worker writes, the panel
 // and the worker read, and the tests check every value against the cap.
+import { normalizeMetrics, type MetricsData } from './metrics'
 import { SNAPSHOT_VERSION, normalizeSnapshot, type Snapshot } from './snapshot'
 
 /** Orca's limit for one storage value: its JSON, in UTF-8 bytes. */
@@ -11,9 +12,10 @@ export const STORAGE_VALUE_MAX = 262_144
 export const PART_BYTES_MAX = 200_000
 /** The head; the parts follow as `snapshot.v3.0`, `snapshot.v3.1`, ... */
 export const HEAD_KEY = `snapshot.v${SNAPSHOT_VERSION}`
-/** Keys older versions wrote: removed, so their old shape is never read again. */
-const OWN_PREFIX = 'snapshot'
-/** Far more than a snapshot needs (two or three parts for two full inboxes); a head that names more is not read. */
+/** Raise it when the rows change shape, so that a stored result of another shape is not read. */
+const METRICS_VERSION = 1
+export const METRICS_KEY = `metrics.v${METRICS_VERSION}`
+/** Far more than either needs (two or three parts for two full inboxes); a head that names more is not read. */
 const MAX_PARTS = 64
 
 export type StoredHead = { version: number; generatedAt: number; parts: number; chars: number }
@@ -25,7 +27,19 @@ export type StorageLike = {
   keys?(): Promise<string[]>
 }
 
-export const partKey = (index: number): string => `${HEAD_KEY}.${index}`
+export const partKey = (index: number, head = HEAD_KEY): string => `${head}.${index}`
+
+/** One thing kept in parts: its head's key, when it was made, and the check of what is read back. */
+type Slot<T> = {
+  head: string
+  version: number
+  /** Keys that begin with this are the slot's own, older versions' too: removed when it is written. */
+  prefix: string
+  at(value: T): number
+  normalize(value: unknown): T | null
+}
+const SNAPSHOT: Slot<Snapshot> = { head: HEAD_KEY, version: SNAPSHOT_VERSION, prefix: 'snapshot', at: (s) => s.generatedAt, normalize: normalizeSnapshot }
+const METRICS: Slot<MetricsData> = { head: METRICS_KEY, version: METRICS_VERSION, prefix: 'metrics', at: (m) => m.readAt, normalize: normalizeMetrics }
 
 const encoder = new TextEncoder()
 /** What Orca measures: the value's JSON in UTF-8 bytes. */
@@ -34,13 +48,13 @@ export function storedBytes(value: unknown): number {
 }
 
 /**
- * The snapshot as storage values: its parts first, then the head, in the order they are to be
+ * A value as storage values: its parts first, then the head, in the order they are to be
  * written, so a reader never finds a head whose parts are not there yet. Each part takes as much
- * of the snapshot's JSON text as fits in `maxBytes` once stored; a cut never splits a surrogate pair.
+ * of the value's JSON text as fits in `maxBytes` once stored; a cut never splits a surrogate pair.
  */
-export function packSnapshot(snapshot: Snapshot, maxBytes = PART_BYTES_MAX): [string, StoredHead | StoredPart][] {
-  const json = JSON.stringify(snapshot)
-  const at = snapshot.generatedAt
+function pack<T>(slot: Slot<T>, value: T, maxBytes: number): [string, StoredHead | StoredPart][] {
+  const json = JSON.stringify(value)
+  const at = slot.at(value)
   // Room for the part's own fields around its text.
   const room = maxBytes - storedBytes({ at, index: MAX_PARTS, text: '' })
   const parts: StoredPart[] = []
@@ -58,9 +72,12 @@ export function packSnapshot(snapshot: Snapshot, maxBytes = PART_BYTES_MAX): [st
     i += pair ? 2 : 1
   }
   parts.push({ at, index: parts.length, text: json.slice(start) })
-  const head: StoredHead = { version: SNAPSHOT_VERSION, generatedAt: at, parts: parts.length, chars: json.length }
-  return [...parts.map((p): [string, StoredPart] => [partKey(p.index), p]), [HEAD_KEY, head]]
+  if (parts.length > MAX_PARTS) throw new Error(`too big to store: ${parts.length} parts, at most ${MAX_PARTS}`)
+  const head: StoredHead = { version: slot.version, generatedAt: at, parts: parts.length, chars: json.length }
+  return [...parts.map((p): [string, StoredPart] => [partKey(p.index, slot.head), p]), [slot.head, head]]
 }
+
+export const packSnapshot = (snapshot: Snapshot, maxBytes = PART_BYTES_MAX) => pack(SNAPSHOT, snapshot, maxBytes)
 
 const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff
 const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff
@@ -75,10 +92,10 @@ function unitBytes(c: number): number {
   return 3
 }
 
-/** The snapshot back from its stored values; null when the head or any part is missing, from
+/** A value back from its stored values; null when the head or any part is missing, from
  * another version, or from another write than the head's. */
-export function unpackSnapshot(head: unknown, parts: readonly unknown[]): Snapshot | null {
-  if (!validHead(head) || parts.length !== head.parts) return null
+function unpack<T>(slot: Slot<T>, head: unknown, parts: readonly unknown[]): T | null {
+  if (!validHead(head, slot.version) || parts.length !== head.parts) return null
   let json = ''
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i] as Partial<StoredPart> | null
@@ -86,17 +103,19 @@ export function unpackSnapshot(head: unknown, parts: readonly unknown[]): Snapsh
     json += p.text
   }
   try {
-    return normalizeSnapshot(JSON.parse(json))
+    return slot.normalize(JSON.parse(json))
   } catch {
     return null
   }
 }
 
-function validHead(head: unknown): head is StoredHead {
+export const unpackSnapshot = (head: unknown, parts: readonly unknown[]) => unpack(SNAPSHOT, head, parts)
+
+function validHead(head: unknown, version: number): head is StoredHead {
   if (!head || typeof head !== 'object' || Array.isArray(head)) return false
   const h = head as Partial<StoredHead>
   return (
-    h.version === SNAPSHOT_VERSION &&
+    h.version === version &&
     typeof h.generatedAt === 'number' &&
     Number.isInteger(h.parts) &&
     (h.parts as number) >= 1 &&
@@ -104,30 +123,35 @@ function validHead(head: unknown): head is StoredHead {
   )
 }
 
-/** Reads the stored snapshot; null when there is none of this version or it cannot be read. */
-export async function readSnapshot(storage: StorageLike): Promise<Snapshot | null> {
+async function read<T>(slot: Slot<T>, storage: StorageLike): Promise<T | null> {
   try {
-    const head = await storage.get(HEAD_KEY)
-    if (!validHead(head)) return null
-    const parts = await Promise.all(Array.from({ length: head.parts }, (_, i) => storage.get(partKey(i))))
-    return unpackSnapshot(head, parts)
+    const head = await storage.get(slot.head)
+    if (!validHead(head, slot.version)) return null
+    const parts = await Promise.all(Array.from({ length: head.parts }, (_, i) => storage.get(partKey(i, slot.head))))
+    return unpack(slot, head, parts)
   } catch {
     return null
   }
 }
 
 /**
- * Writes the snapshot's parts, then its head, then removes the parts of a longer earlier
- * snapshot and the keys older versions wrote (a `snapshot` value too big or of the old shape).
- * Answers the number of parts.
+ * Writes a value's parts, then its head, then removes the parts of a longer earlier value and
+ * the keys older versions wrote (a `snapshot` value too big or of the old shape). Answers the
+ * number of parts.
  */
-export async function writeSnapshot(storage: StorageLike, snapshot: Snapshot): Promise<number> {
-  const values = packSnapshot(snapshot)
-  for (const [key, value] of values) await storage.set(key, value as never)
+async function write<T>(slot: Slot<T>, storage: StorageLike, value: T): Promise<number> {
+  const values = pack(slot, value, PART_BYTES_MAX)
+  for (const [key, stored] of values) await storage.set(key, stored as never)
   const keep = new Set(values.map(([key]) => key))
   if (storage.keys && storage.delete) {
-    const stale = (await storage.keys()).filter((k) => k.startsWith(OWN_PREFIX) && !keep.has(k))
+    const stale = (await storage.keys()).filter((k) => k.startsWith(slot.prefix) && !keep.has(k))
     for (const key of stale) await storage.delete(key)
   }
   return values.length - 1
 }
+
+/** The stored snapshot, or the stored metrics; null when there is none of this version or it cannot be read. */
+export const readSnapshot = (storage: StorageLike): Promise<Snapshot | null> => read(SNAPSHOT, storage)
+export const readMetrics = (storage: StorageLike): Promise<MetricsData | null> => read(METRICS, storage)
+export const writeSnapshot = (storage: StorageLike, snapshot: Snapshot): Promise<number> => write(SNAPSHOT, storage, snapshot)
+export const writeMetrics = (storage: StorageLike, data: MetricsData): Promise<number> => write(METRICS, storage, data)

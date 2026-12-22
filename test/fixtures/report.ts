@@ -1,6 +1,6 @@
 // Made-up mail and items for the metrics report, and a stand-in for the `orca` CLI that serves
 // them. Every name, subject and id is invented. The comments say what each row must count as; the
-// totals are worked out from them by hand in tools/metrics.test.ts.
+// totals are worked out from them by hand in src/metrics.test.ts.
 //
 // Now is Tuesday 15 December 2026, 12:00 UTC, 13:00 in Rome (UTC+1). With 7 days, this period
 // begins on 8 December at 12:00 UTC and the one before on 1 December at 12:00 UTC.

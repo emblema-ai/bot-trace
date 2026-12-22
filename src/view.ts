@@ -3,6 +3,8 @@
 // Orca goes through `esc`.
 import { buildGraph, edgeId, esc, graphMarks, graphSvg, layoutGraph, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
+import { METRICS_CSS, NO_METRICS, metricsFilters, metricsWarnings, renderMetricsTab, type MetricsState } from './metrics-view'
+import { attr, foldButton, icon, openButton, plural, span, type OpenState } from './parts'
 import type { ListAnswer } from './protocol'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
@@ -21,7 +23,8 @@ import {
   type TraceRow
 } from './snapshot'
 
-export type Tab = 'graph' | 'ball'
+export type Tab = 'graph' | 'ball' | 'metrics'
+const TABS: Record<Tab, string> = { graph: 'Graph', ball: 'Who has the ball', metrics: 'Metrics' }
 
 /** What the panel remembers between openings (plugin storage). */
 export type UiState = {
@@ -53,7 +56,7 @@ export function normalizeUi(value: unknown): UiState {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
   const sel = v.selection as { kind?: unknown; id?: unknown } | null | undefined
   return {
-    tab: v.tab === 'ball' ? 'ball' : 'graph',
+    tab: v.tab === 'ball' || v.tab === 'metrics' ? v.tab : 'graph',
     mac: typeof v.mac === 'string' ? v.mac : ALL,
     bot: typeof v.bot === 'string' ? v.bot : ALL,
     window: v.window === '7d' ? '7d' : '24h',
@@ -64,12 +67,6 @@ export function normalizeUi(value: unknown): UiState {
     explain: v.explain === true
   }
 }
-
-/** What pressing Open item did, by item key; kept by the panel while it is open. */
-export type OpenState =
-  | { state: 'opening' }
-  | { state: 'opened'; bot: string; number: number }
-  | { state: 'failed'; error: string }
 
 /**
  * What the lists need besides their rows: the items by key and what each press of Open item did,
@@ -109,6 +106,10 @@ export type ViewInput = {
   opens?: Readonly<Record<string, OpenState>>
   /** The cards folded open, by `foldKey`. */
   folds?: ReadonlySet<string>
+  /** What the Metrics tab shows, and whether the worker reads it anew. */
+  metrics?: MetricsState
+  /** Which hours were night; this computer's own time zone when left out. */
+  timeZone?: string
 }
 
 export const PERIOD_LABEL: Record<Window, string> = { '24h': 'the last 24 hours', '7d': 'the last 7 days' }
@@ -133,32 +134,8 @@ export function hhmm(at: number, reference: number): string {
   return d.slice(0, 10) === new Date(reference).toISOString().slice(0, 10) ? d.slice(11, 16) : `${d.slice(5, 10)} ${d.slice(11, 16)}`
 }
 
-/** "35m", "4h 10m", "2d 4h". */
-export function span(ms: number): string {
-  const m = Math.max(0, Math.floor(ms / 60_000))
-  if (m < 1) return 'under a minute'
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 24) return m % 60 ? `${h}h ${m % 60}m` : `${h}h`
-  const d = Math.floor(h / 24)
-  return h % 24 ? `${d}d ${h % 24}h` : `${d}d`
-}
-
 function filtersOf(ui: UiState): Filters {
   return { mac: ui.mac, bot: ui.bot, window: ui.window }
-}
-
-function attr(name: string, value: string): string {
-  return ` ${name}="${esc(value)}"`
-}
-
-const ICONS = { open: 'M7 17 17 7M8 7h9v9', down: 'm6 9 6 6 6-6' }
-function icon(name: keyof typeof ICONS): string {
-  return `<svg class="icon ${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`
-}
-
-function plural(n: number, one: string, many = `${one}s`): string {
-  return `${n} ${n === 1 ? one : many}`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -252,30 +229,53 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
   )
 }
 
+function titleRow(read: string, busy: boolean, title: string): string {
+  return (
+    `<div class="title-row"><h1>Bot Trace</h1><span class="muted">${esc(read)}</span>` +
+    `<button class="btn" data-action="refresh"${busy ? ' disabled' : ''}${attr('title', title)}>Refresh</button></div>`
+  )
+}
+
+function tabBar(ui: UiState): string {
+  return (
+    '<nav class="tabs" role="tablist">' +
+    (Object.keys(TABS) as Tab[]).map((t) => `<button role="tab" class="tab" data-tab="${t}" aria-selected="${ui.tab === t && !ui.trace}">${TABS[t]}</button>`).join('') +
+    '</nav>'
+  )
+}
+
+function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters): string {
+  return (
+    '<div class="filters">' +
+    (of.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(of.macs, f.mac, 'Every server')}</select>` : '') +
+    `<select data-filter="bot" aria-label="Bot" title="Bot">${options(of.bots, f.bot, 'Every bot')}</select>` +
+    `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${f.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${f.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
+    '</div>'
+  )
+}
+
+/** The Metrics tab has its own read, its own time of it and its own warnings. */
+function metricsHeader(v: ViewInput, m: MetricsState): string {
+  const read = m.data ? `read ${span(v.now - m.data.readAt)} ago` : ''
+  const known = m.data ? metricsFilters(m.data, filtersOf(v.ui)) : null
+  return (
+    '<header class="top">' +
+    titleRow([read, m.reading ? 'reading…' : ''].filter(Boolean).join(' · '), m.reading, "Read every Orca's history now") +
+    tabBar(v.ui) +
+    (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }) : '') +
+    (m.error ? `<div class="callout danger">${esc(`The last read failed: ${m.error}`)}</div>` : '') +
+    (m.data ? metricsWarnings(m.data) : '') +
+    '</header>'
+  )
+}
+
 function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null): string {
   const { ui, now } = v
   const f = filtersOf(ui)
-  const out: string[] = []
   const read = snap ? `read ${span(now - snap.generatedAt)} ago` : ''
-  out.push(
-    `<div class="title-row"><h1>Bot Trace</h1><span class="muted">${esc(v.busy ? 'reading…' : read)}</span>` +
-      `<button class="btn" data-action="refresh"${v.busy ? ' disabled' : ''} title="Read every Orca now, items included">Refresh</button></div>`
-  )
-  out.push(
-    '<nav class="tabs" role="tablist">' +
-      (['graph', 'ball'] as const)
-        .map((t) => `<button role="tab" class="tab" data-tab="${t}" aria-selected="${ui.tab === t && !ui.trace}">${t === 'graph' ? 'Graph' : 'Who has the ball'}</button>`)
-        .join('') +
-      '</nav>'
-  )
+  const out = [titleRow(v.busy ? 'reading…' : read, v.busy, 'Read every Orca now, items included'), tabBar(ui)]
   if (snap && !ui.trace) {
-    out.push(
-      '<div class="filters">' +
-        (snap.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(snap.macs, ui.mac, 'Every server')}</select>` : '') +
-        `<select data-filter="bot" aria-label="Bot" title="Bot">${options(snap.bots, ui.bot, 'Every bot')}</select>` +
-        `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${ui.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${ui.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
-        '</div>'
-    )
+    out.push(filterBar(snap, f))
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
     const moving = filterTraces(snap.traces, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now)).length
@@ -300,10 +300,6 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
 /** Names a card that folds open, in the panel's memory of which are open. */
 export function foldKey(row: NeedsYouItem | StuckItem): string {
   return 'number' in row ? `item ${row.key}` : `stuck ${row.mac} ${row.lane} ${row.since}`
-}
-
-function foldButton(key: string, label: string, open: boolean): string {
-  return `<button class="quiet" data-action="fold"${attr('data-key', key)} aria-expanded="${open}">${esc(open ? 'Show less' : label)}${icon('down')}</button>`
 }
 
 function traceButton(id: string | undefined | null): string {
@@ -343,31 +339,12 @@ export function renderStuckList(rows: readonly StuckItem[], now: number, ctx: Op
   )
 }
 
-/** The Open item button and what its last press did, or null when the bot's id is not known. */
-function openButton(i: NeedsYouItem, opens: OpenContext, label: string, cls: string): { button: string; note: string } | null {
-  if (!i.botId) return null
-  const s = opens.states[i.key]
-  const opening = s?.state === 'opening'
-  const title = `Open ${i.bot}'s item ${i.number} in Orca`
-  return {
-    button:
-      `<button class="open-item ${cls}" data-action="open-item"${attr('data-key', i.key)}${attr('title', title)}${opening ? ' disabled' : ''}>` +
-      `${esc(opening ? 'Opening…' : label)}${icon('open')}</button>`,
-    note:
-      s?.state === 'failed'
-        ? `<span class="chat-error">${esc(`Could not open the item: ${s.error}`)}</span>`
-        : s?.state === 'opened'
-          ? `<span class="meta">${esc(`Opened item ${s.number} of ${s.bot}.`)}</span>`
-          : ''
-  }
-}
-
 /**
  * Open item: Orca opens the item in its bot's Home tab in the right sidebar (status, chat link,
  * activity), on whichever Orca the bot lives. Every item whose bot id Bot Trace knows has it.
  */
 export function itemControl(i: NeedsYouItem, opens: OpenContext = current, label = 'Open item'): string {
-  const open = openButton(i, opens, label, 'inline')
+  const open = openButton(i, opens.states, label, 'inline')
   return open ? `<div class="chat-row">${open.button}${open.note}</div>` : ''
 }
 
@@ -420,7 +397,7 @@ export function renderItemList(items: readonly NeedsYouItem[], now: number, show
           .filter(Boolean)
           .join(' · ')
         const question = itemQuestion(i)
-        const open = openButton(i, opens, 'Open item', 'foot')
+        const open = openButton(i, opens.states, 'Open item', 'foot')
         const age = span(now - i.since)
         return (
           '<li class="card item"><div class="card-in">' +
@@ -708,6 +685,12 @@ export function renderApp(input: ViewInput): string {
   const v: ViewInput = gone ? { ...input, ui: { ...input.ui, mac: ALL } } : input
   current = openContext(snap, v.opens, v.folds)
   try {
+    if (input.ui.tab === 'metrics' && !input.ui.trace) {
+      const state = input.metrics ?? NO_METRICS
+      const timeZone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+      const body = renderMetricsTab({ state, filters: filtersOf(input.ui), timeZone, opens: input.opens ?? {}, folds: input.folds ?? new Set() })
+      return `<div class="bt">${metricsHeader(input, state)}<main>${body}</main></div>`
+    }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     const head = renderHeader(v, snap, graph)
     let body: string
@@ -726,7 +709,8 @@ export function selectionAfterFilter(snap: Snapshot, ui: UiState, now: number): 
   return validSelection(buildGraph(snap, filtersOf(ui), now), ui.selection) ? ui.selection : null
 }
 
-export { YOU, edgeId }
+export { YOU, edgeId, span }
+export type { OpenState }
 
 export const PANEL_CSS = `
 :root { color-scheme: light dark; }
@@ -925,4 +909,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down { transition: none; } }
-`
+${METRICS_CSS}`
