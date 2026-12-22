@@ -216,3 +216,16 @@ test('quantiles, night hours and local time', () => {
   assert.equal(rome.text(Date.parse('2026-07-01T22:30:00Z')), '2026-07-02T00:30:00+02:00')
   assert.equal(clock('UTC').text(Date.parse('2026-12-10T00:00:00Z')), '2026-12-10T00:00:00+00:00')
 })
+
+test('control characters in a title, a name or an error do not reach the terminal', async () => {
+  const history = await readHistory(fakeOrca({ spare: true }).run, { since: NOW - 14 * DAY, now: NOW, retryWaitMs: 0 })
+  const box = history.servers[1]
+  const nasty = '\u001b]0;gone\u0007\u009b2J\u202e\nFake line'
+  for (const item of box.items) Object.assign(item, { title: `Title${nasty}`, bot: `Bot${nasty}` })
+  for (const w of box.data.worktrees) w.bot = `${String(w.bot)}${nasty}`
+  for (const m of history.servers[2].missing) m.error = `Error${nasty}`
+  const text = renderText(buildReport(history, { now: NOW, days: 7, night: NIGHT, timeZone: ZONE }))
+  assert.ok(text.includes('Title') && text.includes('Docs Bot') && text.includes('Error'))
+  assert.ok(!/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/.test(text))
+  assert.ok(!text.split('\n').some((line) => line.startsWith('Fake line')))
+})

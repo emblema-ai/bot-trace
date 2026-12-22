@@ -10,7 +10,7 @@ declare module 'node:child_process' {
       timeout?: number
       windowsHide?: boolean
     },
-    callback: (error: (Error & { code?: unknown }) | null, stdout: string, stderr: string) => void
+    callback: (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => void
   ): unknown
 }
 
@@ -21,8 +21,14 @@ declare module 'node:fs' {
   export function realpathSync(path: string): string
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void
   export function mkdtempSync(prefix: string): string
-  export function rmSync(path: string, options?: { recursive?: boolean }): void
-  export function writeFileSync(path: string, text: string, options?: { mode?: number }): void
+  export function readFileSync(path: string, encoding: 'utf8'): string
+  export function renameSync(from: string, to: string): void
+  export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
+  export function statSync(path: string): { mode: number }
+  export function lstatSync(path: string): { isSymbolicLink(): boolean }
+  export function readdirSync(path: string): string[]
+  export function symlinkSync(target: string, path: string): void
+  export function writeFileSync(path: string, text: string, options?: { mode?: number; flag?: string }): void
 }
 
 declare module 'node:os' {

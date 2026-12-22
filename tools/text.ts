@@ -4,6 +4,10 @@ import type { FirstReply, Periods, Report, Times } from './metrics'
 /** How many pairs, bots and items the text names; the JSON has them all. */
 const TOP = 8
 
+/** Titles, names and errors come from mail and items anyone may have written: without the control
+ * characters a terminal acts on, and those that turn the reading direction around. */
+export const plain = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
+
 /** Minutes as a person says them: "45 s", "19.5 min", "4 h 1 min", "2 days 3 h". */
 export function span(minutes: number | null): string {
   if (minutes === null) return '-'
@@ -25,7 +29,7 @@ const hour = (h: number) => `${String(h).padStart(2, '0')}:00`
 
 /** Rows with their columns lined up; numbers to the right. */
 function table(head: string[], rows: string[][]): string[] {
-  const all = [head, ...rows]
+  const all = [head, ...rows].map((row) => row.map(plain))
   const width = head.map((_, c) => Math.max(...all.map((row) => row[c].length)))
   return all.map((row) => `  ${row.map((cell, c) => (c === 0 ? cell.padEnd(width[c]) : cell.padStart(width[c]))).join('   ')}`.trimEnd())
 }
@@ -37,7 +41,7 @@ const replied = (r: FirstReply) => `${r.replied} of ${r.asks} got one${took(r)}`
 
 export function renderText(r: Report): string {
   const out: string[] = []
-  const line = (text = '') => out.push(text)
+  const line = (text = '') => out.push(plain(text))
   const title = (text: string) => out.push('', text.toUpperCase())
   const warn = (s: { complete: boolean; unread: string[] }) => {
     if (!s.complete) line(`  ! INCOMPLETE: not everything on ${s.unread.join(', ')} could be read, so these counts are too low.`)

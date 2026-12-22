@@ -5,7 +5,7 @@
 //
 // A read that fails is never an empty answer here: it goes into `missing`, with the server and the
 // item, and the report says so beside the numbers it touches.
-import { CliError, READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from '../src/cli'
+import { READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from '../src/cli'
 import { THIS_ORCA, inferLocalMac, type HostData } from '../src/model'
 
 /** The commands the report runs that the plugin does not. */
@@ -59,17 +59,8 @@ export type ServerHistory = {
 
 export type History = { servers: ServerHistory[]; skipped: string[]; missing: Missing[] }
 
-/** What went wrong, in one line: with --json the CLI prints its error as JSON. */
-function whyFailed(error: unknown): string {
-  let text = error instanceof Error ? error.message : String(error)
-  if (error instanceof CliError)
-    try {
-      text = (JSON.parse(error.stdout) as { error?: { message?: string } }).error?.message ?? text
-    } catch {
-      // Not JSON: the message has what it printed.
-    }
-  return text.replace(/\s+/g, ' ').trim().slice(0, 240)
-}
+/** What went wrong, in one line. `execRunner` keeps what a command printed out of its errors. */
+const whyFailed = (error: unknown): string => (error instanceof Error ? error.message : String(error)).replace(/\s+/g, ' ').trim().slice(0, 240)
 
 /** `run` with at most `atOnce` commands at a time, and one more try for a command that failed fast. */
 export function pooled(run: Runner, atOnce: number, retryWaitMs: number): Runner {

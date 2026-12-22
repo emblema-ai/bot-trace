@@ -1,11 +1,10 @@
 // The metrics report: `bun tools/report.ts --days 7 --json`. See tools/args.ts for the options.
 // Plain Node cannot run it, because Bot Trace's files import each other without an extension.
-import { writeFileSync } from 'node:fs'
 import { execRunner, findOrcaCli } from '../src/cli'
-import { USAGE, parseArgs, repositoryOf } from './args'
+import { USAGE, parseArgs, repositoryOf, writePrivate } from './args'
 import { readHistory } from './history'
 import { buildReport } from './metrics'
-import { renderText } from './text'
+import { plain, renderText } from './text'
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))
@@ -22,11 +21,11 @@ async function main(): Promise<void> {
   const now = Date.now()
   const history = await readHistory(execRunner(bin, process.env), { since: now - 2 * args.days * 86_400_000, now, skip: args.skip })
   const report = buildReport(history, { now, days: args.days, night: args.night, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone })
-  const json = `${JSON.stringify(report, null, 2)}\n`
+  // JSON escapes the control characters below U+0020 itself; a terminal can act on these too.
+  const json = `${JSON.stringify(report, null, 2).replace(/[\u007f-\u009f]/g, (c) => `\\u00${c.charCodeAt(0).toString(16)}`)}\n`
   if (args.out !== null) {
-    // Only this user may read them: they hold real names.
-    writeFileSync(`${args.out}.json`, json, { mode: 0o600 })
-    writeFileSync(`${args.out}.txt`, renderText(report), { mode: 0o600 })
+    writePrivate(`${args.out}.json`, json)
+    writePrivate(`${args.out}.txt`, renderText(report))
     process.stdout.write(`${args.out}.json\n${args.out}.txt\n`)
   } else process.stdout.write(args.json ? json : renderText(report))
   const failed = report.missing.length
@@ -35,6 +34,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error: unknown) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`)
+  process.stderr.write(`${plain(error instanceof Error ? error.message : String(error))}\n`)
   process.exitCode = 1
 })

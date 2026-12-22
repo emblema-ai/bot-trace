@@ -70,6 +70,24 @@ export function findOrcaCli(
   return candidates.find((path) => exists(path)) ?? null
 }
 
+/**
+ * Why a command failed, in one line: the error the CLI printed as JSON, or how it ended. Never
+ * anything else it printed: a command cut off half way may have printed part of a message's text.
+ */
+export function failureOf(error: { code?: unknown; killed?: boolean }, stdout: string, stderr: string): string {
+  let printed: unknown
+  try {
+    printed = (JSON.parse(stdout) as Envelope).error?.message
+  } catch {
+    // Cut off, or no JSON at all.
+  }
+  if (typeof printed === 'string' && printed) return printed.replace(/\s+/g, ' ').trim()
+  if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'it printed too much'
+  if (error.killed) return 'no answer in time'
+  const said = stderr.trim().split('\n').slice(-2).join(' ')
+  return said || (typeof error.code === 'number' ? `exit code ${error.code}` : `it did not run (${String(error.code ?? 'unknown')})`)
+}
+
 /** Runs the CLI binary with a plain environment; 60 s and 128 MiB at most per command. */
 export function execRunner(bin: string, env: Record<string, string | undefined>): Runner {
   const childEnv: Record<string, string> = {}
@@ -84,23 +102,11 @@ export function execRunner(bin: string, env: Record<string, string | undefined>)
         [...args],
         { env: childEnv, maxBuffer: 128 * 1024 * 1024, timeout: 60_000, windowsHide: true },
         (error, stdout, stderr) => {
-          if (error) {
-            const detail = String(stderr || stdout || '').trim().split('\n').slice(-2).join(' ')
-            reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${detail || error.message}`, String(stdout ?? '')))
-          } else resolve(String(stdout))
+          if (error) reject(new Error(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, String(stdout ?? ''), String(stderr ?? ''))}`))
+          else resolve(String(stdout))
         }
       )
     })
-}
-
-/** A command that exited with an error; `stdout` keeps what it printed (with --json, its error). */
-export class CliError extends Error {
-  constructor(
-    message: string,
-    readonly stdout: string
-  ) {
-    super(message)
-  }
 }
 
 type Envelope = { ok?: boolean; result?: Record<string, unknown>; error?: { code?: string; message?: string } }

@@ -1,6 +1,6 @@
-// Merging the newest messages into the mail Bot Trace holds for an Orca.
+// Merging the newest messages into the mail Bot Trace holds for an Orca, and failed commands.
 import { assert, test } from 'orca/testing'
-import { INBOX_LIMIT, mergeMessages } from './cli'
+import { INBOX_LIMIT, execRunner, failureOf, mergeMessages } from './cli'
 
 const msg = (id: string, at: string, sequence = 0, subject = id) => ({ id, created_at: at, sequence, subject })
 
@@ -35,4 +35,18 @@ test('merging keeps the newest 3000 and drops rows without an id', () => {
   assert.deepEqual(merged.slice(0, 2).map((m) => m.id), ['new2', 'new1'])
   assert.ok(!merged.some((m) => m.id === 'old0' || m.id === 'old1'), 'the two oldest made room')
   assert.equal(new Set(merged.map((m) => m.id)).size, INBOX_LIMIT)
+})
+
+test('a failed command never repeats what it printed, which may be mail', async () => {
+  // A real process that prints half an inbox and then fails.
+  const run = execRunner('/bin/sh', { BODY: 'SECRET-TEXT' })
+  const half = 'printf \'{"ok":true,"result":{"messages":[{"body":"%s"\' "$BODY"; '
+  await assert.rejects(run(['-c', `${half} exit 3`]), / failed: exit code 3$/)
+  await assert.rejects(run(['-c', `${half} echo "connection lost" >&2; exit 1`]), / failed: connection lost$/)
+  const cut = '{"ok":true,"result":{"messages":[{"body":"SECRET-TEXT"'
+  assert.equal(failureOf({ killed: true, code: null }, cut, ''), 'no answer in time')
+  assert.equal(failureOf({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }, cut, ''), 'it printed too much')
+  assert.equal(failureOf({ code: 'ENOENT' }, '', ''), 'it did not run (ENOENT)')
+  // With --json the CLI prints its own error, and that is the best reason there is.
+  assert.equal(failureOf({ code: 1 }, '{"ok":false,"error":{"code":"unknown_bot","message":"No bot is called\\nHelper."}}', ''), 'No bot is called Helper.')
 })
