@@ -9,6 +9,7 @@ import {
   buildGraph,
   edgeGeometry,
   edgeId,
+  graphMarks,
   fitLabel,
   graphSvg,
   layoutGraph,
@@ -192,6 +193,24 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
   const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now }
   assert.deepEqual(idle({ ...s, hosts: [host] }), [])
   assert.deepEqual(idle({ ...s, hosts: [{ ...host, ok: true, errors: [] }] }), ['Release Desk', 'Test Bench'])
+})
+
+test('the marks are counted as they are drawn, and a stuck worker of an unknown bot still counts', () => {
+  const { snap: s, now } = bigSnapshot()
+  const all = { mac: 'all', bot: 'all', window: '24h' } as const
+  const g = buildGraph(s, all, now)
+  const marks = graphMarks(g)
+  const drawn = (cls: string) => graphSvg(g, layoutGraph(g, 380, s.macs), { macs: s.macs }).split(`class="${cls}"`).length - 1
+  // Test Bench would be idle too, but its ring is red.
+  assert.deepEqual([marks.idle, marks.stuck], [['Release Desk'], ['Test Bench']])
+  assert.equal(marks.idle.length, drawn('idle-ring'))
+  assert.equal(marks.stuck.length, drawn('stuck-ring'))
+  assert.equal(marks.needsYou.length, drawn('badge') - 1, 'every badge but the one on You')
+  assert.equal([...marks.macs.values()].reduce((a, b) => a + b, 0), g.nodes.length - 1)
+  // Two stuck workers of one bot are one bot; one of no known bot has no ring, and counts.
+  const [one] = s.stuck
+  const more = [one, { ...one, lane: 'worker:b' }, { ...one, lane: 'worker:c', bot: null, laneLabel: 'Worker c' }]
+  assert.deepEqual(graphMarks({ ...g, stuck: more }).stuck, ['Test Bench', 'Worker c'])
 })
 
 test('an arrow starts and ends at the rims of its nodes, and its reverse bends the other way', () => {

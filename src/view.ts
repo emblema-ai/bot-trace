@@ -1,7 +1,7 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, edgeId, esc, graphSvg, layoutGraph, HOST_COLORS, YOU, type Graph, type Selection } from './graph'
+import { buildGraph, edgeId, esc, graphMarks, graphSvg, layoutGraph, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { ListAnswer } from './protocol'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
@@ -177,6 +177,47 @@ function colouredMacs(snap: Snapshot): { mac: string; index: number }[] {
   return snap.macs.map((mac, index) => ({ mac, index })).filter((m) => m.index < HOST_COLORS && snap.botHomes.some((b) => b.mac === m.mac))
 }
 
+/** A legend label with how many the graph has of it: "idle ×4". Zero keeps its place, dimmed. */
+function times(label: string, n: number): string {
+  return `${esc(label)} <b><u>×</u>${n}</b>`
+}
+
+/** The names a count stands for, for its tooltip. */
+function named(names: string[], none: string, some: string): string {
+  return names.length > 0 ? `${some}: ${names.join(', ')}` : none
+}
+
+/**
+ * The counts over the graph, which are its legend too: each chip has the mark it counts, and
+ * counts the bots that carry it. Moving counts pieces of work, which have no mark.
+ */
+function markChips(graph: Graph, moving: number): string {
+  const m: Marks = graphMarks(graph)
+  const live = graph.nodes.reduce((n, x) => n + x.live.length, 0)
+  const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
+  return (
+    '<div class="chips marks">' +
+    `<button ${cls('waiting', m.needsYou.length)} data-jump="waiting"${attr('title', `${plural(graph.items.length, 'item')} from ${plural(m.needsYou.length, 'bot')} in Needs you. Go to the list`)}><i class="key-badge blank"></i>${times('needs you', m.needsYou.length)}</button>` +
+    `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
+    `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
+    `<span ${cls('live', m.live.length)}${attr('title', named(m.live, 'No bot has a live worker', plural(live, 'live worker')))}><i class="key-live"></i>${times('live', m.live.length)}</span>` +
+    `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck nor waiting on you">${times('moving', moving)}</span>` +
+    '</div>'
+  )
+}
+
+/** Each Orca's colour with its bots on the graph, and a bar of how they are split between them. */
+function macLine(snap: Snapshot, graph: Graph): string {
+  const { macs } = graphMarks(graph)
+  const rows = colouredMacs(snap).map((m) => ({ ...m, name: shortMacs([m.mac]), n: macs.get(m.mac) ?? 0 }))
+  const split = rows.filter((r) => r.n > 0)
+  const bar =
+    split.length > 1
+      ? `<span class="bar" role="img"${attr('aria-label', split.map((r) => `${plural(r.n, 'bot')} on ${r.name}`).join(', '))}>${split.map((r) => `<i class="mac-${r.index}" style="flex-grow:${r.n}"></i>`).join('')}</span>`
+      : ''
+  return rows.map((r) => `<span${r.n === 0 ? ' class="zero"' : ''}><i class="key-dot mac-${r.index}"></i>${times(r.name, r.n)}</span>`).join('') + bar
+}
+
 /** The graph's symbols, one row each. */
 function graphKey(snap: Snapshot, period: string): string {
   const arrow = (cls: string) => `<svg class="key-arrow ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M1 5h21"/><path class="tip" d="M21 1l8 4-8 4z"/></svg>`
@@ -196,25 +237,22 @@ function graphKey(snap: Snapshot, period: string): string {
 }
 
 /**
- * The legend, closed until asked for. Over the graph its one line is a short key of the graph's
- * symbols; elsewhere it only names what it explains.
+ * The legend, closed until asked for. Over the graph its one line has the Orcas' colours, as the
+ * chips above it have the marks; elsewhere it only names what it explains.
  */
-export function renderLegend(open: boolean, graph: { snap: Snapshot; period: string } | null = null): string {
-  const line = graph
-    ? colouredMacs(graph.snap).map((m) => `<span><i class="key-dot mac-${m.index}"></i>${esc(shortMacs([m.mac]))}</span>`).join('') +
-      '<span><i class="key-badge">3</i>needs you</span><span><i class="key-ring idle"></i>idle</span><span><i class="key-ring"></i>stuck</span><span><i class="key-live"></i>live</span>'
-    : '<span>What the states mean</span>'
+export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; period: string } | null = null): string {
+  const line = on ? macLine(on.snap, on.graph) : '<span>What the states mean</span>'
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
-    (graph ? `<h3>On the graph</h3>${graphKey(graph.snap, graph.period)}` : '') +
+    (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (graph ? '<p class="muted">Click a bot for its items, workers and traces, or an arrow for the messages between two bots.</p>' : '') +
+    (on ? '<p class="muted">The numbers after × count the bots on the graph; only moving counts pieces of work. Click a bot for its items, workers and traces, or an arrow for the messages between two bots.</p>' : '') +
     '</div></details>'
   )
 }
 
-function renderHeader(v: ViewInput, snap: Snapshot | null): string {
+function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null): string {
   const { ui, now } = v
   const f = filtersOf(ui)
   const out: string[] = []
@@ -240,15 +278,15 @@ function renderHeader(v: ViewInput, snap: Snapshot | null): string {
     )
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
-    const waiting = filterItems(snap.items, f).length
-    const stuck = filterStuck(snap.stuck, snap.traces, f, now).length
     const moving = filterTraces(snap.traces, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now)).length
     out.push(
-      '<div class="chips">' +
-        `<button class="chip s-waiting" data-jump="waiting" title="Go to the items waiting on you">${waiting} waiting on you</button>` +
-        `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${stuck} stuck</button>` +
-        `<span class="chip s-moving">${moving} moving</span>` +
-        '</div>'
+      graph
+        ? markChips(graph, moving)
+        : '<div class="chips">' +
+            `<button class="chip s-waiting" data-jump="waiting" title="Go to the items waiting on you">${filterItems(snap.items, f).length} waiting on you</button>` +
+            `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${filterStuck(snap.stuck, snap.traces, f, now).length} stuck</button>` +
+            `<span class="chip s-moving">${moving} moving</span>` +
+            '</div>'
     )
   }
   if (v.requestError) out.push(`<div class="callout danger">${esc(v.requestError)}</div>`)
@@ -522,15 +560,14 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   )
 }
 
-export function renderGraphTab(snap: Snapshot, ui: UiState, now: number, width: number): string {
+function renderGraphTab(snap: Snapshot, graph: Graph, ui: UiState, now: number, width: number): string {
   const f = filtersOf(ui)
-  const graph = buildGraph(snap, f, now)
   const layout = layoutGraph(graph, width, snap.macs)
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
   const svg = graphSvg(graph, layout, { selection, macs: snap.macs, period: PERIOD_LABEL[ui.window] })
   const pick = selectionPanel(graph, snap, { ...ui, selection }, now)
   return (
-    renderLegend(ui.explain, { snap, period: PERIOD_LABEL[ui.window] }) +
+    renderLegend(ui.explain, { snap, graph, period: PERIOD_LABEL[ui.window] }) +
     `<div class="graph-wrap">${svg}</div>` +
     (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
@@ -671,11 +708,12 @@ export function renderApp(input: ViewInput): string {
   const v: ViewInput = gone ? { ...input, ui: { ...input.ui, mac: ALL } } : input
   current = openContext(snap, v.opens, v.folds)
   try {
-    const head = renderHeader(v, snap)
+    const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
+    const head = renderHeader(v, snap, graph)
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
-    else body = v.ui.tab === 'graph' ? renderGraphTab(snap, v.ui, v.now, v.width) : renderBallTab(snap, v.ui, v.now)
+    else body = graph ? renderGraphTab(snap, graph, v.ui, v.now, v.width) : renderBallTab(snap, v.ui, v.now)
     return `<div class="bt">${head}<main>${body}</main></div>`
   } finally {
     current = NO_OPENS
@@ -717,16 +755,27 @@ h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); f
 .chip, .state { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--orca-muted); color: var(--orca-foreground); white-space: nowrap; }
 button.chip { font-family: inherit; line-height: inherit; border: 0; cursor: pointer; }
 button.chip:hover { filter: brightness(1.2); }
+.marks .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; font-weight: 500; }
+.marks b, .legend summary b { font-weight: 650; font-variant-numeric: tabular-nums; }
+.marks u, .legend summary u { text-decoration: none; font-weight: 400; opacity: .7; margin-right: 1px; }
+.legend summary b { color: var(--orca-foreground); }
+.marks .zero, .legend summary .zero { opacity: .55; }
+.m-waiting { background: color-mix(in srgb, #f59e0b 24%, transparent); }
+.m-idle { background: color-mix(in srgb, #f59e0b 10%, transparent); }
+.m-stuck { background: color-mix(in srgb, #ef4444 20%, transparent); }
+.m-live { background: color-mix(in srgb, #22c55e 16%, transparent); }
 .s-stuck { background: color-mix(in srgb, #ef4444 22%, transparent); color: #ef4444; }
 .s-waiting { background: color-mix(in srgb, #f59e0b 24%, transparent); color: #d97706; }
 .s-moving { background: color-mix(in srgb, #3b82f6 20%, transparent); color: #3b82f6; }
 .s-done { background: color-mix(in srgb, #22c55e 20%, transparent); color: #16a34a; }
 .s-quiet { background: var(--orca-muted); color: var(--orca-muted-foreground); }
 .legend { font-size: 12px; margin: 4px 0; }
-.legend summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; padding: 5px 0; list-style: none; cursor: pointer; font-size: 11.5px; color: var(--orca-muted-foreground); }
+.legend summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 0; list-style: none; cursor: pointer; font-size: 11.5px; color: var(--orca-muted-foreground); }
 .legend summary::-webkit-details-marker { display: none; }
 .legend summary > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .legend summary i { font-style: normal; }
+.legend summary > .bar { flex: 1 1 24px; display: flex; align-items: stretch; gap: 2px; height: 6px; }
+.bar i { flex: 1 1 0; min-width: 4px; border-radius: 3px; }
 .legend .more { margin-left: auto; color: var(--orca-foreground); text-decoration: underline; text-decoration-color: var(--bt-line); text-underline-offset: 3px; }
 .legend summary:hover .more { text-decoration-color: currentColor; }
 .legend-body { border: 1px solid var(--bt-line); border-radius: var(--orca-radius, 6px); padding: 12px; margin: 2px 0 8px; }
@@ -810,14 +859,15 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .pick { border-top: 2px solid var(--orca-primary); padding-top: 8px; }
 .graph-wrap { overflow-x: auto; margin: 0 -12px; }
 .key-badge { display: inline-block; min-width: 14px; height: 14px; line-height: 14px; border-radius: 7px; background: #f59e0b; color: #1f1300; font-weight: 700; text-align: center; font-size: 10px; }
+.key-badge.blank { min-width: 11px; width: 11px; height: 11px; border-radius: 50%; }
 .key-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #ef4444; vertical-align: -1px; }
 .key-ring.idle { border-color: #f59e0b; }
 .key-live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; vertical-align: 1px; }
 .key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: -1px; }
-.key-dot.mac-0, .bt-graph .mac-0 .node-dot { background: #14b8a6; fill: #14b8a6; }
-.key-dot.mac-1, .bt-graph .mac-1 .node-dot { background: #3b82f6; fill: #3b82f6; }
-.key-dot.mac-2, .bt-graph .mac-2 .node-dot { background: #a855f7; fill: #a855f7; }
-.key-dot.mac-3, .bt-graph .mac-3 .node-dot { background: #f97316; fill: #f97316; }
+.key-dot.mac-0, .bar .mac-0, .bt-graph .mac-0 .node-dot { background: #14b8a6; fill: #14b8a6; }
+.key-dot.mac-1, .bar .mac-1, .bt-graph .mac-1 .node-dot { background: #3b82f6; fill: #3b82f6; }
+.key-dot.mac-2, .bar .mac-2, .bt-graph .mac-2 .node-dot { background: #a855f7; fill: #a855f7; }
+.key-dot.mac-3, .bar .mac-3, .bt-graph .mac-3 .node-dot { background: #f97316; fill: #f97316; }
 .bt-graph .mac-4 .node-dot { fill: #94a3b8; }
 .bt-graph { display: block; margin: 0 auto; font-family: var(--orca-font-sans, system-ui, sans-serif); }
 .bt-graph .node { cursor: pointer; }

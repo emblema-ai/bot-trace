@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
-import { edgeId } from './graph'
+import { buildGraph, edgeId } from './graph'
 import { normalizeItems, type HostData, type StuckItem } from './model'
 import type { ListAnswer } from './protocol'
 import type { Snapshot, TraceRow } from './snapshot'
@@ -40,6 +40,11 @@ function view(ui: Partial<UiState> = {}, extra: Partial<ViewInput> = {}): string
 
 const count = (html: string, needle: string) => html.split(needle).length - 1
 const ITEM = '<li class="card item"'
+const words = (html: string) => html.replace(/<[^>]+>/g, '').trim()
+/** The chips over the graph as text: "needs you ×6 | idle ×4 | …". */
+const chips = (html: string) => (/<div class="chips marks">(.*?)<\/div>/.exec(html)?.[1] ?? '').split(/(?<=<\/button>|<\/span>)/).map(words).join(' | ')
+/** The one line of the legend. */
+const key = (html: string) => /<details class="legend" data-legend(?: open)?><summary>(.*?)<\/summary>/.exec(html)?.[1] ?? ''
 
 test('the panel opens on the graph, with filters, counts, the legend and what waits', () => {
   const html = view()
@@ -48,9 +53,10 @@ test('the panel opens on the graph, with filters, counts, the legend and what wa
   assert.ok(html.indexOf('class="bt-graph"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
   for (const filter of ['mac', 'bot', 'window']) assert.ok(html.includes(`data-filter="${filter}"`))
   assert.match(html, /<select data-filter="mac" aria-label="Server" title="Server"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
-  // The counts jump to their lists.
-  assert.match(html, /<button class="chip s-waiting" data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
-  assert.match(html, /<button class="chip s-stuck" data-jump="stuck"[^>]*>2 stuck<\/button>/)
+  // The counts are bots, and jump to their lists: 10 items wait, from 6 bots.
+  assert.equal(chips(html), 'needs you ×6 | idle ×4 | stuck ×2 | live ×2 | moving ×2')
+  assert.match(html, /<button class="chip m-waiting" data-jump="waiting" title="10 items from 6 bots in Needs you\. Go to the list">/)
+  assert.match(html, /<button class="chip m-stuck" data-jump="stuck" title="2 stuck workers\. Go to the list">/)
   for (const name of ['waiting', 'stuck']) assert.equal(count(html, `data-section="${name}"`), 1)
   // Per-bot counts and every item: number, title, bot, server, how long.
   assert.match(html, /data-bot="Docs Bot"[^>]*>Docs Bot <b>3<\/b>/)
@@ -66,12 +72,14 @@ test('a picked bot that is idle says so; one with a live worker does not', () =>
 
 test('the legend is one line above the graph until it is opened', () => {
   const html = view()
-  const line = /<details class="legend" data-legend><summary>(.*?)<\/summary>/.exec(html)?.[1] ?? ''
+  const line = key(html)
   assert.ok(html.includes('class="bt-graph"'))
   assert.ok(html.indexOf('data-legend') < html.indexOf('class="bt-graph"'), 'the legend comes before the graph')
-  // The line is a short key: each Orca's colour, then the graph's marks.
-  assert.match(line, /<i class="key-dot mac-0"><\/i>Laptop<\/span><span><i class="key-dot mac-1"><\/i>Build Box<\/span>/)
-  assert.match(line, /needs you<\/span>.*idle<\/span>.*stuck<\/span>.*live<\/span><span class="more">Explain /)
+  // The line has each Orca's colour with its bots, and a bar of how they are split.
+  assert.match(line, /^<span><i class="key-dot mac-0"><\/i>Laptop <b><u>×<\/u>3<\/b><\/span><span><i class="key-dot mac-1"><\/i>Build Box <b><u>×<\/u>8<\/b><\/span><span class="bar"/)
+  assert.match(line, /aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="mac-0" style="flex-grow:3"><\/i><i class="mac-1" style="flex-grow:8"><\/i><\/span><span class="more">Explain /)
+  // The graph's marks are on the chips, once each.
+  for (const mark of ['key-badge blank', 'key-ring idle', 'key-ring', 'key-live']) assert.equal(count(html.slice(0, html.indexOf('data-legend')), `<i class="${mark}"></i>`), 1, mark)
   assert.match(view({ explain: true }), /<details class="legend" data-legend open>/)
   // Opened, it explains every mark and every state.
   assert.match(html, /Handoffs and questions between bots in the last 7 days, thicker for more/)
@@ -80,13 +88,34 @@ test('the legend is one line above the graph until it is opened', () => {
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
   // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
   const snap = fixtureList().snapshot!
-  const spare = renderLegend(false, { snap: { ...snap, macs: ['Spare Box', ...snap.macs] }, period: 'the last 24 hours' })
+  const graph = buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, FIXTURE_NOW)
+  const spare = renderLegend(false, { snap: { ...snap, macs: ['Spare Box', ...snap.macs] }, graph, period: 'the last 24 hours' })
   assert.ok(!spare.includes('Spare Box'))
   assert.match(spare, /<i class="key-dot mac-1"><\/i>Laptop/)
   // Where there is no graph, it explains the states only.
   const ball = view({ tab: 'ball' })
   assert.match(ball, /<summary><span>What the states mean<\/span>/)
   assert.ok(!ball.includes('On the graph'))
+})
+
+test('the counts over the graph follow the filters; a zero stays, dimmed', () => {
+  // Laptop's three bots, and Infra Keeper on Build Box, drawn because Design Desk handed it work.
+  const laptop = view({ mac: 'Laptop' })
+  assert.match(chips(laptop), /^needs you ×0 \| idle ×0 \| stuck ×1 \| live ×1 \| /)
+  assert.match(laptop, /<button class="chip m-waiting zero" data-jump="waiting"/)
+  assert.match(laptop, /<span class="chip m-idle zero" title="No bot is idle">/)
+  assert.match(words(key(laptop)), /^Laptop ×3Build Box ×1Explain/)
+  // One bot and the one it mailed, both on Build Box: nothing to split, so no bar.
+  const desk = view({ bot: 'Support Desk' })
+  assert.match(chips(desk), /^needs you ×1 \| idle ×1 \| stuck ×0 \| live ×0 \| /)
+  assert.match(desk, /<span class="chip m-idle" title="Idle until you answer: Support Desk">/)
+  assert.match(key(desk), /<span class="zero"><i class="key-dot mac-0"><\/i>Laptop <b><u>×<\/u>0<\/b><\/span>/)
+  assert.ok(!key(desk).includes('class="bar"'))
+  // Who has the ball has no marks to explain: it counts the items and workers of its lists.
+  const ball = view({ tab: 'ball' })
+  assert.match(ball, /<button class="chip s-waiting" data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
+  assert.match(ball, /<button class="chip s-stuck" data-jump="stuck"[^>]*>2 stuck<\/button>/)
+  assert.ok(!ball.includes('class="chips marks"'))
 })
 
 test('the server filter shows only with more than one Orca, and a server no longer read filters nothing', () => {
@@ -97,7 +126,7 @@ test('the server filter shows only with more than one Orca, and a server no long
   assert.ok(html.includes('data-filter="bot"'))
   // A server the user turned off since: everything shows, as with Every server.
   const gone = view({ mac: 'Spare Box' })
-  assert.match(gone, /data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
+  assert.equal(chips(gone), chips(view()))
   assert.match(gone, /<option value="all" selected>Every server<\/option>/)
 })
 

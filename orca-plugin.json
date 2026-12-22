@@ -2,18 +2,18 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. Read-only.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
-    "alt": "Nine made-up bots around You: arrows for handoffs, badges for items in Needs you, orange rings on three idle bots, a red ring on one with a stuck worker."
+    "alt": "Nine made-up bots around You, linked by arrows, with rings on the idle and stuck ones. Above: how many need you, are idle, stuck or live, and bots per server."
   },
   "screenshots": [
     {
       "path": "media/graph.png",
       "alt": "The graph with Release Desk selected: its arrows stand out, and below it says the bot is idle until you answer, with the question it asks and its two answers.",
-      "caption": "The graph: an orange ring marks a bot that sits idle until you answer. Click a bot to see what it asks."
+      "caption": "The graph under its counts: an orange ring marks a bot that sits idle until you answer. Click a bot to see what it asks."
     },
     {
       "path": "media/ball.png",

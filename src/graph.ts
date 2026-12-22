@@ -118,6 +118,28 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   return { nodes, edges: [...edges.values()], links, items, stuck }
 }
 
+/** How many bots carry each mark, by name, and how many are drawn in each Orca's colour. */
+export type Marks = { needsYou: string[]; idle: string[]; stuck: string[]; live: string[]; macs: Map<string, number> }
+
+/**
+ * The bots on the graph by the marks they carry, so the counts always agree with the picture. A
+ * bot with a stuck worker has the red ring only. A stuck worker of an unknown bot has no ring at
+ * all, and counts by itself: the count is never zero while the list of stuck workers is not empty.
+ */
+export function graphMarks(g: Graph): Marks {
+  const bots = g.nodes.filter((n) => n.kind === 'bot')
+  const names = (has: (n: GraphNode) => boolean) => bots.filter(has).map((n) => n.label)
+  const macs = new Map<string, number>()
+  for (const n of bots) if (n.mac) macs.set(n.mac, (macs.get(n.mac) ?? 0) + 1)
+  return {
+    needsYou: names((n) => n.needsYou > 0),
+    idle: names((n) => n.idle && n.stuck === 0),
+    stuck: [...new Set(g.stuck.map((s) => s.bot ?? s.laneLabel))],
+    live: names((n) => n.live.length > 0),
+    macs
+  }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Layout
 

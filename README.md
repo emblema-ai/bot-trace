@@ -35,8 +35,9 @@ A sidebar panel, **Bot Trace**, with two tabs:
 - **Graph**: your bots as a ring around **You**. Arrows are handoffs and questions between bots
   (thicker for more); dashed arrows point at You for items in Needs you. Badges count those items,
   a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live workers. Click a bot for its items,
-  stuck and live workers and its work; click an arrow for the messages between two bots. A one-line
-  key sits above the graph; **Explain** opens what every mark and state means.
+  stuck and live workers and its work; click an arrow for the messages between two bots. The marks
+  above the graph say how many of its bots need you, are idle, are stuck or have live workers, and
+  how the bots are split between your servers; **Explain** opens what every mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 
@@ -162,7 +163,7 @@ tests check that every stored value stays under Orca's 256 KiB cap.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in
-a browser with the colours of Orca's dark theme.
+a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph.
 
 ## License
 
