@@ -376,7 +376,7 @@ test('when storage refuses the snapshot the refresh still reaches the status bar
 })
 
 // ---------------------------------------------------------------------------------------------
-// Open item: the one thing that is not a read
+// Open item: a link, not a read
 
 test("Open item opens Orca's link to the item, on whichever Orca its bot lives, and runs no CLI command", async () => {
   const calls: Call[] = []

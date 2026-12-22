@@ -25,7 +25,7 @@ export const NIGHT = { from: 23, to: 8 }
 /** How many bots and pairs show; the opened tables have them all. */
 const BOTS_SHOWN = 5
 const PAIRS_SHOWN = 3
-const PERIOD: Record<Filters['window'], { days: number; long: string; now: string; before: string }> = {
+export const PERIOD: Record<Filters['window'], { days: number; long: string; now: string; before: string }> = {
   '24h': { days: 1, long: '24 hours', now: 'these 24 hours', before: 'the 24 hours before' },
   '7d': { days: 7, long: '7 days', now: 'these 7 days', before: 'the 7 days before' }
 }
@@ -62,14 +62,19 @@ export function metricsFilters(data: MetricsData, f: Filters): { macs: string[];
   return { macs, bots, mac: macs.includes(f.mac) ? f.mac : ALL, bot: bots.includes(f.bot) ? f.bot : ALL }
 }
 
+/** What the filters pick, as `buildReport` takes it. */
+export function pickedOnly(data: MetricsData, f: Filters): { server: string | null; bot: string | null } {
+  const { mac, bot } = metricsFilters(data, f)
+  return { server: mac === ALL ? null : mac, bot: bot === ALL ? null : bot }
+}
+
 /** The last report counted: the panel draws the page anew each minute and on every click. */
 let last: { data: MetricsData; key: string; report: Report } | null = null
 
 export function reportFor(data: MetricsData, f: Filters, timeZone: string): Report {
-  const { mac, bot } = metricsFilters(data, f)
-  const key = JSON.stringify([mac, bot, f.window, timeZone])
+  const only = pickedOnly(data, f)
+  const key = JSON.stringify([only, f.window, timeZone])
   if (last?.data !== data || last.key !== key) {
-    const only = { server: mac === ALL ? null : mac, bot: bot === ALL ? null : bot }
     last = { data, key, report: buildReport(data, { days: PERIOD[f.window].days, night: NIGHT, timeZone, only }) }
   }
   return last.report
@@ -130,7 +135,7 @@ function answersGroup(r: Report, period: Period, folds: Folds): string {
   return (
     `<section class="group lead" data-metric="answers">${gaps(r, w)}` +
     `<div class="now"><b class="main${count > 0 ? ' due' : ''}">${count}</b><div><h2>waiting for you</h2>${oldestMinutes === null ? '' : `<p>the oldest for ${esc(took(oldestMinutes))}</p>`}</div></div>` +
-    `<p class="typical">Typical wait ${esc(took(all.now.medianMinutes))}</p><p class="soft">${esc(change(all.now.medianMinutes, all.before.medianMinutes, period))}</span></p>` +
+    `<p class="typical">Typical wait ${esc(took(all.now.medianMinutes))}</p><p class="soft">${esc(change(all.now.medianMinutes, all.before.medianMinutes, period))}</p>` +
     `${opens('metrics answers', 'By day and at night, slowest quarter', '', () => answersPart(w), folds, 'more')}</section>`
   )
 }

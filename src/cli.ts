@@ -1,8 +1,8 @@
 // Reads Orca's orchestration state through the `orca` CLI. The plugin host API has no mail, bot,
-// item or run methods, so the worker runs the CLI itself, read commands only: on this Orca, and
-// with `--environment <id>` on each paired Orca server `orca environment list` names. Open item
-// hands Orca's own orca://bot/<id>?botItem=<n> link to macOS `open` (`macOpener`). Nothing here
-// sends mail or changes any data in Orca.
+// item or run methods, so the worker runs the CLI itself: on this Orca, and with
+// `--environment <id>` on each paired Orca server `orca environment list` names. Every command here
+// reads. Open item hands Orca's own orca://bot/<id>?botItem=<n> link to macOS `open` (`macOpener`).
+// The one command that starts something is in src/launch.ts, for Analyze it.
 import { execFile } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { BOT_ID, THIS_ORCA, type HostData } from './model'
@@ -88,8 +88,30 @@ export function failureOf(error: { code?: unknown; killed?: boolean }, stdout: s
   return said || (typeof error.code === 'number' ? `exit code ${error.code}` : `it did not run (${String(error.code ?? 'unknown')})`)
 }
 
-/** Runs the CLI binary with a plain environment; 60 s and 128 MiB at most per command. */
-export function execRunner(bin: string, env: Record<string, string | undefined>): Runner {
+/** A command that did not end well. */
+export class CliError extends Error {
+  constructor(
+    message: string,
+    /** The CLI's own name for the error; null when it printed none, so what it did is not known. */
+    readonly code: string | null,
+    /** False: the CLI never ran, so it did nothing. */
+    readonly ran: boolean
+  ) {
+    super(message)
+  }
+}
+
+function errorCode(stdout: string): string | null {
+  try {
+    const code = (JSON.parse(stdout) as Envelope).error?.code
+    return typeof code === 'string' && code ? code : null
+  } catch {
+    return null
+  }
+}
+
+/** Runs the CLI binary with a plain environment, without a shell; 128 MiB and `timeout` at most. */
+export function execRunner(bin: string, env: Record<string, string | undefined>, timeout = 60_000): Runner {
   const childEnv: Record<string, string> = {}
   for (const [key, value] of Object.entries(env)) if (value !== undefined) childEnv[key] = value
   // The worker runs as Electron-as-Node; the CLI launcher picks its own runtime.
@@ -100,10 +122,13 @@ export function execRunner(bin: string, env: Record<string, string | undefined>)
       execFile(
         bin,
         [...args],
-        { env: childEnv, maxBuffer: 128 * 1024 * 1024, timeout: 60_000, windowsHide: true },
+        { env: childEnv, maxBuffer: 128 * 1024 * 1024, timeout, windowsHide: true },
         (error, stdout, stderr) => {
-          if (error) reject(new Error(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, String(stdout ?? ''), String(stderr ?? ''))}`))
-          else resolve(String(stdout))
+          if (!error) return resolve(String(stdout))
+          const [out, err] = [String(stdout ?? ''), String(stderr ?? '')]
+          // A program that could not start has a name for the reason (ENOENT, E2BIG), not a number.
+          const ran = typeof error.code === 'number' || error.killed === true || error.signal != null || out !== ''
+          reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, out, err)}`, errorCode(out), ran))
         }
       )
     })
@@ -327,7 +352,7 @@ export function hostsToRead(servers: readonly Server[], settings: ServerSettings
 }
 
 // ---------------------------------------------------------------------------------------------
-// Open item: the one thing Bot Trace does that is not a read
+// Open item: a link, not a read
 
 /** Orca's link to an item, as its notifications use: the window that opens it shows the item in
  * its bot's Home tab, whichever Orca the bot is on. `botId` must match BOT_ID. */

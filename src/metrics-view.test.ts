@@ -38,7 +38,7 @@ test('shut, the tab says what waits, where the load sits and what stands still, 
   // One large number in the lead, one in the load, none below; no table and no number of the period before.
   assert.deepEqual([...html.matchAll(/<b class="main[^"]*">(\d+)<\/b>/g)].map((m) => m[1]), ['1', '3'])
   assert.ok(!html.includes('<table') && !html.includes('class="was"'))
-  assert.equal([...html.matchAll(/aria-expanded="false"/g)].length, FOLDS.length)
+  assert.equal([...html.matchAll(/data-action="fold"[^>]* aria-expanded="false"/g)].length, FOLDS.length)
 })
 
 test('opened, every number is there beside the period before', async () => {

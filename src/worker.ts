@@ -11,8 +11,9 @@
 //           Needs you items, enough for the status bar
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
-// a setting changes. It only reads, apart from Open item: on the user's press it hands Orca's
-// orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item.
+// a setting changes. It only reads, apart from two buttons, each only when the user presses it:
+// Open item hands Orca's orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item;
+// Analyze it starts a new chat with the user's own agent, on the text they saw (launch.ts).
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import type { ItemOpenAnswer, ListAnswer } from './protocol'
@@ -34,6 +35,7 @@ import {
   type ServerSettings,
   type UrlOpener
 } from './cli'
+import { LAUNCH_TIMEOUT_MS, launcher } from './launch'
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
@@ -117,6 +119,9 @@ export function afterPass(s: Schedule, pass: Pass, startedAt: number, plan = pla
 type Options = {
   /** Replaces the CLI; tests answer from fixtures. */
   runner?: Runner | null
+  /** Replaces the CLI for the one command that starts a chat. Without it a replaced `runner` starts
+   * none, so no test can. */
+  sender?: Runner
   now?: () => number
   /** Reads exactly these Orcas, without listing the servers or reading the settings. */
   hosts?: readonly HostSpec[]
@@ -161,19 +166,24 @@ export function callKind(args: readonly string[]): string {
 export default function activate(orca: OrcaWorkerApi): void {
   const now = options.now ?? Date.now
   let runner: Runner | null = options.runner ?? null
+  let sender: Runner | null = options.sender ?? null
   if (!runner && options.runner === undefined) {
     const bin = findOrcaCli(process.execPath, process.env)
-    if (bin) runner = execRunner(bin, process.env)
+    if (bin) {
+      runner = execRunner(bin, process.env)
+      sender ??= execRunner(bin, process.env, LAUNCH_TIMEOUT_MS)
+    }
   }
   const openUrl: UrlOpener = options.openUrl ?? macOpener
   const stats = { since: now(), calls: {} as Record<string, number>, passes: {} as Record<string, number> }
-  const counted: Runner | null = runner
-    ? (args) => {
-        const kind = callKind(args)
-        stats.calls[kind] = (stats.calls[kind] ?? 0) + 1
-        return (runner as Runner)(args)
-      }
-    : null
+  const counting = (run: Runner | null): Runner | null =>
+    run &&
+    ((args) => {
+      const kind = callKind(args)
+      stats.calls[kind] = (stats.calls[kind] ?? 0) + 1
+      return run(args)
+    })
+  const counted = counting(runner)
   const cache: HostCache = new Map()
   let model: Model | null = null
   let snapshot: Snapshot | null = null
@@ -376,6 +386,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('metrics.get', () => metrics.get())
   orca.panels.handle('metrics.refresh', () => metrics.refresh())
 
+  const analyze = launcher({
+    read: counted,
+    send: counting(sender),
+    async focused() {
+      try {
+        return (await orca.host.call('workspace.readContext', undefined))?.workspaceId ?? null
+      } catch {
+        return null
+      }
+    },
+    log: (line) => orca.log(line)
+  })
+  orca.panels.handle('analyze.targets', () => analyze.targets())
+  orca.panels.handle('analyze.start', (input) => analyze.start(input))
+
   orca.panels.handle('trace.list', async () => {
     seen()
     if (!(await cached())) await firstRead()
@@ -404,7 +429,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   /**
-   * Open item: the only thing Bot Trace does that is not a read. It hands Orca's
+   * Open item: it hands Orca's
    * orca://bot/<bot-id>?botItem=<n> link to macOS `open`; Orca's window then shows the item in its
    * bot's Home tab, on whichever Orca the bot lives, and changes no data. Only an item in Needs
    * you now opens, or one that is open in the metrics.

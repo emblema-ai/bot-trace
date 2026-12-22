@@ -1,4 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
+import type { LaunchAnswer, LaunchRequest, LaunchTargets } from './launch'
 import type { TraceDetail } from './model'
 import type { Snapshot } from './snapshot'
 
@@ -37,6 +38,11 @@ declare module 'orca' {
      * item's key (`<mac>:<number>`): the worker finds the item and its bot itself, so nothing else
      * can be asked for. */
     'item.open': { input: { key: string }; output: ItemOpenAnswer }
+    /** Which agent and workspaces a new chat can have. A read, when the user opens Analyze it. */
+    'analyze.targets': { output: LaunchTargets }
+    /** Starts one new chat with the text the user saw, when they press the button for it. The same
+     * `id` never starts a second one. */
+    'analyze.start': { input: LaunchRequest; output: LaunchAnswer }
     /** The panel is showing (or not): while it shows, the worker reads mail on agent events
      * and items every minute; while it does not, only what the status bar needs. */
     'panel.seen': { input: { visible: boolean }; output: { open: boolean } }

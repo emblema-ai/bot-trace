@@ -1,20 +1,24 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
 // It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
 // and `metrics.get` and `metrics.refresh` while the Metrics tab shows) and, when the user presses
-// Open item, to open an item in Orca (`item.open`); it keeps its tab, filters and selection in the
-// plugin's storage. Everything it shows is built by the pure functions in view.ts, metrics-view.ts
+// the button for it, to open an item in Orca (`item.open`) or to start a chat that analyzes the
+// numbers (`analyze.start`); it keeps its tab, filters and selection in the plugin's storage.
+// Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts
 // and graph.ts; this file puts the HTML on the page and turns clicks into state.
 import './protocol'
+import { ANALYZE_PROMPT, analysisData, analysisText, type AnalysisData } from './analyze'
+import { NO_ANALYSIS, type AnalyzeState } from './analyze-view'
 import type { TraceDetail } from './model'
 import type { ListAnswer, MetricsStatus } from './protocol'
 import { ALL, normalizeSnapshot } from './snapshot'
 import { readMetrics, readSnapshot } from './store'
 import { edgeId } from './graph'
-import { NO_METRICS, type MetricsState } from './metrics-view'
-import { DEFAULT_UI, PAGE, PANEL_CSS, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
+import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
+import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
 
 const UI_KEY = 'ui'
 const TIMEOUT = { timeoutMs: 120_000 }
+const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
 /** How long "Opened item 41 of Release Desk." stays under an item. */
 const OPENED_NOTE_MS = 30_000
 /** While it shows, the panel tells the worker this often, so the worker reads more. */
@@ -29,6 +33,11 @@ let earlier = 0
 let width = 0
 let opens: Record<string, OpenState> = {}
 let metrics: MetricsState = NO_METRICS
+let analyze: AnalyzeState = NO_ANALYSIS
+/** The numbers the preview shows, so that what is sent is what the user saw. */
+let analysis: AnalysisData | null = null
+/** A redraw waits for the user to finish typing. */
+let late = false
 /** The cards folded open; forgotten when the panel closes. */
 const folds = new Set<string>()
 
@@ -55,11 +64,26 @@ function focusedControl(): string | null {
   return data.length > 0 ? el.tagName.toLowerCase() + data.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : null
 }
 
+/** The user is typing in the prompt: a redraw would take their cursor and their undo. */
+function typing(): boolean {
+  const el = document.activeElement
+  return el instanceof HTMLTextAreaElement && root.contains(el) && !el.readOnly
+}
+
+/** How far the boxes that scroll by themselves are scrolled, by their name. */
+const scrolled = () => new Map(Array.from(root.querySelectorAll<HTMLElement>('[data-scroll]'), (el) => [el.dataset.scroll, [el.scrollTop, el.style.height] as const]))
+
 function render(): void {
+  late = typing()
+  if (late) return
   width = pageWidth()
   const focused = focusedControl()
+  const boxes = scrolled()
   try {
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, metrics })
+    const { data } = metrics
+    const f = filtersOf(ui)
+    analysis = analyze.step === 'preview' && data ? analysisData(reportFor(data, f, TIME_ZONE), pickedOnly(data, f)) : null
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, metrics, analyze, analysis, timeZone: TIME_ZONE })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -67,6 +91,11 @@ function render(): void {
       `<div class="bt"><div class="title-row"><h1>Bot Trace</h1><span class="muted"></span>` +
       `<button class="btn" data-action="refresh">Refresh</button></div>` +
       `<div class="callout danger">Bot Trace could not draw this list: ${text}</div></div>`
+  }
+  for (const el of Array.from(root.querySelectorAll<HTMLElement>('[data-scroll]'))) {
+    const [top, height] = boxes.get(el.dataset.scroll) ?? [0, '']
+    el.style.height = height
+    el.scrollTop = top
   }
   if (focused) root.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
 }
@@ -170,6 +199,71 @@ async function openItem(key: string): Promise<void> {
     }, OPENED_NOTE_MS)
 }
 
+function setAnalyze(next: Partial<AnalyzeState>): void {
+  analyze = { ...analyze, ...next }
+  render()
+}
+
+const menuOpen = () => analyze.step === 'menu'
+
+/** Opens or shuts the menu; opening it asks Orca which agent and workspaces there are. */
+async function toggleAnalyzeMenu(): Promise<void> {
+  if (menuOpen()) return setAnalyze({ step: 'shut' })
+  if (analyze.send?.state === 'sending') return
+  setAnalyze({ step: 'menu', targets: null, send: null, copied: null })
+  let targets: AnalyzeState['targets']
+  try {
+    targets = await orca.plugin.request('analyze.targets', undefined, TIMEOUT)
+  } catch (err) {
+    targets = { agent: null, workspaces: [], error: message(err) }
+  }
+  // The user may have shut the menu meanwhile.
+  if (menuOpen()) setAnalyze({ targets, workspace: targets.workspaces[0]?.id ?? null })
+}
+
+function showAnalyzePreview(): void {
+  setAnalyze({ step: 'preview' })
+  root.querySelector<HTMLElement>('.analyze-card')?.focus({ preventScroll: true })
+}
+
+/** Starts the chat: only from a click on the button, once, with what the preview shows. */
+async function startAnalysis(): Promise<void> {
+  const { targets, workspace, prompt, show, send } = analyze
+  const agent = targets?.agent
+  const where = targets?.workspaces.find((w) => w.id === workspace)?.name
+  if (send?.state === 'sending' || !agent || !workspace || !where || !analysis) return
+  const request = { id: crypto.randomUUID(), agent: agent.id, workspace, text: analysisText(prompt, analysis), show }
+  setAnalyze({ send: { state: 'sending' }, copied: null })
+  let next: AnalyzeState['send']
+  try {
+    next = { ...(await orca.plugin.request('analyze.start', request, TIMEOUT)), agent: agent.name, where }
+  } catch (err) {
+    // The worker did not answer, but it may have started the chat.
+    next = { state: 'unknown', error: message(err), agent: agent.name, where }
+  }
+  setAnalyze({ send: next })
+}
+
+async function copyAnalysis(): Promise<void> {
+  if (!analysis) return
+  const text = analysisText(analyze.prompt, analysis)
+  let copied = false
+  try {
+    await navigator.clipboard.writeText(text)
+    copied = true
+  } catch {
+    // Where the page may not use the clipboard, a selected field can still be copied from.
+    const field = document.createElement('textarea')
+    field.value = text
+    document.body.appendChild(field)
+    field.select()
+    copied = document.execCommand('copy')
+    field.remove()
+    root.querySelector<HTMLElement>('[data-action="analyze-copy"]')?.focus({ preventScroll: true })
+  }
+  setAnalyze({ copied: copied ? 'yes' : 'no' })
+}
+
 function openTrace(id: string): void {
   detail = undefined
   earlier = 0
@@ -215,12 +309,20 @@ function jump(name: string): void {
 
 root.addEventListener('click', (event) => {
   const target = event.target as Element | null
+  // A click beside the open menu shuts it.
+  if (menuOpen() && !target?.closest('.analyze')) setAnalyze({ step: 'shut' })
   const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-pair],[data-trace],[data-bot]')
   if (!el || el.tagName === 'INPUT') return
   const data = (el as HTMLElement | SVGElement).dataset
   if (data.action === 'refresh') void (onMetrics() ? loadMetrics(true) : loadList(true))
   else if (data.action === 'open-item') void openItem(data.key ?? '')
   else if (data.action === 'fold') toggleFold(data.key ?? '')
+  else if (data.action === 'analyze') void toggleAnalyzeMenu()
+  else if (data.action === 'analyze-chat') showAnalyzePreview()
+  else if (data.action === 'analyze-close') setAnalyze({ step: 'shut', send: null })
+  else if (data.action === 'analyze-reset') setAnalyze({ prompt: ANALYZE_PROMPT, copied: null })
+  else if (data.action === 'analyze-copy') void copyAnalysis()
+  else if (data.action === 'analyze-send') void startAnalysis()
   else if (data.action === 'back') update({ trace: null })
   else if (data.action === 'clear-selection') update({ selection: null })
   else if (data.action === 'earlier') {
@@ -236,6 +338,11 @@ root.addEventListener('click', (event) => {
 })
 
 root.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && menuOpen()) {
+    setAnalyze({ step: 'shut' })
+    root.querySelector<HTMLElement>('.analyze-open')?.focus()
+    return
+  }
   if (event.key !== 'Enter' && event.key !== ' ') return
   // A real button inside a clickable row (Open item) handles its own keys.
   if ((event.target as Element | null)?.closest('button, input, select')) return
@@ -251,10 +358,31 @@ root.addEventListener('change', (event) => {
     update({ showStatus: (el as HTMLInputElement).checked })
     return
   }
+  if (el.dataset.field === 'analyze-workspace') return setAnalyze({ workspace: el.value })
+  if (el.dataset.field === 'analyze-show') return setAnalyze({ show: (el as HTMLInputElement).checked })
   const filter = el.dataset.filter
   if (filter === 'mac' || filter === 'bot') update({ [filter]: el.value, selection: null })
   else if (filter === 'window') update({ window: el.value === '7d' ? '7d' : '24h' })
 })
+
+root.addEventListener('input', (event) => {
+  const el = event.target as HTMLTextAreaElement
+  if (el.dataset.field !== 'analyze-prompt') return
+  analyze = { ...analyze, prompt: el.value, copied: null }
+  late = true
+})
+
+// The redraw that waited while the user typed comes once they leave the prompt. If a press of the
+// mouse took them out of it, it comes after that press, or the button under it would be gone.
+let pressing = false
+const catchUp = () => setTimeout(() => late && !pressing && render(), 0)
+root.addEventListener('focusout', catchUp)
+window.addEventListener('pointerdown', () => (pressing = true), true)
+for (const name of ['pointerup', 'pointercancel'] as const)
+  window.addEventListener(name, () => {
+    pressing = false
+    catchUp()
+  }, true)
 
 // `toggle` does not bubble: listen in the capture phase for the legend's <details>.
 root.addEventListener(

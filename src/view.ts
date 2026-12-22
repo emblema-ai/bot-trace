@@ -2,8 +2,11 @@
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
 import { buildGraph, edgeId, esc, graphMarks, graphSvg, layoutGraph, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
+import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
+import type { AnalysisData } from './analyze'
 import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
-import { METRICS_CSS, NO_METRICS, metricsFilters, metricsWarnings, renderMetricsTab, type MetricsState } from './metrics-view'
+import type { MetricsData } from './metrics'
+import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
 import { attr, foldButton, icon, openButton, plural, span, type OpenState } from './parts'
 import type { ListAnswer } from './protocol'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
@@ -108,6 +111,9 @@ export type ViewInput = {
   folds?: ReadonlySet<string>
   /** What the Metrics tab shows, and whether the worker reads it anew. */
   metrics?: MetricsState
+  /** Analyze it: how far the user is with it, and the numbers that would go along. */
+  analyze?: AnalyzeState
+  analysis?: AnalysisData | null
   /** Which hours were night; this computer's own time zone when left out. */
   timeZone?: string
 }
@@ -134,7 +140,7 @@ export function hhmm(at: number, reference: number): string {
   return d.slice(0, 10) === new Date(reference).toISOString().slice(0, 10) ? d.slice(11, 16) : `${d.slice(5, 10)} ${d.slice(11, 16)}`
 }
 
-function filtersOf(ui: UiState): Filters {
+export function filtersOf(ui: UiState): Filters {
   return { mac: ui.mac, bot: ui.bot, window: ui.window }
 }
 
@@ -244,13 +250,13 @@ function tabBar(ui: UiState): string {
   )
 }
 
-function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters): string {
+function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters, end = ''): string {
   return (
     '<div class="filters">' +
     (of.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(of.macs, f.mac, 'Every server')}</select>` : '') +
     `<select data-filter="bot" aria-label="Bot" title="Bot">${options(of.bots, f.bot, 'Every bot')}</select>` +
     `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${f.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${f.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
-    '</div>'
+    `${end}</div>`
   )
 }
 
@@ -262,11 +268,19 @@ function metricsHeader(v: ViewInput, m: MetricsState): string {
     '<header class="top">' +
     titleRow([read, m.reading ? 'reading…' : ''].filter(Boolean).join(' · '), m.reading, "Read every Orca's history now") +
     tabBar(v.ui) +
-    (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }) : '') +
+    (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }, analyzeButton(v.analyze ?? NO_ANALYSIS)) : '') +
     (m.error ? `<div class="callout danger">${esc(`The last read failed: ${m.error}`)}</div>` : '') +
     (m.data ? metricsWarnings(m.data) : '') +
     '</header>'
   )
+}
+
+/** The period and the bots the analysis is about, in words. */
+function analyzedPart(data: MetricsData, f: Filters): { period: string; who: string } {
+  const { now, before } = PERIOD[f.window]
+  const { server, bot } = pickedOnly(data, f)
+  const who = bot && server ? `${bot} on ${server}` : (bot ?? (server ? `the bots on ${server}` : 'every bot'))
+  return { period: `${now} and ${before}`, who }
 }
 
 function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null): string {
@@ -689,7 +703,8 @@ export function renderApp(input: ViewInput): string {
       const state = input.metrics ?? NO_METRICS
       const timeZone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
       const body = renderMetricsTab({ state, filters: filtersOf(input.ui), timeZone, opens: input.opens ?? {}, folds: input.folds ?? new Set() })
-      return `<div class="bt">${metricsHeader(input, state)}<main>${body}</main></div>`
+      const preview = state.data && input.analyze && input.analysis ? analyzePreview(input.analyze, input.analysis, analyzedPart(state.data, filtersOf(input.ui)), input.folds?.has(DATA_FOLD) ?? false) : ''
+      return `<div class="bt">${metricsHeader(input, state)}<main>${preview}${body}</main></div>`
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     const head = renderHeader(v, snap, graph)
@@ -909,4 +924,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down { transition: none; } }
-${METRICS_CSS}`
+${METRICS_CSS}${ANALYZE_CSS}`

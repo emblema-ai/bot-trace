@@ -27,9 +27,11 @@ when.
 And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
 take, which bots get asked most, and what stands still**.
 
-It only reads. The one thing it does that is not a read is **Open item**, a button that asks Orca to
-show an item in its bot's Home tab. It uses no LLM, no API key and no network service: everything it
-shows comes from the `orca` CLI on your machine.
+It reads, and does two things more, each only when you press its button. **Open item** asks Orca to
+show an item in its bot's Home tab. **Analyze it**, on the Metrics tab, starts a new chat with your own
+agent and gives it the numbers with a prompt you can read and edit first; that chat uses your agent
+and its tokens. Everything else uses no language model, and nothing needs an API key or a network
+service: what Bot Trace shows comes from the `orca` CLI on your machine.
 
 ## What you see
 
@@ -45,7 +47,8 @@ A sidebar panel, **Bot Trace**, with three tabs:
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands
   still, over the last 24 hours or 7 days. Each part opens for the details, with the number of the
-  period before under each one. See [The numbers](#the-numbers).
+  period before under each one. See [The numbers](#the-numbers). **Analyze it** has your own agent say
+  what they mean. See [Analyze it](#analyze-it).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
@@ -68,13 +71,14 @@ It asks for:
 | --- | --- |
 | `trusted-worker` | Orca's plugin API has no way to read orchestration mail, runs, bots or items, so the worker runs the `orca` CLI itself. |
 | `agent:read` | To read the new mail soon after an agent changes status, while the panel shows. |
-| `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them. |
+| `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
+| `agent:launch` | To start a new chat with your own agent when you press **Start the chat** in Analyze it, and at no other time. The worker does it with the `orca` CLI, which would not need this entry: it is here so that you decide about it. |
 | `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's filters. |
 | `settings:own` | To read its own settings: which Orcas to read. |
 
 ### The commands it runs
 
-Only these read commands, on this Orca and, with `--environment <id>`, on each paired server
+For what it shows, only these read commands, on this Orca and, with `--environment <id>`, on each paired server
 (`READ_COMMANDS` in `src/cli.ts`, `HISTORY_COMMANDS` in `src/history.ts`):
 
 | Command | Used for |
@@ -101,8 +105,16 @@ For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number
 `open` (no shell), and Orca shows the item. That button needs macOS; everything else works wherever
 the `orca` CLI runs.
 
-It never sends mail, answers prompts, or changes items, bots, terminals or workspaces. It stores
-the list it last showed: subjects, item titles and questions, and for stuck workers a short reason
+For **Analyze it** it runs these three, on this Orca only (`src/launch.ts`):
+
+| Command | Used for |
+| --- | --- |
+| `orca agent installed --json` | which agent is your default, when you open the menu |
+| `orca worktree ps --json` | in which workspaces the chat can start, when you open the menu |
+| `orca agent launch --agent <id> --worktree <workspace> --prompt=<text> --json` | the new chat, when you press **Start the chat**; with `--focus` if you ticked **Go to the chat when it starts** |
+
+Apart from that chat it changes nothing: it sends no mail and writes to no bot, answers no prompts,
+and changes no items, bots, terminals or workspaces. It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short reason
 (an error message, or the command a permission prompt asks about). For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
@@ -188,6 +200,40 @@ What to keep in mind:
 - Asks whose bot is not known, and a bot's mail with its own workers, are left out.
 - A server that could not be read shows as not read, never as zero.
 
+### Analyze it
+
+**Analyze it**, beside the filters of the Metrics tab, asks your own agent where you do well, where
+not, and what to change. Nothing is sent when you open it, on a refresh or on a timer: only the button
+**Start the chat** sends, once for each press.
+
+1. The menu names your default agent, the one Orca starts for a new agent tab.
+2. The preview shows the prompt, which you can edit, and says what goes with it. **Show the numbers
+   that go along** opens all of it.
+3. You pick the workspace the chat starts in. It proposes the one you look at. The home of a bot is not
+   offered, as an agent started there would be that bot; then it proposes the one used last.
+4. **Start the chat** starts it, and the panel says what Orca answered. If Orca does not say whether
+   the chat started, the panel tells you to look before you start another; it never tries again by itself.
+
+| What goes along | What never does |
+| --- | --- |
+| the numbers of the tab for the server, bot and period you picked, and of the period before | the text of a message or of an item |
+| the names of your bots and servers | the subject of a message |
+| the titles of the items that wait for you or have not changed for 7 days, at most 12 of each | the reason a read failed |
+| which reads failed, on which server | |
+
+It goes to your agent as any chat does, so to the company that runs its model. The whole text is an
+argument of the `orca` command, so for the moment that command runs, other programs on your computer
+can see it in the list of processes.
+
+The prompt tells the agent not to claim more than the numbers say: they show what happened, not why;
+small counts and single days do not compare; waits at night are not slow answers; a server that was not
+read is left out. It treats names and titles as data, and tells the agent to change nothing and to
+write to no bot. The agent works with the rights you gave it, so that is a request, not a lock.
+
+A bot cannot be picked. Orca takes mail for a bot only from a terminal or a chat, and a plugin has
+neither (`no_active_sender_terminal`). **Copy** puts the prompt and the numbers on the clipboard, to
+paste into a bot's chat yourself.
+
 ### As a report
 
 `tools/report.ts` prints the same numbers in a terminal, for any number of days, with each ask listed.
@@ -218,7 +264,7 @@ for more asks again.
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, store, metrics, panel view and report tests
+orca plugin test . --json      # model, CLI, worker, graph, store, metrics, analyze, panel view and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -229,7 +275,8 @@ makes up two inboxes full at 3000 messages each, with long subjects in many scri
 tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
 9000 messages and 800 items. `test/fixtures/report.ts` makes up the mail and items for the metrics,
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
-picture of the tab.
+picture of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
+is replaced can start nothing.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in

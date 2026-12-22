@@ -10,7 +10,7 @@ declare module 'node:child_process' {
       timeout?: number
       windowsHide?: boolean
     },
-    callback: (error: (Error & { code?: unknown; killed?: boolean }) | null, stdout: string, stderr: string) => void
+    callback: (error: (Error & { code?: unknown; killed?: boolean; signal?: string | null }) | null, stdout: string, stderr: string) => void
   ): unknown
 }
 
