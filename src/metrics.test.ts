@@ -123,6 +123,20 @@ test('stuck workers: a reminder goes on, a later mail clears, an ended worker ha
   assert.deepEqual(of('usage-limit').now, { ...zero, times: 1, movedOn: 1, medianMinutes: 240, longestMinutes: 240 })
   assert.deepEqual(of('stopped').now, { ...zero, times: 1, stillStuck: 1 })
   assert.deepEqual(of('error').now, zero)
+  assert.deepEqual(stuck.stillStuckNow, { count: 1, now: 1, before: 0, earlier: 0 })
+})
+
+test('a worker stuck before both periods is still stuck now, up to 14 days back', async () => {
+  // Read two hours later for one hour: the worker that stopped is older than both periods.
+  const now = NOW + 2 * 3600_000
+  const history = await readHistory(fakeOrca().run, { since: now - 2 * 3600_000, now, retryWaitMs: 0 })
+  const count = (at: number, since: number) => buildReport(metricsData(history, { now: at, since }), { days: 1 / 24, night: { from: 23, to: 8 }, timeZone: ZONE }).stuck
+  const stuck = count(now, now - 2 * 3600_000)
+  assert.ok(stuck)
+  assert.equal(stuck.kinds.reduce((n, k) => n + k.now.times + k.before.times, 0), 0)
+  assert.deepEqual(stuck.stillStuckNow, { count: 1, now: 0, before: 0, earlier: 1 })
+  const later = now + 15 * 86_400_000
+  assert.equal(count(later, later - 2 * 3600_000)?.stillStuckNow.count, 0)
 })
 
 test('the header says what was read, from which day, and that a period reaches back too far', async () => {

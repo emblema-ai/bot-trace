@@ -33,7 +33,7 @@ test('shut, the tab says what waits, where the load sits and what stands still, 
   assert.equal(part(html, 'answers'), '1 waiting for you the oldest for 1d Typical wait 1h down from 2h in the 7 days before By day and at night, slowest quarter')
   // Questions only: the handoffs are behind the line below them.
   assert.equal(part(html, 'load'), 'Who gets asked 3 questions between bots Docs Bot 3 Busiest pairs Release Desk → Docs Bot 3 All bots and pairs, first reply, handoffs')
-  assert.equal(part(html, 'still'), 'What stands still Unchanged items 2 for over 7 days Stuck workers 3 times, 1 still stuck')
+  assert.equal(part(html, 'still'), 'What stands still Unchanged items 2 for over 7 days Stuck workers 3 times in 7 days, 1 still stuck now')
   assert.equal(part(html, 'rest'), 'Items opened and closed How these numbers are counted')
   // One large number in the lead, one in the load, none below; no table and no number of the period before.
   assert.deepEqual([...html.matchAll(/<b class="main[^"]*">(\d+)<\/b>/g)].map((m) => m[1]), ['1', '3'])
@@ -65,6 +65,25 @@ test('opened, every number is there beside the period before', async () => {
   assert.match(rest, /Night is 23:00 to 08:00/)
   assert.match(rest, /It may only say &quot;on it&quot;/)
   assert.ok(!html.includes(SECRET))
+})
+
+test('every worker still stuck now is counted, whenever it got stuck; the times are of the period', async () => {
+  const read = await rows()
+  const ago = (days: number, more: Partial<MetricsData['stuck'][number]> = {}) => ({ server: 'Build Box', bot: 'Docs Bot', kind: 'stopped' as const, since: NOW - days * 86_400_000, clearedAt: null, ended: false, ...more })
+  // One from the week before, one a day and a half old; of two others one moved on and one ended.
+  let stuck = [ago(0.1), ago(1.5), ago(9), ago(9, { clearedAt: NOW - 8 * 86_400_000 }), ago(9, { ended: true })]
+  const still = (window: '24h' | '7d', folds: string[] = [], only = {}) => part(tab({ data: { ...read, stuck } }, { window, ...only }, { folds }), 'still')
+  assert.match(still('7d'), /Stuck workers 2 times in 7 days, 3 still stuck now$/)
+  assert.match(still('24h'), /Stuck workers 1 time in 24 hours, 3 still stuck now$/)
+  // Opened, the count is split by when they got stuck.
+  assert.match(still('7d', ['metrics stuck']), /Still stuck now, by when they got stuck In these 7 days 2 In the 7 days before 1$/)
+  assert.match(still('24h', ['metrics stuck']), /In these 24 hours 1 In the 24 hours before 1 Earlier, up to 14 days ago 1$/)
+  // None in either period, and one all the same.
+  stuck = [ago(9)]
+  assert.match(still('24h', ['metrics stuck']), /Stuck workers 0 times in 24 hours, 1 still stuck now Still stuck now, by when they got stuck Earlier, up to 14 days ago 1$/)
+  assert.match(still('24h', [], { bot: 'Test Bench' }), /Stuck workers none$/)
+  stuck = [ago(0.1, { ended: true })]
+  assert.match(still('24h'), /Stuck workers 1 time in 24 hours$/)
 })
 
 test('mail that begins inside a period is remarked beside the numbers it makes unfair', async () => {

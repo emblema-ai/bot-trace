@@ -170,7 +170,7 @@ The **Metrics** tab, and the report command below, count the same way with the s
 | Who gets asked | the questions each bot got from other bots, its share of all questions, and its typical time to a first reply; the handoffs it got stand apart, as many only bring news |
 | Busiest pairs | questions and handoffs from one bot to another, the most questions first; click a pair to see it on the graph |
 | Items | opened, closed and open now. The open ones without a change for 7 days unfold by bot, each with **Open item** |
-| Stuck workers | how often, per kind, and how long |
+| Stuck workers | how often in the chosen period, per kind, and how long; and every worker still stuck now, also one that got stuck before that period, up to 14 days ago |
 
 An ask, a wait or a stuck worker counts in the period it began in. Typical is the median: half took
 less. Night is 23:00 to 08:00 by your computer's clock. The filters for server, bot and period work

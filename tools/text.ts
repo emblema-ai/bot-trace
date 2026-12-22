@@ -1,5 +1,5 @@
 // The metrics report as a short text for a person. Every number is "this period (the one before)".
-import type { FirstReply, Periods, Report, Times } from '../src/metrics'
+import { STILL_STUCK_DAYS, type FirstReply, type Periods, type Report, type Times } from '../src/metrics'
 
 /** How many pairs, bots and items the text names; the JSON has them all. */
 const TOP = 8
@@ -128,6 +128,8 @@ export function renderText(r: Report): string {
     const seen = r.stuck.kinds.filter((k) => k.now.times + k.before.times > 0)
     if (seen.length === 0) line('  None in either period')
     else out.push(...table(['', 'times', 'moved on', 'half within', 'longest', 'worker ended', 'still stuck'], seen.map((k) => [k.label, `${k.now.times} (${k.before.times})`, `${k.now.movedOn} (${k.before.movedOn})`, `${span(k.now.medianMinutes)} (${span(k.before.medianMinutes)})`, `${span(k.now.longestMinutes)} (${span(k.before.longestMinutes)})`, `${k.now.workerEnded} (${k.before.workerEnded})`, `${k.now.stillStuck} (${k.before.stillStuck})`])))
+    const still = r.stuck.stillStuckNow
+    if (still.count > 0) line(`  Still stuck now, whenever it began in the last ${Math.max(STILL_STUCK_DAYS, 2 * r.days)} days: ${still.count}`)
   }
 
   title('How to read this')

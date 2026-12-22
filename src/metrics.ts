@@ -14,6 +14,8 @@ import type { History, ItemHistory, Missing, Part, ServerHistory } from './histo
 const DAY = 24 * HOUR
 /** An open item without a change for this many days is listed as unchanged. */
 export const UNCHANGED_DAYS = 7
+/** A worker that got stuck in this many days, and did not move on since, counts as still stuck now. */
+export const STILL_STUCK_DAYS = 14
 
 // ---------------------------------------------------------------------------------------------
 // The rows
@@ -69,6 +71,7 @@ export function normalizeMetrics(value: unknown): MetricsData | null {
 }
 
 export const isClosed = (item: { status: string }): boolean => item.status === 'done' || item.status === 'canceled'
+const isStillStuck = (s: StuckRow): boolean => s.clearedAt === null && !s.ended
 const isOwnWork = (m: BotMail) => m.ownWork || (m.from !== null && m.from === m.to)
 const earliest = (at: number[]): number | null => at.reduce<number | null>((min, t) => (t > 0 && (min === null || t < min) ? t : min), null)
 
@@ -85,6 +88,8 @@ export function metricsData(history: History, options: { now: number; since: num
   // At least one bot's items were read, or the server has no bot.
   const hasItems = (server: ServerHistory) => has(server, 'bots') && (server.items.length > 0 || has(server, 'items'))
   const recent = (at: number) => at >= since && at < now
+  // Longer than the two periods when those are short, so that no worker stuck now is left out.
+  const stuckSince = Math.min(since, now - STILL_STUCK_DAYS * DAY)
 
   const { mail: every, stuck } = mailHistory(servers.map((s) => s.data))
   const mail = every.filter((m) => m.at <= now && !m.notice)
@@ -112,8 +117,8 @@ export function metricsData(history: History, options: { now: number; since: num
     items: [],
     waitUnknown: [],
     stuck: stuck
-      .filter((s) => recent(s.since))
-      .map((s) => ({ server: s.mac, bot: s.bot, kind: s.kind, since: s.since, clearedAt: s.clearedAt !== null && s.clearedAt <= now ? s.clearedAt : null, ended: s.end === 'ended' }))
+      .map((s): StuckRow => ({ server: s.mac, bot: s.bot, kind: s.kind, since: s.since, clearedAt: s.clearedAt !== null && s.clearedAt <= now ? s.clearedAt : null, ended: s.end === 'ended' }))
+      .filter((s) => recent(s.since) || (isStillStuck(s) && s.since >= stuckSince && s.since < now))
   }
   for (const m of mail) {
     if (!recent(m.at)) continue
@@ -238,7 +243,14 @@ export type Report = {
         unchanged: { days: number; count: number; items: UnchangedItem[] }
       })
     | null
-  stuck: (Section & { kinds: { kind: StuckKind; label: string; now: StuckCounts; before: StuckCounts }[] }) | null
+  stuck:
+    | (Section & {
+        kinds: { kind: StuckKind; label: string; now: StuckCounts; before: StuckCounts }[]
+        /** Every worker still stuck at the end of the period, by when it got stuck: in this period,
+         * in the one before, or earlier, up to STILL_STUCK_DAYS ago. */
+        stillStuckNow: { count: number; earlier: number } & Periods<number>
+      })
+    | null
 }
 
 export type ReportOptions = {
@@ -416,6 +428,8 @@ export function buildReport(data: MetricsData, options: ReportOptions): Report {
 
   // --- Stuck workers ---------------------------------------------------------------------------
   const stuck = data.stuck.filter(belongs)
+  const stillStuck = stuck.filter(isStillStuck).map((s) => s.since)
+  const stillStuckIn = count(stillStuck)
   const stuckCounts = (rows: readonly StuckRow[]): StuckCounts => {
     const took = rows.flatMap((s) => (s.clearedAt === null ? [] : [minutes(s.since, s.clearedAt)]))
     return {
@@ -486,7 +500,8 @@ export function buildReport(data: MetricsData, options: ReportOptions): Report {
       ...section(MAIL_PARTS),
       kinds: (Object.keys(STUCK_LABEL) as StuckKind[]).map((kind) => ({
         kind, label: STUCK_LABEL[kind], ...both((period) => stuckCounts(stuck.filter((s) => s.kind === kind && periodOf(s.since) === period)))
-      }))
+      })),
+      stillStuckNow: { count: stillStuck.length, ...stillStuckIn, earlier: stillStuck.length - stillStuckIn.now - stillStuckIn.before }
     }
   }
 }

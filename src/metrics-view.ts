@@ -7,7 +7,7 @@
 //      period before under each number, and how it is all counted
 // A read that failed is said at the top and on each group it touches, never only inside a part.
 import { edgeId, esc } from './graph'
-import { UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
+import { STILL_STUCK_DAYS, UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
 import { attr, icon, openButton, plural, type OpenState } from './parts'
 import { ALL, type Filters } from './snapshot'
 
@@ -25,9 +25,9 @@ export const NIGHT = { from: 23, to: 8 }
 /** How many bots and pairs show; the opened tables have them all. */
 const BOTS_SHOWN = 5
 const PAIRS_SHOWN = 3
-const PERIOD: Record<Filters['window'], { days: number; now: string; before: string }> = {
-  '24h': { days: 1, now: 'these 24 hours', before: 'the 24 hours before' },
-  '7d': { days: 7, now: 'these 7 days', before: 'the 7 days before' }
+const PERIOD: Record<Filters['window'], { days: number; long: string; now: string; before: string }> = {
+  '24h': { days: 1, long: '24 hours', now: 'these 24 hours', before: 'the 24 hours before' },
+  '7d': { days: 7, long: '7 days', now: 'these 7 days', before: 'the 7 days before' }
 }
 type Period = (typeof PERIOD)['7d']
 
@@ -204,7 +204,7 @@ function loadGroup(r: Report, period: Period, folds: Folds): string {
 
 const statusWord = (status: string) => (status === 'needs_you' ? 'needs you' : status.replace(/_/g, ' '))
 
-function stillGroup(r: Report, data: MetricsData, states: Readonly<Record<string, OpenState>>, folds: Folds): string {
+function stillGroup(r: Report, data: MetricsData, period: Period, states: Readonly<Record<string, OpenState>>, folds: Folds): string {
   const { items, stuck } = r
   const none = (of: Part) => (of.complete ? 'none' : 'none found')
   /** A line without anything behind it does not open. */
@@ -218,13 +218,14 @@ function stillGroup(r: Report, data: MetricsData, states: Readonly<Record<string
       : opens('metrics unchanged', 'Unchanged items', `${items.unchanged.count} for over ${UNCHANGED_DAYS} days`, () => unchangedPart(items.unchanged.items, data, states), folds)
 
   const kinds = stuck?.kinds.filter((k) => k.now.times + k.before.times > 0) ?? []
-  const sum = (of: 'times' | 'stillStuck') => kinds.reduce((n, k) => n + k.now[of], 0)
-  const now = sum('stillStuck') > 0 ? `, <span class="alert">${sum('stillStuck')} still stuck</span>` : ''
+  const times = kinds.reduce((n, k) => n + k.now.times, 0)
+  // Two numbers with two spans of time: how often in the chosen period, and every worker stuck now.
+  const now = stuck && stuck.stillStuckNow.count > 0 ? `, <span class="alert">${stuck.stillStuckNow.count} still stuck now</span>` : ''
   const workers = !stuck
     ? plain('Stuck workers', unread)
-    : kinds.length === 0
+    : kinds.length === 0 && !now
       ? plain('Stuck workers', none(stuck))
-      : opens('metrics stuck', 'Stuck workers', `${plural(sum('times'), 'time')}${now}`, () => remarks(r) + stuckPart(kinds), folds)
+      : opens('metrics stuck', 'Stuck workers', `${plural(times, 'time')} in ${period.long}${now}`, () => remarks(r) + stuckPart(kinds, stuck.stillStuckNow, period), folds)
   return `<section class="group still" data-metric="still"><h2>What stands still</h2>${gaps(r, items, stuck)}${unchanged}${workers}</section>`
 }
 
@@ -257,13 +258,24 @@ function unchangedPart(rows: NonNullable<Report['items']>['unchanged']['items'],
     .join('')
 }
 
-function stuckPart(kinds: NonNullable<Report['stuck']>['kinds']): string {
+type Stuck = NonNullable<Report['stuck']>
+function stuckPart(kinds: Stuck['kinds'], still: Stuck['stillStuckNow'], period: Period): string {
   const about = (minutes: number | null) => (minutes === null ? '–' : `≈ ${took(minutes)}`)
   const times = (k: { now: StuckCounts; before: StuckCounts }, of: 'medianMinutes' | 'longestMinutes') => cell(about(k.now[of]), took(k.before[of]))
-  return table(
-    'stack',
-    ['times', 'typical, estimated', 'longest, estimated', 'still stuck'],
-    kinds.map((k) => line(k.label, cell(String(k.now.times), String(k.before.times)) + times(k, 'medianMinutes') + times(k, 'longestMinutes') + cell(String(k.now.stillStuck), String(k.before.stillStuck))))
+  const since = [
+    [`In ${period.now}`, still.now],
+    [`In ${period.before}`, still.before],
+    [`Earlier, up to ${STILL_STUCK_DAYS} days ago`, still.earlier]
+  ] as const
+  return (
+    (kinds.length === 0
+      ? ''
+      : table(
+          'stack',
+          ['times', 'typical, estimated', 'longest, estimated', 'still stuck'],
+          kinds.map((k) => line(k.label, cell(String(k.now.times), String(k.before.times)) + times(k, 'medianMinutes') + times(k, 'longestMinutes') + cell(String(k.now.stillStuck), String(k.before.stillStuck))))
+        )) +
+    (still.count > 0 ? list('Still stuck now, by when they got stuck', since.filter(([, n]) => n > 0).map(([label, n]) => line(label, cell(String(n), null)))) : '')
   )
 }
 
@@ -297,6 +309,7 @@ const hour = (h: number) => `${String(h).padStart(2, '0')}:00`
 const howCounted = (period: Period): string[] => [
   `"was" is the number of ${period.before}.`,
   'An ask, a wait or a stuck worker counts in the period it began in, so the latest ones may still get their answer.',
+  `Still stuck now counts every worker that got stuck in the last ${STILL_STUCK_DAYS} days and has not moved on, whatever period is chosen.`,
   'Typical is the median: half took less. The slowest quarter took longer than the time shown.',
   `Night is ${hour(NIGHT.from)} to ${hour(NIGHT.to)}, by this computer's clock.`,
   'A wait that a bot ended may be one you answered in its chat, or one the bot took back: Orca does not record which.',
@@ -342,7 +355,7 @@ export function renderMetricsTab({ state, filters, timeZone, opens: states, fold
   }
   const r = reportFor(data, filters, timeZone)
   const period = PERIOD[filters.window]
-  return `<div class="metrics">${answersGroup(r, period, folds)}${loadGroup(r, period, folds)}${stillGroup(r, data, states, folds)}${restGroup(r, period, folds)}</div>`
+  return `<div class="metrics">${answersGroup(r, period, folds)}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
 }
 
 // Greys carry the order: the lead has the strongest surface and the largest number, the load a
@@ -358,7 +371,7 @@ export const METRICS_CSS = `
 .metrics .was, .metrics .soft, .metrics .meta, .metrics h3 { color: var(--soft); }
 .metrics .was { font-size: 11px; font-weight: 400; }
 .metrics .unread { color: color-mix(in srgb, #d97706 62%, var(--orca-foreground)); font-size: 12px; }
-.metrics .alert { color: color-mix(in srgb, #ef4444 66%, var(--orca-foreground)); }
+.metrics .alert { color: color-mix(in srgb, #ef4444 66%, var(--orca-foreground)); white-space: nowrap; }
 .metrics .group { padding: 12px var(--side); border-radius: 12px; background: color-mix(in srgb, var(--orca-foreground) 5%, var(--orca-background)); overflow: hidden; }
 .metrics .group > .unread { margin-bottom: 8px; }
 .metrics .main { font-weight: 650; }
@@ -392,6 +405,7 @@ export const METRICS_CSS = `
 .metrics .group > .more:last-child { margin-bottom: -12px; }
 .metrics .still { padding-bottom: 5px; }
 .metrics .still h2 { margin-bottom: 3px; }
+.metrics .still .opens > span:first-child { flex: none; }
 .metrics .part { padding: 2px 0 4px; }
 .metrics .still .part, .metrics .rest .part { padding-bottom: 14px; }
 .metrics .part > .meta { margin: 4px 0 8px; }
