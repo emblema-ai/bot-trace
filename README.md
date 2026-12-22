@@ -27,11 +27,18 @@ when.
 And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
 take, which bots get asked most, and what stands still**.
 
-It reads, and does two things more, each only when you press its button. **Open item** asks Orca to
-show an item in its bot's Home tab. **Analyze it**, on the Metrics tab, sends the numbers with a prompt
-you can read and edit first, to a new chat with your own agent or to the bot you pick. The bot gets it
-in its Home Chat as a message from you. Either uses that agent and its tokens. Everything else uses no language model, and nothing needs an API key or a network
-service: what Bot Trace shows comes from the `orca` CLI on your machine.
+Bot Trace reads. It does two things more, each only when you press its button:
+
+- **Open item** asks Orca to show an item in its bot's Home tab.
+- **Analyze it**, on the Metrics tab, has an agent tell you what the numbers mean: a new chat with your
+  own agent, or a bot you pick. It sends that agent a prompt, which you can read and edit first, and
+  the numbers. The names of your bots and servers and the titles of some items go along; the text of
+  your messages does not. A bot gets it in its Home Chat and sees it as a message from you. Either
+  uses your own agent and its tokens. Opening Analyze it sends nothing: only **Start the chat** or
+  **Send to** the bot does. See [Analyze it](#analyze-it).
+
+Everything else uses no language model, and nothing needs an API key or a network service: what Bot
+Trace shows comes from the `orca` CLI on your machine.
 
 ## What you see
 
@@ -39,16 +46,16 @@ A sidebar panel, **Bot Trace**, with three tabs:
 
 - **Graph**: your bots as a ring around **You**. Arrows are handoffs and questions between bots
   (thicker for more); dashed arrows point at You for items in Needs you. Badges count those items,
-  a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live workers. Click a bot for its items,
-  stuck and live workers and its work; click an arrow for the messages between two bots. The marks
+  a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live
+  workers. Click a bot for its items, stuck and live workers and its work; click an arrow for the messages between two bots. The marks
   above the graph say how many of its bots need you, are idle, are stuck or have live workers, and
   how the bots are split between your servers; **Explain** opens what every mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands
   still, over the last 24 hours or 7 days. Each part opens for the details, with the number of the
-  period before under each one. See [The numbers](#the-numbers). **Analyze it** has your own agent, or
-  one of your bots, say what they mean. See [Analyze it](#analyze-it).
+  period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to your own
+  agent or to one of your bots.
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
@@ -65,6 +72,11 @@ again.
 ## What it asks for, and why
 
 Bot Trace runs code (a worker) on your machine, so Orca asks you to approve it when you install it.
+
+**New in 0.10.0: one more permission, `agent:launch`.** Analyze it needs it, to start a chat or to put
+a message into a bot's chat. If you update from an older version, Orca asks for your approval again.
+Until you give it, the version you have keeps running.
+
 It asks for:
 
 | Access | Why |
@@ -72,7 +84,7 @@ It asks for:
 | `trusted-worker` | Orca's plugin API has no way to read orchestration mail, runs, bots or items, so the worker runs the `orca` CLI itself. |
 | `agent:read` | To read the new mail soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
-| `agent:launch` | To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission that names a message to a chat, and this one is the closest. The worker does both with the `orca` CLI, which would not need this entry: it is here so that you decide about it. |
+| `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
 | `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's filters. |
 | `settings:own` | To read its own settings: which Orcas to read. |
 
@@ -121,8 +133,10 @@ For **Analyze it** it runs these (`src/send.ts`). For a bot on a paired server t
 **Open** a bot, after a message, hands Orca's link `orca://bot/<bot-id>` to macOS `open`.
 
 Apart from that chat and that message it changes nothing: it sends no other mail, answers no prompts,
-and changes no items, bots, terminals or workspaces. It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short reason
-(an error message, or the command a permission prompt asks about). For the Metrics tab it stores
+and changes no items, bots, terminals or workspaces.
+
+It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short
+reason (an error message, or the command a permission prompt asks about). For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
@@ -210,8 +224,9 @@ What to keep in mind:
 ### Analyze it
 
 **Analyze it**, beside what waits for you on the Metrics tab, asks an agent where you do well, where
-not, and what to change. Nothing is sent when you open it, on a refresh or on a timer: only the button
-of the preview sends, once for each press.
+not, and what to change. You choose who: a new chat with your own agent, or one of your bots. Nothing
+is sent when you open it, on a refresh or on a timer: only the button of the preview sends, once for
+each press. The answer comes in that chat, not in Bot Trace, and uses that agent's tokens.
 
 1. The menu has a new chat first, with your default agent: the one Orca starts for a new agent tab.
    Under it are your bots, by the server they live on. The bots of a server that could not be read are
@@ -267,8 +282,8 @@ orca plugin install emblema-ai/bot-trace --json
 ```
 
 The first run stops with `approval_required`: it lists the access above and the exact command to
-approve it. The approval is bound to this version, its files and its access; an update that asks
-for more asks again.
+approve it. An update that asks for no more access keeps your approval. One that asks for more, as
+0.10.0 does, waits until you approve it, and the version you have keeps running.
 
 ## Develop
 
@@ -285,13 +300,13 @@ makes up two inboxes full at 3000 messages each, with long subjects in many scri
 tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
 9000 messages and 800 items. `test/fixtures/report.ts` makes up the mail and items for the metrics,
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
-picture of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
+pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
 is replaced can start nothing.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in
 a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph. The
-picture of the Metrics tab shows the numbers of `test/demo-metrics.ts`.
+pictures of the Metrics tab and of Analyze it show the numbers and bots of `test/demo-metrics.ts`.
 
 ## License
 

@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.9.0",
-  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. The Metrics tab counts how long your answers take, who gets asked and what stands still, and can send the numbers to your own agent or to one of your bots. It reads only, until you press a button.",
+  "version": "0.10.0",
+  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. The Metrics tab counts how long your answers take, who gets asked and what stands still. Analyze it sends those numbers to a new chat with your own agent, or to a bot you pick, which sees them as a message from you. Bot names and item titles go along, message text does not, and it uses your agent's tokens. You see the text first, and nothing is sent until you press the button. Everything else only reads and uses no language model.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
@@ -27,8 +27,13 @@
     },
     {
       "path": "media/metrics.png",
-      "alt": "The Metrics tab: 4 items wait for you, with your typical wait. Below, bars for the bots asked most, the busiest pairs, and what stands still.",
+      "alt": "The Metrics tab: 4 items wait for you, and the button Analyze it. Below, bars for the bots asked most, the busiest pairs, and what stands still.",
       "caption": "Metrics: how long your answers take, which bots get asked most, and what stands still."
+    },
+    {
+      "path": "media/analyze.png",
+      "alt": "Analyze it. Left, the menu: a new chat, then the bots by server. Right, the preview for Docs Bot: the prompt, what goes along, and Send to Docs Bot.",
+      "caption": "Analyze it: pick a new chat or a bot, read and edit the prompt, then press send. Nothing is sent before that."
     }
   ],
   "engines": {
