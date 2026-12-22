@@ -20,58 +20,99 @@ const tab = (state: Partial<MetricsState>, ui: Partial<UiState> = {}, more: { fo
     ui: { ...DEFAULT_UI, tab: 'metrics', window: '7d', ...ui }, metrics: { ...NO_METRICS, ...state }
   })
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/ ([,.])/g, '$1').trim()
-/** One section as text. */
+/** One group as text. */
 const part = (html: string, name: string) => words(new RegExp(`data-metric="${name}">(.*?)</section>`).exec(html)?.[1] ?? '')
-const SECTIONS = ['answers', 'asked', 'pairs', 'items', 'stuck']
+const GROUPS = ['answers', 'load', 'still', 'rest']
+const FOLDS = ['metrics answers', 'metrics load', 'metrics unchanged', 'metrics stuck', 'metrics items', 'metrics how']
 
-test('the tab: your answers, who gets asked, busiest pairs, items and stuck workers, each beside the period before', async () => {
+test('shut, the tab says what waits, where the load sits and what stands still, one main number a group', async () => {
   const html = tab({ data: await rows() })
   assert.match(html, /data-tab="metrics" aria-selected="true">Metrics</)
   assert.match(words(html), /read 5m ago/)
-  assert.deepEqual([...html.matchAll(/data-metric="(\w+)"/g)].map((m) => m[1]).slice(0, 5), SECTIONS)
-  assert.match(words(html), /In grey beside each number: the 7 days before\./)
+  assert.deepEqual([...html.matchAll(/data-metric="(\w+)"/g)].map((m) => m[1]), GROUPS)
+  assert.equal(part(html, 'answers'), '1 waiting for you the oldest for 1d Typical wait 1h down from 2h in the 7 days before By day and at night, slowest quarter')
+  // Questions only: the handoffs are behind the line below them.
+  assert.equal(part(html, 'load'), 'Who gets asked 3 questions between bots Docs Bot 3 Busiest pairs Release Desk → Docs Bot 3 All bots and pairs, first reply, handoffs')
+  assert.equal(part(html, 'still'), 'What stands still Unchanged items 2 for over 7 days Stuck workers 3 times, 1 still stuck')
+  assert.equal(part(html, 'rest'), 'Items opened and closed How these numbers are counted')
+  // One large number in the lead, one in the load, none below; no table and no number of the period before.
+  assert.deepEqual([...html.matchAll(/<b class="main[^"]*">(\d+)<\/b>/g)].map((m) => m[1]), ['1', '3'])
+  assert.ok(!html.includes('<table') && !html.includes('class="was"'))
+  assert.equal([...html.matchAll(/aria-expanded="false"/g)].length, FOLDS.length)
+})
+
+test('opened, every number is there beside the period before', async () => {
+  const html = tab({ data: await rows() }, {}, { folds: FOLDS })
+  assert.equal([...html.matchAll(/aria-expanded="true"/g)].length, FOLDS.length)
   // Answered after 60 and 20 min by day and 510 min at night; the week before, once after 120 min.
   const answers = part(html, 'answers')
-  assert.match(answers, /3 answers \(was 1\)/)
-  assert.match(answers, /Typical wait 1h was 2h Slowest quarter over 4h 45m was 2h Waiting now 1 oldest 1d/)
+  assert.match(answers, /typical wait slowest quarter answers All your answers 1h was 2h over 4h 45m was 2h 3 was 1/)
   assert.match(answers, /Asked by day 40m was 2h over 50m was 2h 2 was 1/)
   assert.match(answers, /Asked at night 8h 30m was – over 8h 30m was – 1 was 0/)
-  assert.match(answers, /Not in these times: 1 ended by a bot \(was 0\), 1 ended by you without an answer \(was 0\), 1 asked then and still open \(was 0\)\./)
+  assert.match(answers, /Waits not in these times Ended by a bot 1 was 0 Ended by you without an answer 1 was 0 Asked then and still open 1 was 0/)
   // Three questions, all to Docs Bot: 100%. Handoffs stand apart and are no part of the share.
-  const asked = part(html, 'asked')
-  assert.match(asked, /3 questions \(was 1\)/)
-  assert.match(asked, /Docs Bot 3 was 1 100% was 100% 7m was 2m 2 was 1/)
-  assert.match(asked, /Release Desk 0 was 0 0% was 0% – was – 1 was 0/)
-  assert.match(asked, /first reply/)
-  assert.match(part(html, 'pairs'), /Release Desk → Docs Bot 3 was 1 0 was 0/)
-  assert.match(part(html, 'items'), /Opened \d+ was \d+ Closed 2 was 1 Open now \d+/)
+  const load = part(html, 'load')
+  assert.match(load, /questions share first reply handoffs Docs Bot 3 was 1 100% was 100% 7m was 2m 2 was 1/)
+  assert.match(load, /Release Desk 0 was 0 0% was 0% – was – 1 was 0/)
+  assert.match(load, /Release Desk → Docs Bot 3 was 1 0 was 0/)
   // Each time beside a stuck worker says it is an estimate.
-  const stuck = part(html, 'stuck')
-  assert.match(stuck, /times typical, estimated longest, estimated still stuck/)
-  assert.match(stuck, /Usage limit 1 was 0 ≈ 4h was – ≈ 4h was – 0 was 0/)
+  const still = part(html, 'still')
+  assert.match(still, /times typical, estimated longest, estimated still stuck/)
+  assert.match(still, /Usage limit 1 was 0 ≈ 4h was – ≈ 4h was – 0 was 0/)
+  const rest = part(html, 'rest')
+  assert.match(rest, /Opened \d+ was \d+ Closed 2 was 1 Open now \d+ Of the open ones: /)
+  assert.match(rest, /&quot;was&quot; is the number of the 7 days before\./)
+  assert.match(rest, /Night is 23:00 to 08:00/)
+  assert.match(rest, /It may only say &quot;on it&quot;/)
   assert.ok(!html.includes(SECRET))
+})
+
+test('mail that begins inside a period is remarked beside the numbers it makes unfair', async () => {
+  const data = await rows()
+  data.servers[0].mailFrom = NOW - 3 * 86_400_000
+  const html = tab({ data }, {}, { folds: ['metrics load', 'metrics stuck'] })
+  for (const name of ['load', 'still']) assert.match(part(html, name), /Laptop: its mail begins 2026-12-12, inside this period, so the two periods do not compare fairly\./, name)
+})
+
+test('each line opens its own part, in its place', async () => {
+  const data = await rows()
+  for (const fold of FOLDS) {
+    const html = tab({ data }, {}, { folds: [fold] })
+    assert.equal([...html.matchAll(/class="part"/g)].length, 1, fold)
+    assert.match(html, new RegExp(`data-key="${fold}" aria-expanded="true">[^\u0000]*?</button><div class="part">`), fold)
+  }
+})
+
+test('the typical wait says how it changed', () => {
+  const data = demoMetrics()
+  const wait = (minutes: number, ago: number) => ({ server: 'Laptop', bot: 'Design Desk', item: 1, asked: METRICS_NOW - ago * 86_400_000, end: METRICS_NOW - ago * 86_400_000 + minutes * 60_000, how: 'answer' as const })
+  const typical = (waits: MetricsData['waits']) => /Typical wait .*? (?=By day)/.exec(part(tab({ data: { ...data, waits } }, {}, { now: METRICS_NOW }), 'answers'))?.[0].trim()
+  assert.equal(typical([wait(40, 1), wait(20, 8)]), 'Typical wait 40m up from 20m in the 7 days before')
+  assert.equal(typical([wait(20, 1), wait(40, 8)]), 'Typical wait 20m down from 40m in the 7 days before')
+  assert.equal(typical([wait(20, 1), wait(20, 8)]), 'Typical wait 20m the same as in the 7 days before')
+  assert.equal(typical([wait(20, 1)]), 'Typical wait 20m no answers in the 7 days before')
+  assert.equal(typical([wait(20, 8)]), 'Typical wait – no answers in these 7 days, was 20m in the 7 days before')
+  assert.equal(typical([]), 'Typical wait – no answers in these 7 days, or in the 7 days before')
 })
 
 test('the period, server and bot picked on the other tabs count here too', async () => {
   const data = await rows()
-  assert.match(words(tab({ data }, { window: '24h' })), /the 24 hours before/)
-  assert.match(part(tab({ data }, { mac: 'Laptop' }), 'answers'), /1 answer \(was 0\)/)
-  assert.match(part(tab({ data }, { bot: 'Test Bench' }), 'asked'), /0 questions/)
+  assert.match(part(tab({ data }, { window: '24h' }), 'answers'), /in the 24 hours before/)
+  assert.match(part(tab({ data }, { mac: 'Laptop' }, { folds: FOLDS }), 'answers'), /All your answers 20m was – over 20m was – 1 was 0/)
+  assert.match(part(tab({ data }, { bot: 'Test Bench' }), 'load'), /^Who gets asked 0 questions between bots All bots and pairs/)
   // One this tab does not know picks nothing, and the filter says so.
   const html = tab({ data }, { mac: 'Old Box', bot: 'Old Bot' })
   assert.match(html, /<option value="all" selected>Every server<\/option>/)
   assert.match(html, /<option value="all" selected>Every bot<\/option>/)
-  assert.match(part(html, 'answers'), /3 answers/)
+  assert.match(part(html, 'load'), /3 questions/)
 })
 
 test('open items without a change unfold by bot, each with Open item', async () => {
   const data = await rows()
-  const shut = tab({ data })
-  assert.match(part(shut, 'items'), /2 open, no change for 7 days$/)
-  assert.ok(!shut.includes('data-action="open-item"'))
+  assert.ok(!tab({ data }).includes('data-action="open-item"'))
   const open = tab({ data }, {}, { folds: ['metrics unchanged'] })
-  assert.match(part(open, 'items'), /Release Desk Build Box · 1 #48 Automate the tags planned · 15 days unchanged/)
-  assert.match(part(open, 'items'), /Test Bench Build Box · 1 #46 Speed up the suite planned · 13 days unchanged/)
+  assert.match(part(open, 'still'), /Release Desk 1 on Build Box #48 Automate the tags planned, 15 days unchanged/)
+  assert.match(part(open, 'still'), /Test Bench 1 on Build Box #46 Speed up the suite planned, 13 days unchanged/)
   // The fixture's bot ids are names with a space, which Orca's link does not take: no button.
   assert.ok(!open.includes('data-action="open-item"'))
   const demo = tab({ data: demoMetrics() }, {}, { folds: ['metrics unchanged'], now: METRICS_NOW })
@@ -92,47 +133,56 @@ test('the last numbers stay while the history is read again, and after a failed 
   const data = await rows()
   const html = tab({ data, reading: true, error: null })
   assert.match(words(html), /read 5m ago · reading…/)
-  assert.match(part(html, 'answers'), /3 answers/)
+  assert.match(part(html, 'load'), /3 questions/)
   const failed = tab({ data, error: 'gone' })
   assert.match(failed, /The last read failed: gone/)
-  assert.match(part(failed, 'answers'), /3 answers/)
+  assert.match(part(failed, 'load'), /3 questions/)
 })
 
-test('a server that was not read shows as not read, never as zero', async () => {
+test('a server that was not read is named at the top and on every group, with nothing opened', async () => {
   const data = await rows({ spare: true })
   const html = tab({ data })
   assert.match(html, /<div class="callout warn"><b>Spare Box<\/b> was not read: inbox: Spare Box did not answer/)
-  for (const name of SECTIONS) assert.match(part(html, name), /Spare Box was not read: these numbers are not complete\./, name)
+  for (const name of ['answers', 'load', 'still']) assert.match(part(html, name), /Spare Box was not read: these numbers are not complete\./, name)
+  assert.match(part(html, 'rest'), /Items opened and closed not complete/)
   // The numbers of the servers that were read stand.
-  assert.match(part(html, 'answers'), /3 answers/)
-  const only = tab({ data }, { mac: 'Spare Box' })
-  for (const name of SECTIONS) assert.match(part(only, name), /^[A-Z][a-z ]+ Not read$/, name)
+  assert.match(part(html, 'load'), /3 questions/)
+})
+
+test('what was not read says so, never zero', async () => {
+  const html = tab({ data: await rows({ spare: true }) }, { mac: 'Spare Box' }, { folds: FOLDS })
+  assert.equal(part(html, 'answers'), 'Waiting for you Not read')
+  assert.equal(part(html, 'load'), 'Who gets asked Not read')
+  assert.equal(part(html, 'still'), 'What stands still Unchanged items Not read Stuck workers Not read')
+  assert.match(part(html, 'rest'), /^Items opened and closed Not read How/)
 })
 
 test('nothing found on the servers that were read is not called nothing', async () => {
-  const data = { ...(await rows({ spare: true })), stuck: [] }
-  assert.match(part(tab({ data }), 'stuck'), /No worker was stuck in either period, as far as was read\./)
-  assert.match(part(tab({ data: { ...(await rows()), stuck: [] } }), 'stuck'), /No worker was stuck in either period\.$/)
+  assert.match(part(tab({ data: { ...(await rows({ spare: true })), stuck: [] } }), 'still'), /Stuck workers none found$/)
+  assert.match(part(tab({ data: { ...(await rows()), stuck: [] } }), 'still'), /Stuck workers none$/)
+  assert.match(part(tab({ data: { ...(await rows()), asks: [], mail: [] } }), 'load'), /0 questions between bots None in the 7 days before either\.$/)
 })
 
 test('one bot whose items were not read shows them as not read', async () => {
   const data = await rows({ fail: (args) => { if (args[2] === 'list' && args.includes('Test Bench')) throw new Error('busy') } })
-  assert.equal(part(tab({ data }, { bot: 'Test Bench' }), 'items'), 'Items Not read')
-  assert.match(part(tab({ data }, { bot: 'Docs Bot' }), 'items'), /Build Box was not fully read: these numbers are not complete\. Opened/)
+  assert.match(part(tab({ data }, { bot: 'Test Bench' }), 'still'), /Unchanged items Not read/)
+  assert.match(part(tab({ data }, { bot: 'Test Bench' }), 'rest'), /^Items opened and closed Not read/)
+  assert.match(part(tab({ data }, { bot: 'Docs Bot' }), 'still'), /Build Box was not fully read: these numbers are not complete\./)
 })
 
-test('six bots and pairs show, the rest unfold, and a pair leads to the graph', () => {
+test('five bots and three pairs show, all of them behind a line, and a pair leads to the graph', () => {
   const data = demoMetrics()
   const shut = tab({ data }, {}, { now: METRICS_NOW })
-  const open = tab({ data }, {}, { now: METRICS_NOW, folds: ['metrics pairs', 'metrics asked', 'metrics how'] })
+  const open = tab({ data }, {}, { now: METRICS_NOW, folds: ['metrics load'] })
   const pairs = (html: string) => [...html.matchAll(/data-pair="([^"]+)"/g)].map((m) => m[1])
-  assert.equal(pairs(shut).length, 6)
-  assert.equal(pairs(open).length, 11)
-  assert.equal(pairs(shut)[0], 'Release Desk→Infra Keeper')
-  assert.match(open, /A first reply may only say &quot;on it&quot;|A first reply may only say "on it"/)
+  assert.equal([...shut.matchAll(/<li><span class="nm"/g)].length, 5)
+  assert.deepEqual(pairs(shut), ['Release Desk→Infra Keeper', 'Release Desk→Docs Bot', 'Data Loader→Infra Keeper'])
+  assert.equal(new Set(pairs(open)).size, 11)
   // A pair with asks only in the period before has no arrow on the graph: no button.
   const before = { ...data, asks: data.asks.filter((a) => a.at < METRICS_NOW - WEEK || a.from !== 'Release Desk') }
-  assert.ok(!pairs(tab({ data: before }, {}, { now: METRICS_NOW, folds: ['metrics pairs'] })).some((id) => id.startsWith('Release Desk→')))
+  const html = tab({ data: before }, {}, { now: METRICS_NOW, folds: ['metrics load'] })
+  assert.ok(html.includes('Release Desk → Docs Bot'))
+  assert.ok(!pairs(html).some((id) => id.startsWith('Release Desk→')))
 })
 
 test('titles, names and errors are shown as text', () => {
@@ -143,7 +193,7 @@ test('titles, names and errors are shown as text', () => {
   item.bot = bad
   data.asks[0].from = bad
   data.missing.push({ server: bad, part: 'servers', bot: null, item: null, error: bad })
-  const html = tab({ data }, {}, { now: METRICS_NOW, folds: ['metrics unchanged', 'metrics pairs'] })
+  const html = tab({ data }, {}, { now: METRICS_NOW, folds: FOLDS })
   assert.ok(!html.includes('<img'))
   assert.ok(html.includes('&lt;img src=x'))
 })

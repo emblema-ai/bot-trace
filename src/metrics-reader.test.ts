@@ -216,7 +216,7 @@ test('numbers as big as real ones are stored in parts under the limit, and drawn
   const begin = Date.now()
   const html = renderApp({
     answer: null, busy: false, requestError: null, detail: undefined, now: LIVE_NOW, width: 432, timeZone: ZONE,
-    ui: { ...DEFAULT_UI, tab: 'metrics', window: '7d' }, folds: new Set(['metrics asked', 'metrics pairs', 'metrics unchanged']), metrics: { ...NO_METRICS, data }
+    ui: { ...DEFAULT_UI, tab: 'metrics', window: '7d' }, folds: new Set(['metrics load', 'metrics unchanged']), metrics: { ...NO_METRICS, data }
   })
   assert.ok(Date.now() - begin < 1500, `${Date.now() - begin} ms`)
   assert.ok(html.includes('データ移行'), 'long titles in many scripts come back whole')
