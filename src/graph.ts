@@ -1,7 +1,8 @@
-// The bot graph: bots (and You) as nodes, handoffs and questions between them as arrows. Pure:
+// The bot graph: bots (and You) as nodes, handoffs and questions between two of them as a line. Pure:
 // it builds the graph from a snapshot, lays it out and writes it as an SVG string, so
 // `orca plugin test` covers all of it and the panel only puts the string on the page.
-import { WINDOWS, type BotLink, type NeedsYouItem, type StuckItem } from './model'
+import { HOUR, WINDOWS, type BotLink, type NeedsYouItem, type StuckItem } from './model'
+import { esc, plural, span } from './parts'
 import { ALL, filterItems, filterStuck, type Filters, type Snapshot } from './snapshot'
 
 /** The node that stands for the user. Not a bot name: bot names never start with `@`. */
@@ -28,15 +29,26 @@ export type GraphNode = {
   outside: boolean
 }
 
+/** How bright a line is: by its last message, whatever period is shown, so bright always means now. */
+export type Level = 'bright' | 'medium' | 'faint'
+export const BRIGHT_FOR = 1 * HOUR
+export const MEDIUM_FOR = 6 * HOUR
+
+/** What one of the two bots of a line wrote to the other. `open`: questions without a reply. */
+export type Way = { from: string; to: string; handoffs: number; questions: number; open: number }
+
 export type GraphEdge = {
+  /** The same whoever wrote: see `pairId`. */
   id: string
   from: string
   to: string
   kind: 'mail' | 'needs-you'
-  handoffs: number
-  questions: number
+  /** One or both ways, only those with mail. */
+  ways: Way[]
+  /** Both ways together. */
   count: number
   lastAt: number
+  level: Level
 }
 
 export type Graph = {
@@ -46,16 +58,36 @@ export type Graph = {
   links: BotLink[]
   items: NeedsYouItem[]
   stuck: StuckItem[]
+  /** The time it was built for: the levels and ages count from here. */
+  now: number
 }
 
 export function edgeId(from: string, to: string): string {
   return `${from}→${to}`
 }
 
+export function pairId(a: string, b: string): string {
+  return a < b ? edgeId(a, b) : edgeId(b, a)
+}
+
+/**
+ * The line an id names. The Metrics tab names a pair by who asked whom, and up to 0.10.0 each way
+ * had a line of its own, so a stored selection may too: either way finds the pair's one line.
+ */
+export function findEdge<E extends Pick<GraphEdge, 'id' | 'from' | 'to'>>(edges: readonly E[], id: string): E | undefined {
+  return edges.find((e) => e.id === id || edgeId(e.to, e.from) === id)
+}
+
+/** Up to an hour bright, up to six medium, then faint; a question without a reply stays bright. */
+export function levelOf(lastAt: number, open: boolean, now: number): Level {
+  const age = now - lastAt
+  return open || age <= BRIGHT_FOR ? 'bright' : age <= MEDIUM_FOR ? 'medium' : 'faint'
+}
+
 /**
  * The graph for the filters. All bots show (on the picked Orca, or the picked bot and those it
- * mailed); the arrows count handoffs and questions in the period; each bot with items in Needs
- * you points at You. Items are what waits now, so the period does not apply to them.
+ * mailed). A line counts the handoffs and questions between its two bots in the period; each bot
+ * with items in Needs you points at You. Items are what waits now, so the period does not apply.
  */
 export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   const since = now - WINDOWS[f.window]
@@ -82,21 +114,26 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   const edges = new Map<string, GraphEdge>()
   const traffic = new Map<string, number>()
   for (const l of links) {
-    const id = edgeId(l.from, l.to)
-    const e = edges.get(id) ?? { id, from: l.from, to: l.to, kind: 'mail' as const, handoffs: 0, questions: 0, count: 0, lastAt: 0 }
-    if (l.type === 'question') e.questions++
-    else e.handoffs++
+    const id = pairId(l.from, l.to)
+    const [from, to] = l.from < l.to ? [l.from, l.to] : [l.to, l.from]
+    const e: GraphEdge = edges.get(id) ?? { id, from, to, kind: 'mail', ways: [], count: 0, lastAt: 0, level: 'faint' }
+    let way = e.ways.find((w) => w.from === l.from)
+    if (!way) e.ways.push((way = { from: l.from, to: l.to, handoffs: 0, questions: 0, open: 0 }))
+    if (l.type === 'question') way.questions++
+    else way.handoffs++
+    if (l.open) way.open++
     e.count++
     e.lastAt = Math.max(e.lastAt, l.at)
     edges.set(id, e)
     traffic.set(l.from, (traffic.get(l.from) ?? 0) + 1)
     traffic.set(l.to, (traffic.get(l.to) ?? 0) + 1)
   }
+  for (const e of edges.values()) e.level = levelOf(e.lastAt, e.ways.some((w) => w.open > 0), now)
   const waiting = new Map<string, NeedsYouItem[]>()
   for (const i of items) waiting.set(i.bot, [...(waiting.get(i.bot) ?? []), i])
   for (const [bot, list] of waiting) {
     const id = edgeId(bot, YOU)
-    edges.set(id, { id, from: bot, to: YOU, kind: 'needs-you', handoffs: 0, questions: list.length, count: list.length, lastAt: Math.max(...list.map((i) => i.since)) })
+    edges.set(id, { id, from: bot, to: YOU, kind: 'needs-you', ways: [], count: list.length, lastAt: Math.max(...list.map((i) => i.since)), level: 'bright' })
   }
 
   // An Orca that was not fully read may hide a chat at work: its bots are never called idle.
@@ -115,7 +152,7 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
     outside: !onMac(id)
   }))
   nodes.unshift({ id: YOU, label: 'You', kind: 'you', mac: null, needsYou: items.length, stuck: 0, live: [], idle: false, traffic: 0, outside: false })
-  return { nodes, edges: [...edges.values()], links, items, stuck }
+  return { nodes, edges: [...edges.values()], links, items, stuck, now }
 }
 
 /** How many bots carry each mark, by name, and how many are drawn in each Orca's colour. */
@@ -213,8 +250,8 @@ export function fitLabel(label: string, max: number): string[] {
 /**
  * Bots sit in two facing columns round You, one row apart, so every label has its own row beside
  * its node and the panel can stay narrow. The ring order alternates sides row by row: bots that
- * mail each other face each other and their arrows cross the open middle instead of running
- * along a column. The columns bow outwards (a convex ring), so an arrow between two bots on one
+ * mail each other face each other and their lines cross the open middle instead of running
+ * along a column. The columns bow outwards (a convex ring), so a line between two bots on one
  * side passes inside the others, not through them.
  */
 export function layoutGraph(g: Graph, width: number, macs: readonly string[] = []): Layout {
@@ -245,23 +282,19 @@ export function layoutGraph(g: Graph, width: number, macs: readonly string[] = [
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
-export function esc(text: string): string {
-  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
-}
-
 const n1 = (v: number) => Math.round(v * 10) / 10
 
-/** Thicker with more messages, on a log scale: 1 message 1.5 px, 8 about 5.5 px, 7 px at most. */
+/** Thicker with more messages, on a log scale: 1 message 1.1 px, 8 about 4 px, 5 px at most. */
 export function strokeFor(count: number): number {
-  return n1(Math.min(7, 1.5 + 1.35 * Math.log2(Math.max(1, count))))
+  return n1(Math.min(5, 1.1 + Math.log2(Math.max(1, count))))
 }
 
-function arrowSize(stroke: number): 1 | 2 | 3 {
-  return stroke <= 2.5 ? 1 : stroke <= 4.5 ? 2 : 3
-}
-
-/** A slightly bent arrow from node to node; the reverse arrow bends the other way. */
-export function edgeGeometry(a: Placed, b: Placed, bend: number): { d: string; mx: number; my: number } {
+/**
+ * A slightly bent line from node to node, with an arrowhead of `size` at the ends in `heads`. The
+ * line ends inside its arrowheads, so that a thick one never shows beside a tip.
+ */
+export function edgeGeometry(a: Placed, b: Placed, heads: readonly string[], size: number): { d: string; tips: string[]; mx: number; my: number } {
+  const bend = 0.06
   const dx = b.x - a.x
   const dy = b.y - a.y
   const len = Math.hypot(dx, dy) || 1
@@ -271,27 +304,42 @@ export function edgeGeometry(a: Placed, b: Placed, bend: number): { d: string; m
     const ux = cxp - p.x
     const uy = cyp - p.y
     const l = Math.hypot(ux, uy) || 1
-    return { x: p.x + (ux / l) * (p.r + gap), y: p.y + (uy / l) * (p.r + gap) }
+    return { x: p.x + (ux / l) * (p.r + gap), y: p.y + (uy / l) * (p.r + gap), ux: ux / l, uy: uy / l }
   }
-  const s = toward(a, 2)
-  const e = toward(b, 3)
+  const end = (p: Placed) => toward(p, heads.includes(p.id) ? 2 + size * 0.7 : 2)
+  const tip = (p: Placed) => {
+    const t = toward(p, 2)
+    const back = { x: t.x + t.ux * size, y: t.y + t.uy * size }
+    const half = size / 2
+    return `M${n1(t.x)},${n1(t.y)} L${n1(back.x - t.uy * half)},${n1(back.y + t.ux * half)} L${n1(back.x + t.uy * half)},${n1(back.y - t.ux * half)} z`
+  }
+  const s = end(a)
+  const e = end(b)
   return {
     d: `M${n1(s.x)},${n1(s.y)} Q${n1(cxp)},${n1(cyp)} ${n1(e.x)},${n1(e.y)}`,
-    mx: n1((s.x + 2 * cxp + e.x) / 4),
-    my: n1((s.y + 2 * cyp + e.y) / 4)
+    tips: [a, b].filter((p) => heads.includes(p.id)).map(tip),
+    mx: n1((a.x + 2 * cxp + b.x) / 4),
+    my: n1((a.y + 2 * cyp + b.y) / 4)
   }
 }
 
 export type Selection = { kind: 'node' | 'edge'; id: string } | null
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`
+/** "2 handoffs, 1 question", and how many of the questions have no answer. */
+export function wayCounts(w: Way): string {
+  return [
+    w.handoffs > 0 ? plural(w.handoffs, 'handoff') : '',
+    w.questions > 0 ? plural(w.questions, 'question') : '',
+    w.open > 0 ? (w.open === w.questions ? 'no answer yet' : `${w.open} without an answer`) : ''
+  ]
+    .filter(Boolean)
+    .join(', ')
 }
 
-export function edgeTitle(e: GraphEdge, period: string): string {
-  if (e.kind === 'needs-you') return `${e.from} → You: ${plural(e.count, 'item')} in Needs you`
-  const parts = [e.handoffs > 0 ? plural(e.handoffs, 'handoff') : '', e.questions > 0 ? plural(e.questions, 'question') : ''].filter(Boolean)
-  return `${e.from} → ${e.to}: ${parts.join(', ')} in ${period}`
+/** Who wrote what to whom, in words, as screen readers read it too. */
+export function edgeTitle(e: GraphEdge, period: string, now: number): string {
+  if (e.kind === 'needs-you') return `${e.from} to You: ${plural(e.count, 'item')} in Needs you`
+  return `${e.ways.map((w) => `${w.from} to ${w.to}: ${wayCounts(w)}`).join('. ')}. In ${period}, the last one ${span(now - e.lastAt)} ago`
 }
 
 export function nodeTitle(n: GraphNode, period: string): string {
@@ -308,64 +356,62 @@ export function nodeTitle(n: GraphNode, period: string): string {
 }
 
 /**
- * The graph as one `<svg>` element. Nodes carry `data-node` and arrows `data-edge` (the ids,
- * escaped) for the panel's click handler; colours come from the panel's CSS classes, which use
- * Orca's theme variables.
+ * What stands out for a bot (it, its lines and the bots at their other ends) or for a line (it and
+ * its two bots), while the rest is almost gone. Null: nothing, or the graph does not have it. A
+ * click (`graphSvg`) and pointing at a bot (src/panel.ts, on the page) both ask this.
+ */
+export function standsOut(
+  g: { nodes: readonly { id: string }[]; edges: readonly Pick<GraphEdge, 'id' | 'from' | 'to'>[] },
+  of: Selection
+): { nodes: Set<string>; edges: Set<string> } | null {
+  if (of?.kind === 'node' && g.nodes.some((n) => n.id === of.id)) {
+    const lines = g.edges.filter((e) => e.from === of.id || e.to === of.id)
+    return { nodes: new Set([of.id, ...lines.flatMap((e) => [e.from, e.to])]), edges: new Set(lines.map((e) => e.id)) }
+  }
+  const line = of?.kind === 'edge' ? findEdge(g.edges, of.id) : undefined
+  return line ? { nodes: new Set([line.from, line.to]), edges: new Set([line.id]) } : null
+}
+
+/** Faint lines lie under the brighter ones, and the dashed ones to You between them. */
+const layer = (e: GraphEdge) => (e.kind === 'needs-you' ? 2 : { faint: 0, medium: 1, bright: 3 }[e.level])
+
+/**
+ * The graph as one `<svg>` element. Nodes carry `data-node` and lines `data-edge` (the ids,
+ * escaped) for the panel's click handler, and lines `data-from` and `data-to`, their bots. While
+ * something stands out the svg has the class `focus`, and what stands out `near`. Colours and
+ * levels come from the panel's CSS classes, which use Orca's theme variables.
  */
 export function graphSvg(g: Graph, layout: Layout, opts: { selection?: Selection; macs?: readonly string[]; period?: string } = {}): string {
   const sel = opts.selection ?? null
   const macs = opts.macs ?? []
   const period = opts.period ?? 'the period'
-  const near = new Set<string>()
-  if (sel?.kind === 'node') {
-    near.add(sel.id)
-    for (const e of g.edges) if (e.from === sel.id || e.to === sel.id) near.add(e.from).add(e.to)
-  }
-  if (sel?.kind === 'edge') {
-    const e = g.edges.find((x) => x.id === sel.id)
-    if (e) near.add(e.from).add(e.to)
-  }
-  const dimNode = (id: string) => sel !== null && near.size > 0 && !near.has(id)
-  const edgeOn = (e: GraphEdge) =>
-    sel === null || (sel.kind === 'edge' ? sel.id === e.id || sel.id === edgeId(e.to, e.from) : e.from === sel.id || e.to === sel.id)
-  const pairs = new Set(g.edges.map((e) => e.id))
+  const near = standsOut(g, sel)
+  const isNear = (e: GraphEdge) => near?.edges.has(e.id) ?? false
   const out: string[] = []
   out.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Bots and the mail between them">`
+    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph${near ? ' focus' : ''}" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Bots and the mail between them">`
   )
-  out.push('<defs>')
-  for (const tone of ['mail', 'you', 'hot'])
-    for (const size of [1, 2, 3]) {
-      const m = 6 + size * 3
-      out.push(
-        `<marker id="bt-arrow-${tone}-${size}" class="arrow-${tone}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="${m}" markerHeight="${m}" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z"/></marker>`
-      )
-    }
-  out.push('</defs>')
 
-  // Arrows under the nodes, the quiet ones first.
+  // Lines under the nodes; the last one drawn is on top.
   out.push('<g class="edges">')
-  const edges = [...g.edges].sort((a, b) => Number(edgeOn(a)) - Number(edgeOn(b)) || a.count - b.count)
+  const edges = [...g.edges].sort((a, b) => Number(isNear(a)) - Number(isNear(b)) || layer(a) - layer(b) || a.count - b.count)
   for (const e of edges) {
     const a = layout.nodes.get(e.from)
     const b = layout.nodes.get(e.to)
     if (!a || !b) continue
-    const both = pairs.has(edgeId(e.to, e.from))
-    const geo = edgeGeometry(a, b, both ? 0.14 : 0.06)
-    // Items already show as the badge: their dashed arrows stay thin so bot-to-bot mail stands out.
-    const stroke = e.kind === 'needs-you' ? 1.4 : strokeFor(e.count)
-    const on = edgeOn(e)
-    const hot = sel !== null && on
-    const tone = hot ? 'hot' : e.kind === 'needs-you' ? 'you' : 'mail'
-    const cls = ['edge', `edge-${e.kind}`, hot ? 'edge-hot' : '', on ? '' : 'dim'].filter(Boolean).join(' ')
-    const id = esc(e.id)
-    const title = esc(edgeTitle(e, period))
+    const mail = e.kind === 'mail'
+    // Items already show as the badge: their dashed lines stay thin so bot-to-bot mail stands out.
+    const stroke = mail ? strokeFor(e.count) : 1.4
+    const geo = edgeGeometry(a, b, mail ? e.ways.map((w) => w.to) : [e.to], n1(6 + stroke * 1.5))
+    const cls = ['edge', mail ? e.level : 'needs-you', isNear(e) ? 'near' : ''].filter(Boolean).join(' ')
+    const title = esc(edgeTitle(e, period, g.now))
     out.push(
-      `<g class="${cls}" data-edge="${id}" tabindex="0" role="button" aria-label="${title}">` +
+      `<g class="${cls}" data-edge="${esc(e.id)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" tabindex="0" role="button" aria-label="${title}">` +
         `<title>${title}</title>` +
-        `<path class="edge-line" d="${geo.d}" stroke-width="${stroke}" marker-end="url(#bt-arrow-${tone}-${arrowSize(stroke)})"/>` +
+        `<path class="edge-line" d="${geo.d}" stroke-width="${stroke}"/>` +
+        geo.tips.map((d) => `<path class="edge-tip" d="${d}"/>`).join('') +
         `<path class="edge-hit" d="${geo.d}" stroke-width="${Math.max(12, stroke + 8)}"/>` +
-        (e.count > 1 && e.kind === 'mail' ? `<text class="edge-count" x="${geo.mx}" y="${geo.my}" dy="-3">${e.count}</text>` : '') +
+        (e.count > 1 && mail ? `<text class="edge-count" x="${geo.mx}" y="${geo.my}" dy="-3">${e.count}</text>` : '') +
         '</g>'
     )
   }
@@ -383,13 +429,18 @@ export function graphSvg(g: Graph, layout: Layout, opts: { selection?: Selection
       macClass,
       n.outside ? 'outside' : '',
       quiet ? 'quiet' : '',
-      dimNode(n.id) ? 'dim' : '',
+      near?.nodes.has(n.id) ? 'near' : '',
       sel?.kind === 'node' && sel.id === n.id ? 'selected' : ''
     ]
       .filter(Boolean)
       .join(' ')
     const title = esc(nodeTitle(n, period))
     const parts: string[] = [`<title>${title}</title>`]
+    // One target for the dot and its label, so that pointing does not stop in the gap between them.
+    if (n.kind === 'bot') {
+      const reach = p.r + 10 + Math.max(...p.lines.map((l) => l.length)) * CHAR_W
+      parts.push(`<rect class="node-hit" x="${n1(p.side === 'left' ? p.x - reach : p.x)}" y="${n1(p.y - 16)}" width="${n1(reach)}" height="32"/>`)
+    }
     if (n.stuck > 0) parts.push(`<circle class="stuck-ring" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 4}"/>`)
     else if (n.idle) parts.push(`<circle class="idle-ring" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 4}"/>`)
     parts.push(`<circle class="node-dot" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r}"/>`)

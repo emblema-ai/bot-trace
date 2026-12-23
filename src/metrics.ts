@@ -8,7 +8,7 @@
 //
 // Everything is counted in two periods of the same length, `now` and the one `before` it. An ask,
 // a wait or a stuck worker belongs to the period it began in, however long it went on.
-import { BOT_ID, HOUR, STUCK_LABEL, mailHistory, parseTime, type BotMail, type StuckKind } from './model'
+import { BOT_ID, HOUR, STUCK_LABEL, isReply, mailHistory, parseTime, type BotMail, type StuckKind } from './model'
 import type { History, ItemHistory, Missing, Part, ServerHistory } from './history'
 
 const DAY = 24 * HOUR
@@ -75,10 +75,8 @@ const isStillStuck = (s: StuckRow): boolean => s.clearedAt === null && !s.ended
 const isOwnWork = (m: BotMail) => m.ownWork || (m.from !== null && m.from === m.to)
 const earliest = (at: number[]): number | null => at.reduce<number | null>((min, t) => (t > 0 && (min === null || t < min) ? t : min), null)
 
-/** The first reply to an ask: the first mail in its thread that is not from the asker's own bot.
- * Orca's automatic notices ("ended its turn without a reply") are no reply. */
 function firstReplyAt(ask: BotMail, thread: readonly BotMail[]): number | null {
-  return thread.find((m) => m.id !== ask.id && m.at >= ask.at && m.from !== ask.from)?.at ?? null
+  return thread.find((m) => isReply(m, ask))?.at ?? null
 }
 
 export function metricsData(history: History, options: { now: number; since: number; subjects?: boolean }): MetricsData {

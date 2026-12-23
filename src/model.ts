@@ -202,6 +202,8 @@ export type BotLink = {
   mac: string
   subject: string
   traceId: string
+  /** A question nobody replied to yet. False too while an Orca the reply may be on is not read. */
+  open: boolean
 }
 
 export const HOUR = 3_600_000
@@ -940,6 +942,15 @@ export function stuckReason(kind: StuckKind, detail: string | null, subject: str
 
 const LINK_TYPES = new Set(['handoff', 'question'])
 
+/**
+ * Whether `m` is a reply to `ask`: in the thread the ask began, from another bot than the one that
+ * asked (`from` is the bot, null when unknown). Orca's own note that a bot ended its turn without
+ * a reply is none. The graph's unanswered questions and the metrics' first replies both use it.
+ */
+export function isReply(m: Pick<BotMail, 'id' | 'thread' | 'at' | 'from' | 'notice'>, ask: Pick<BotMail, 'id' | 'at' | 'from'>): boolean {
+  return m.thread === ask.id && m.id !== ask.id && m.at >= ask.at && m.from !== ask.from && !m.notice
+}
+
 /** Every Orca's mail and who is who in it: `all` as each inbox has it, `msgs` one copy of each. */
 function readMail(hosts: HostData[]): { dir: Directory; all: Msg[]; msgs: Msg[] } {
   const dir = new Directory(hosts)
@@ -973,6 +984,17 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
   const { dir, all, msgs } = readMail(hosts)
   for (const m of all) count(m.mac, m)
   for (const m of msgs) count('all', m)
+  const threads = new Map<string, Msg[]>()
+  for (const m of msgs) if (m.thread) threads.set(m.thread, [...(threads.get(m.thread) ?? []), m])
+  // A reply to a bot on another Orca may be on that Orca only: without its mail nobody can tell. A
+  // bot's worker may run elsewhere than the bot lives, so both places count.
+  const read = new Set(hosts.filter((h) => h.messages.length > 0 || h.errors.length === 0).map((h) => h.mac))
+  const isRead = (lane: Lane) => read.has(lane.mac) && read.has(botMac.get(lane.bot ?? '') ?? lane.mac)
+  const isOpen = (m: Msg, from: Lane, to: Lane) =>
+    m.type === 'question' &&
+    isRead(from) &&
+    isRead(to) &&
+    !(threads.get(m.id) ?? []).some((r) => isReply({ ...r, from: dir.lane(r.from, r.mac).bot }, { id: m.id, at: m.at, from: from.bot }))
   const items = normalizeItems(hosts)
   const itemIndex = new Map(items.map((item) => [item.key, item]))
   const traces: TraceSummary[] = []
@@ -1010,7 +1032,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
         if (lane.bot && !botMac.has(lane.bot)) botMac.set(lane.bot, lane.mac)
       }
       if (LINK_TYPES.has(m.type) && from.bot && to.bot && from.bot !== to.bot && m.at >= now - WINDOWS['7d'])
-        links.push({ key: m.key, at: m.at, type: m.type, from: from.bot, to: to.bot, mac: m.mac, subject: m.subject, traceId: id })
+        links.push({ key: m.key, at: m.at, type: m.type, from: from.bot, to: to.bot, mac: m.mac, subject: m.subject, traceId: id, open: isOpen(m, from, to) })
       events.push({
         key: m.key,
         at: m.at,

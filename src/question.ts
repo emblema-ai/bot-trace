@@ -1,7 +1,7 @@
 // The text a bot writes for an item in Needs you: background, then what it asks, as a line ending
 // in "?" with its answers as a list under it. This finds the questions and draws the little
 // markdown bots use. Links show their label and are not clickable: the panel opens no web page.
-import { esc } from './graph'
+import { esc } from './parts'
 
 export type Ask = { question: string; options: string[] }
 

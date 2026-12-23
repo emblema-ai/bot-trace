@@ -3,8 +3,7 @@
 // prompt before one button sends it. Pure functions; src/panel.ts keeps the state. Nothing here
 // sends anything.
 import { ANALYZE_PROMPT, BOT_PROMPT, dataText, namesIn, type AnalysisData } from './analyze'
-import { esc } from './graph'
-import { attr, icon, plural } from './parts'
+import { attr, esc, icon, plural } from './parts'
 import type { BotName, HomeChat, SendAnswer, SendTargets } from './send'
 
 /** Who the user picked in the menu. */

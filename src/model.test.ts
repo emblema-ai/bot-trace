@@ -372,6 +372,48 @@ test('Needs you items come from each bot, by Orca, and mark the traces that name
   assert.match(bar.tooltip, /^Bot Trace: 10 items in Needs you \(Docs Bot 3, Release Desk 2, Test Bench 2, Infra Keeper 1\)/)
 })
 
+test('a question is open until another bot than the one that asked replies in its thread', () => {
+  const chat = (id: string) => `orca_session_id:${id}`
+  const [docs, release] = [chat('sess-docs'), chat('sess-release')]
+  let n = 0
+  const mail = (id: string, type: string, from: string, to: string, more: Record<string, unknown> = {}) => ({ id, type, from_handle: from, to_handle: to, subject: 'PR #120: is it final?', created_at: `2026-12-12T1${n++ % 8}:00:00Z`, thread_id: null, payload: null, run_id: null, ...more })
+  const ask = mail('q', 'question', docs, release)
+  const open = (...later: Record<string, unknown>[]) => buildModel([localHost(), box({ messages: [ask, ...later] })], NOW).links.find((l) => l.key.endsWith(':q'))!.open
+  assert.equal(open(), true)
+  assert.equal(open(mail('r', 'status', release, docs, { thread_id: 'q' })), false)
+  // A worker or any other chat may answer for the bot; a run's mailbox counts too.
+  assert.equal(open(mail('r', 'status', 'run:run_other', docs, { thread_id: 'q' })), false)
+  // No answer: Orca's note that the bot ended its turn without one, the asker's own next message
+  // in the thread, or other mail about the same pull request.
+  assert.equal(open(mail('r', 'status', release, docs, { thread_id: 'q', payload: JSON.stringify({ botRequestNotice: 'q' }) })), true)
+  assert.equal(open(mail('r', 'status', docs, release, { thread_id: 'q' })), true)
+  assert.equal(open(mail('r', 'handoff', release, docs)), true)
+  // A worker's question is in a thread of its own id: that is not its answer.
+  assert.equal(buildModel([localHost(), box({ messages: [{ ...ask, thread_id: 'q' }] })], NOW).links[0].open, true)
+  // Handoffs ask for no answer.
+  assert.equal(buildModel([localHost(), box({ messages: [{ ...ask, type: 'handoff' }] })], NOW).links[0].open, false)
+})
+
+test('a question between two Orcas is only called open when the mail of both was read', () => {
+  const ask = { id: 'q', type: 'question', from_handle: `orca_session_id:sess-design on ${LOCAL_NAME}`, to_handle: 'orca_session_id:sess-infra', subject: 'May I?', created_at: '2026-12-12T17:00:00Z', thread_id: null, payload: JSON.stringify({ botRequest: { from: 'Design Desk' } }), run_id: null }
+  const reply = { ...ask, id: 'r', type: 'status', from_handle: `orca_session_id:sess-infra on ${BOX}`, to_handle: 'orca_session_id:sess-design', created_at: '2026-12-12T17:05:00Z', thread_id: 'q' }
+  const open = (local: HostData | null) => buildModel([...(local ? [local] : []), box({ messages: [ask] })], NOW).links[0].open
+  assert.equal(open(localHost()), true)
+  // The answer is in the asker's inbox only.
+  assert.equal(open(localHost({ messages: [reply] })), false)
+  // That inbox could not be read, or the settings leave that Orca out: nobody can tell.
+  assert.equal(open(localHost({ errors: ['inbox failed'] })), false)
+  assert.equal(open(null), false)
+  // The same for a worker on Build Box that works for a bot on this Orca.
+  const brief = { ...ask, id: 'b', type: 'handoff', to_handle: 'dispatch:ctx_w1', payload: JSON.stringify({ dispatchId: 'ctx_w1' }) }
+  const asks = { ...ask, from_handle: 'dispatch:ctx_w1', payload: JSON.stringify({ dispatchId: 'ctx_w1' }) }
+  const worker = (local: HostData) => buildModel([local, box({ messages: [brief, asks] })], NOW).links.map((l) => [l.from, l.to, l.open])
+  assert.deepEqual(worker(localHost()), [['Design Desk', 'Infra Keeper', true]])
+  assert.deepEqual(worker(localHost({ errors: ['inbox failed'] })), [['Design Desk', 'Infra Keeper', false]])
+  // One failed read keeps the mail read before, and what it says.
+  assert.equal(open(localHost({ messages: [{ ...reply, id: 'x', thread_id: null }], errors: ['inbox failed'] })), true)
+})
+
 test('bots keep their home Orca, and handoffs between bots become links', () => {
   const model = buildModel([localHost(), serverHost()], NOW)
   const home = new Map(model.botHomes.map((b) => [b.name, b.mac]))

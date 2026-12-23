@@ -1,13 +1,13 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, edgeId, esc, graphMarks, graphSvg, layoutGraph, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
+import { buildGraph, edgeId, findEdge, graphMarks, graphSvg, layoutGraph, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
 import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
-import { attr, foldButton, icon, openButton, plural, span, type OpenState } from './parts'
+import { attr, esc, foldButton, icon, openButton, plural, span, type OpenState } from './parts'
 import type { ListAnswer } from './protocol'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
@@ -203,11 +203,15 @@ function macLine(snap: Snapshot, graph: Graph): string {
 
 /** The graph's symbols, one row each. */
 function graphKey(snap: Snapshot, period: string): string {
-  const arrow = (cls: string) => `<svg class="key-arrow ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M1 5h21"/><path class="tip" d="M21 1l8 4-8 4z"/></svg>`
+  const line = (cls: string, both = false) =>
+    `<svg class="key-line ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M${both ? 8 : 1} 5h${both ? 14 : 21}"/><path class="tip" d="M21 1l8 4-8 4z${both ? 'M9 1L1 5l8 4z' : ''}"/></svg>`
   const macs = colouredMacs(snap)
   const rows: [string, string][] = [
-    [arrow('mail'), `Handoffs and questions between bots in ${period}, thicker for more`],
-    [arrow('you'), 'Items a bot put in Needs you'],
+    [line('bright', true), `Handoffs and questions between two bots in ${period}. Thicker means more, and an arrowhead points at each bot that got one`],
+    [line('bright'), 'Bright: the last one is at most 1 hour old, or a question still has no answer'],
+    [line('medium'), 'Medium: the last one is at most 6 hours old'],
+    [line('faint'), 'Faint: older than that'],
+    [line('needs-you'), 'Items a bot put in Needs you'],
     ['<span class="key-badge">3</span>', 'How many items wait on you'],
     ['<span class="key-ring"></span>', 'A worker of this bot is stuck'],
     ['<span class="key-live"></span>', 'A live worker'],
@@ -230,7 +234,7 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
     (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? '<p class="muted">The numbers after × count the bots on the graph; only moving counts pieces of work. Click a bot for its items, workers and traces, or an arrow for the messages between two bots.</p>' : '') +
+    (on ? '<p class="muted">The numbers after × count the bots on the graph; only moving counts pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots.</p>' : '') +
     '</div></details>'
   )
 }
@@ -494,6 +498,9 @@ function stuckSection(snap: Snapshot, f: Filters, now: number): string {
 // ---------------------------------------------------------------------------------------------
 // The graph tab
 
+/** Who wrote to whom, the writer first and in bold. */
+const wrote = (w: { from: string; to: string }) => `<b>${esc(w.from)}</b> → ${esc(w.to)}`
+
 function linkRows(graph: Graph, a: string, b: string, now: number): string {
   const rows = graph.links.filter((l) => (l.from === a && l.to === b) || (l.from === b && l.to === a)).reverse()
   if (rows.length === 0) return '<p class="muted">No handoff or question between them in this period.</p>'
@@ -504,7 +511,7 @@ function linkRows(graph: Graph, a: string, b: string, now: number): string {
       .map(
         (l) =>
           `<li class="msg link"${attr('data-trace', l.traceId)} tabindex="0" role="button">` +
-          `<div class="meta">${esc(`${hhmm(l.at, now)} UTC · ${TYPE_LABEL[l.type] ?? l.type} · ${l.from} → ${l.to}`)}</div>` +
+          `<div class="meta">${esc(`${hhmm(l.at, now)} UTC · ${TYPE_LABEL[l.type] ?? l.type}`)} · ${wrote(l)}${l.open ? ' <span class="tag open">No answer yet</span>' : ''}</div>` +
           `<div>${esc(l.subject || '(no subject)')}</div></li>`
       )
       .join('') +
@@ -518,14 +525,15 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   const f = filtersOf(ui)
   const close = '<button class="btn ghost" data-action="clear-selection" title="Close">Close</button>'
   if (sel.kind === 'edge') {
-    const e = graph.edges.find((x) => x.id === sel.id)
+    const e = findEdge(graph.edges, sel.id)
     if (!e) return ''
     if (e.kind === 'needs-you') {
       const items = graph.items.filter((i) => i.bot === e.from)
       return `<section class="block pick"><div class="pick-head"><h2>${esc(`${e.from} → You`)}</h2>${close}</div>${renderItemList(items, now, false)}</section>`
     }
     return (
-      `<section class="block pick"><div class="pick-head"><h2>${esc(`${e.from} ⇄ ${e.to}`)}</h2>${close}</div>` +
+      `<section class="block pick"><div class="pick-head"><h2>${esc(e.ways.length > 1 ? `${e.from} ⇄ ${e.to}` : `${e.ways[0].from} → ${e.ways[0].to}`)}</h2>${close}</div>` +
+      e.ways.map((w) => `<p class="way">${wrote(w)}: ${esc(wayCounts(w))}</p>`).join('') +
       `<p class="meta">${esc(`Handoffs and questions between them in ${PERIOD_LABEL[ui.window]}, newest first.`)}</p>` +
       `${linkRows(graph, e.from, e.to, now)}</section>`
     )
@@ -565,7 +573,7 @@ function renderGraphTab(snap: Snapshot, graph: Graph, ui: UiState, now: number, 
 }
 
 export function validSelection(graph: Graph, sel: NonNullable<Selection>): boolean {
-  return sel.kind === 'node' ? graph.nodes.some((n) => n.id === sel.id) : graph.edges.some((e) => e.id === sel.id)
+  return standsOut(graph, sel) !== null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -787,10 +795,10 @@ button.chip:hover { filter: brightness(1.2); }
 .key dt { display: flex; justify-content: center; gap: 3px; }
 .states { grid-template-columns: auto 1fr; }
 .states dt { align-self: start; }
-.key-arrow .line { fill: none; stroke: color-mix(in srgb, var(--orca-foreground) 55%, transparent); stroke-width: 2.5; }
-.key-arrow .tip { fill: color-mix(in srgb, var(--orca-foreground) 70%, transparent); }
-.key-arrow.you .line { stroke: #f59e0b; stroke-width: 1.75; stroke-dasharray: 5 3; }
-.key-arrow.you .tip { fill: #f59e0b; }
+.key-line .line { fill: none; stroke: currentColor; stroke-width: 2.5; }
+.key-line .tip { fill: currentColor; }
+.key-line.needs-you { color: #f59e0b; }
+.key-line.needs-you .line { stroke-width: 1.75; stroke-dasharray: 5 3; }
 .callout { font-size: 12px; border-radius: var(--orca-radius, 6px); padding: 6px 8px; margin: 6px 0; }
 .callout.warn { background: color-mix(in srgb, #f59e0b 14%, transparent); }
 .callout.danger { background: color-mix(in srgb, #ef4444 14%, transparent); }
@@ -818,10 +826,13 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .item-num { font-weight: 700; color: var(--bt-amber); }
 .card .item-title { font-size: 12.5px; color: var(--orca-muted-foreground); margin-bottom: 8px; }
 .trace-label { font-weight: 600; }
+.way { margin: 4px 0; }
+.msg .meta b { color: var(--orca-foreground); font-weight: 600; }
 .options { margin: 0 0 6px; padding-left: 17px; font-size: 12.5px; }
 .options li { margin: 3px 0; }
 .options .why { color: var(--orca-muted-foreground); }
 .tag { font-size: 10.5px; font-weight: 600; border-radius: 4px; padding: 0 5px; white-space: nowrap; background: color-mix(in srgb, #22c55e 18%, transparent); color: color-mix(in srgb, #22c55e 60%, var(--orca-foreground)); }
+.tag.open { background: color-mix(in srgb, #f59e0b 20%, transparent); color: var(--bt-amber); }
 .card-tools { display: flex; gap: 2px; margin-left: -6px; }
 .quiet { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
 .quiet:hover { background: var(--orca-accent); color: var(--orca-foreground); }
@@ -887,18 +898,23 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .bt-graph .live-more { fill: #22c55e; font-size: 9px; }
 .bt-graph .outside { opacity: .55; }
 .bt-graph .quiet { opacity: .45; }
-.bt-graph .dim { opacity: .15; }
-.bt-graph .edge { cursor: pointer; }
-.bt-graph .edge-line { fill: none; stroke: color-mix(in srgb, var(--orca-foreground) 38%, transparent); }
-.bt-graph .edge-needs-you .edge-line { stroke: #f59e0b; stroke-dasharray: 5 4; }
-.bt-graph .edge-hot .edge-line { stroke: #6366f1; }
-.bt-graph .edge:focus-visible .edge-line, .bt-graph .edge:hover .edge-line { stroke: #6366f1; }
+.bt-graph .node-hit { fill: transparent; }
+.bt-graph .node, .bt-graph .edge { transition: opacity .12s; }
+.bt-graph .edge { cursor: pointer; color: var(--orca-foreground); }
+.bt-graph .edge.needs-you { color: #f59e0b; }
+.bt-graph .edge-line { fill: none; stroke: currentColor; }
+.bt-graph .edge-tip { fill: currentColor; }
+.bt-graph .needs-you .edge-line { stroke-dasharray: 5 4; }
+.bt .bright { opacity: .95; }
+.bt .medium { opacity: .5; }
+.bt .faint { opacity: .2; }
+.bt-graph .edge:is(.near, :hover, :focus-visible) { color: #6366f1; opacity: 1; }
+.bt-graph .faint:not(.near, :hover, :focus-visible) .edge-count { display: none; }
+.bt-graph.focus .edge:not(.near, :hover, :focus-visible) { opacity: .05; }
+.bt-graph.focus .node:not(.near) { opacity: .15; }
 .bt-graph .edge-hit { fill: none; stroke: transparent; pointer-events: stroke; }
-.bt-graph .edge-count { font-size: 10px; fill: var(--orca-muted-foreground); text-anchor: middle; paint-order: stroke; stroke: var(--orca-background); stroke-width: 3px; pointer-events: none; }
+.bt-graph .edge-count { font-size: 10px; fill: var(--orca-foreground); text-anchor: middle; paint-order: stroke; stroke: var(--orca-background); stroke-width: 3px; pointer-events: none; }
 .bt-graph .edge:focus-visible { outline: none; }
-.bt-graph .arrow-mail path { fill: color-mix(in srgb, var(--orca-foreground) 55%, transparent); }
-.bt-graph .arrow-you path { fill: #f59e0b; }
-.bt-graph .arrow-hot path { fill: #6366f1; }
 .swim-tools { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; justify-content: space-between; margin: 10px 0 4px; }
 .types { display: flex; flex-wrap: wrap; gap: 4px; }
 .type-key { font-size: 11px; padding: 0 6px; border-radius: 999px; border: 1px solid currentColor; }
@@ -924,5 +940,5 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .ev-subject.t-handoff, .ev-subject.t-question, .ev-subject.t-worker_done, .ev-subject.t-merge_ready { color: var(--orca-foreground); }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
-@media (prefers-reduced-motion: reduce) { .icon.down { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
 ${METRICS_CSS}${ANALYZE_CSS}`

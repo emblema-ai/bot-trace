@@ -146,6 +146,11 @@ test('an old-shaped snapshot draws instead of throwing; anything else counts as 
     const html = renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, tab, window: '7d' }, now, width: 380 })
     assert.ok(html.includes('<p class="stuck-reason">Waiting for permission</p>'), tab)
   }
+  // 0.10.0 did not store which questions are open: none counts as open, so lines go by time alone.
+  const link = { key: 'k', at: now - 7 * 3600_000, type: 'question', from: 'Docs Bot', to: 'Release Desk', mac: 'Build Box', subject: 's', traceId: 't1' }
+  assert.deepEqual([link, { ...link, open: 'yes' }, { ...link, open: true }].map((l) => normalizeSnapshot({ ...old, links: [l] })?.links[0].open), [false, false, true])
+  const before = normalizeSnapshot({ ...old, links: [link] })
+  assert.match(renderApp({ answer: { snapshot: before, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: DEFAULT_UI, now, width: 380 }), /<g class="edge faint" data-edge="Docs Bot→Release Desk"/)
   for (const bad of [null, undefined, 'snapshot', [], {}, { generatedAt: 'today' }]) assert.equal(normalizeSnapshot(bad), null)
   // Rows without what identifies them are dropped, not drawn as "undefined".
   const odd = normalizeSnapshot({ generatedAt: now, traces: [null, { label: 'no id' }, 7], items: [{ number: 'x' }], stuck: [{ kind: 'weird' }] })

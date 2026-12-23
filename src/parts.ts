@@ -1,6 +1,8 @@
 // The small pieces of HTML and text that more than one of the panel's views use. Pure functions;
 // every text read from Orca goes through `esc`.
-import { esc } from './graph'
+export function esc(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string)
+}
 
 /** "35m", "4h 10m", "2d 4h". */
 export function span(ms: number): string {

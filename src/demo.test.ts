@@ -1,5 +1,5 @@
 // The "demo" scenario the listing images in media/ were shot from: made-up bots only, a few
-// items in Needs you, one stuck worker and several arrows, and every view it shows draws.
+// items in Needs you, one stuck worker and several lines, and every view it shows draws.
 import { assert, test } from 'orca/testing'
 import { DEMO_NOW, demoDetail, demoList, demoViews } from '../test/demo'
 import { LOCAL_BOTS, LOCAL_NAME, SERVER, SERVER_BOTS } from '../test/fixtures/sample'
@@ -8,7 +8,7 @@ import { renderApp } from './view'
 
 const snap = () => demoList().snapshot!
 
-test('demo: nine made-up bots on two made-up Orcas, five items, one stuck worker, many arrows', () => {
+test('demo: nine made-up bots on two made-up Orcas, five items, one stuck worker, many lines', () => {
   const s = snap()
   const invented = new Set([...SERVER_BOTS, ...LOCAL_BOTS])
   const graph = buildGraph(s, { mac: 'all', bot: 'all', window: '7d' }, DEMO_NOW)
@@ -21,8 +21,8 @@ test('demo: nine made-up bots on two made-up Orcas, five items, one stuck worker
   assert.equal(s.stuck.length, 1)
   assert.equal(s.stuck[0].kind, 'usage-limit')
   assert.deepEqual(bots.filter((n) => n.idle).map((n) => n.id), ['Release Desk', 'Support Desk', 'Test Bench'])
-  assert.ok(graph.edges.length >= 10, `${graph.edges.length} arrows`)
-  assert.ok(graph.edges.some((e) => e.from === 'Design Desk' && e.to === 'Infra Keeper'), 'an arrow between the two Orcas')
+  assert.ok(graph.edges.length >= 10, `${graph.edges.length} lines`)
+  assert.ok(graph.edges.some((e) => e.from === 'Design Desk' && e.to === 'Infra Keeper'), 'a line between the two Orcas')
 })
 
 test('demo: the graph, a selected bot, Who has the ball and the release trace all draw', () => {

@@ -82,7 +82,10 @@ test('the legend is one line above the graph until it is opened', () => {
   for (const mark of ['key-badge blank', 'key-ring idle', 'key-ring', 'key-live']) assert.equal(count(html.slice(0, html.indexOf('data-legend')), `<i class="${mark}"></i>`), 1, mark)
   assert.match(view({ explain: true }), /<details class="legend" data-legend open>/)
   // Opened, it explains every mark and every state.
-  assert.match(html, /Handoffs and questions between bots in the last 7 days, thicker for more/)
+  assert.match(html, /Handoffs and questions between two bots in the last 7 days\. Thicker means more, and an arrowhead points at each bot that got one/)
+  assert.match(html, /<svg class="key-line bright"[^>]*>.{0,120}<\/svg><\/dt><dd>Bright: the last one is at most 1 hour old, or a question still has no answer<\/dd>/)
+  assert.match(html, /<svg class="key-line medium"[^>]*>.{0,120}<\/svg><\/dt><dd>Medium: the last one is at most 6 hours old<\/dd>/)
+  assert.match(html, /<svg class="key-line faint"[^>]*>.{0,120}<\/svg><\/dt><dd>Faint: older than that<\/dd>/)
   assert.match(html, /teal is Laptop, blue is Build Box/)
   assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
@@ -188,15 +191,16 @@ test('clicking a bot lists its items, stuck workers, live workers and traces', (
   assert.match(html, /<h3>Stuck workers \(1\)<\/h3>/)
   assert.match(html, /<h3>Live workers \(1\)<\/h3><ul class="list plain"><li>Worker lim001 · Cache warmup<\/li><\/ul>/)
   assert.match(html, /<h3>Traces in the last 7 days \(\d+\)<\/h3>/)
-  assert.match(html, /class="node mac-1 selected" data-node="Infra Keeper"/)
+  assert.match(html, /class="node mac-1 near selected" data-node="Infra Keeper"/)
   // The lists under the graph give way to the selection.
   assert.ok(!html.includes('data-section='))
 })
 
-test('clicking an arrow lists the messages between the two bots; You lists every item', () => {
+test('clicking a line lists the messages between the two bots; You lists every item', () => {
   const html = view({ selection: { kind: 'edge', id: edgeId('Design Desk', 'Infra Keeper') } })
-  assert.match(html, /<h2>Design Desk ⇄ Infra Keeper<\/h2>/)
-  assert.match(html, /17:01 UTC · Handoff · Design Desk → Infra Keeper/)
+  assert.match(html, /<h2>Design Desk → Infra Keeper<\/h2>/)
+  assert.match(html, /<p class="way"><b>Design Desk<\/b> → Infra Keeper: 1 handoff<\/p>/)
+  assert.match(html, /17:01 UTC · Handoff · <b>Design Desk<\/b> → Infra Keeper<\/div>/)
   assert.match(html, /Renew the preview server&#39;s certificate/)
   assert.match(html, /class="msg link" data-trace="tr_/)
   const you = view({ selection: { kind: 'node', id: '@you' } })
@@ -205,6 +209,14 @@ test('clicking an arrow lists the messages between the two bots; You lists every
   const items = view({ selection: { kind: 'edge', id: edgeId('Test Bench', '@you') } })
   assert.match(items, /<h2>Test Bench → You<\/h2>/)
   assert.equal(count(items, ITEM), 2)
+  // Mail both ways: who wrote how much to whom, and which question still has no answer.
+  const both = view({ selection: { kind: 'edge', id: edgeId('Docs Bot', 'Release Desk') } })
+  assert.match(both, /<h2>Docs Bot ⇄ Release Desk<\/h2>/)
+  assert.deepEqual([...both.matchAll(/<p class="way">(.*?)<\/p>/g)].map((m) => words(m[1])), ['Docs Bot → Release Desk: 1 question, no answer yet', 'Release Desk → Docs Bot: 1 handoff'])
+  assert.match(both, /16:00 UTC · Question · <b>Docs Bot<\/b> → Release Desk <span class="tag open">No answer yet<\/span>/)
+  assert.equal(count(both, 'class="tag open"'), 1)
+  // Up to 0.10.0 each way had its own line: a selection stored then, by either, is this one.
+  for (const id of ['Docs Bot→Release Desk', 'Release Desk→Docs Bot']) assert.equal(view(normalizeUi({ selection: { kind: 'edge', id }, window: '7d' })), both)
   // A selection the filters no longer show is dropped, not left hanging.
   const gone = view({ selection: { kind: 'node', id: 'Release Desk' }, mac: LOCAL_NAME, bot: 'Inbox Sorter' })
   assert.ok(!gone.includes('class="block pick"'))

@@ -13,7 +13,7 @@ import type { ListAnswer, MetricsStatus } from './protocol'
 import type { HomeChat, SendRequest, SendTargets } from './send'
 import { ALL, normalizeSnapshot } from './snapshot'
 import { readMetrics, readSnapshot } from './store'
-import { edgeId } from './graph'
+import { edgeId, standsOut } from './graph'
 import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
 import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
 
@@ -39,6 +39,11 @@ let analyze: AnalyzeState = NO_ANALYSIS
 let analysis: AnalysisData | null = null
 /** A redraw waits for the user to finish typing. */
 let late = false
+/** The bot whose lines stand out for now: the one under the pointer, or else under the keyboard. */
+let pointedAt: string | null = null
+let tabbedTo: string | null = null
+/** The page is being drawn anew: focus lost and given back meanwhile is not the user's. */
+let drawing = false
 /** The cards folded open; forgotten when the panel closes. */
 const folds = new Set<string>()
 
@@ -80,6 +85,7 @@ function render(): void {
   width = pageWidth()
   const focused = focusedControl()
   const boxes = scrolled()
+  drawing = true
   try {
     const { data } = metrics
     const f = filtersOf(ui)
@@ -98,7 +104,31 @@ function render(): void {
     el.style.height = height
     el.scrollTop = top
   }
-  if (focused) root.querySelector<HTMLElement>(focused)?.focus({ preventScroll: true })
+  const again = focused ? root.querySelector<HTMLElement>(focused) : null
+  again?.focus({ preventScroll: true })
+  if (!again) tabbedTo = null
+  drawing = false
+  if (pointedAt !== null || tabbedTo !== null) standOut()
+}
+
+/**
+ * Lights the lines of the bot under the pointer or the keyboard as a click on it would, by classes
+ * on the graph as it is, so that nothing is drawn anew; without one, what is selected again.
+ */
+function standOut(): void {
+  const svg = root.querySelector('.bt-graph')
+  if (!svg) return
+  const lines = Array.from(svg.querySelectorAll<SVGElement>('[data-edge]'))
+  const bots = Array.from(svg.querySelectorAll<SVGElement>('[data-node]'))
+  const graph = {
+    nodes: bots.map((el) => ({ id: el.dataset.node ?? '' })),
+    edges: lines.map((el) => ({ id: el.dataset.edge ?? '', from: el.dataset.from ?? '', to: el.dataset.to ?? '' }))
+  }
+  const of = (id: string | null) => standsOut(graph, id === null ? null : { kind: 'node', id })
+  const near = of(pointedAt) ?? of(tabbedTo) ?? standsOut(graph, ui.selection)
+  svg.classList.toggle('focus', near !== null)
+  for (const el of lines) el.classList.toggle('near', near?.edges.has(el.dataset.edge ?? '') ?? false)
+  for (const el of bots) el.classList.toggle('near', near?.nodes.has(el.dataset.node ?? '') ?? false)
 }
 
 /** The worker's answer, with its snapshot checked: an old or broken one counts as none. */
@@ -289,7 +319,7 @@ function openTrace(id: string): void {
 
 function select(kind: 'node' | 'edge', id: string): void {
   const same = ui.selection?.kind === kind && ui.selection.id === id
-  // An arrow and its reverse show the same messages: either one selects the pair.
+  // The Metrics tab, and a selection stored by 0.10.0, may name the pair the other way round.
   const reverse = kind === 'edge' && ui.selection?.kind === 'edge' && ui.selection.id === edgeId(...(id.split('→').reverse() as [string, string]))
   update({ selection: same || reverse ? null : { kind, id } })
 }
@@ -315,7 +345,7 @@ function toggleFold(key: string): void {
   if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' })
 }
 
-/** Goes to the Stuck or Waiting on you list, which a selected bot or arrow hides. */
+/** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
 function jump(name: string): void {
   const find = () => root.querySelector(`[data-section="${CSS.escape(name)}"]`)
   if (!find()) update({ selection: null })
@@ -352,6 +382,29 @@ root.addEventListener('click', (event) => {
   else if (data.pair !== undefined) showPair(data.pair)
   else if (data.trace !== undefined) openTrace(data.trace)
   else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: null })
+})
+
+const botUnder = (target: EventTarget | null) => (target as Element | null)?.closest<SVGElement>('[data-node]')?.dataset.node ?? null
+function pointAt(bot: string | null): void {
+  if (bot === pointedAt) return
+  pointedAt = bot
+  standOut()
+}
+root.addEventListener('pointerover', (event) => pointAt(botUnder(event.target)))
+root.addEventListener('pointerleave', () => pointAt(null))
+root.addEventListener('focusin', (event) => {
+  // A click gives the focus too, but only the keyboard shows it.
+  const bot = (event.target as Element).matches(':focus-visible') ? botUnder(event.target) : null
+  if (drawing || bot === null) return
+  tabbedTo = bot
+  // The keyboard goes on from a pointer that only rests.
+  pointedAt = null
+  standOut()
+})
+root.addEventListener('focusout', () => {
+  if (drawing || tabbedTo === null) return
+  tabbedTo = null
+  standOut()
 })
 
 root.addEventListener('keydown', (event) => {

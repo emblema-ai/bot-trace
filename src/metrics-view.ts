@@ -6,9 +6,9 @@
 //   4. everything else, each part under the line that opens it: the tables with the number of the
 //      period before under each number, and how it is all counted
 // A read that failed is said at the top and on each group it touches, never only inside a part.
-import { edgeId, esc } from './graph'
+import { edgeId } from './graph'
 import { STILL_STUCK_DAYS, UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
-import { attr, icon, openButton, plural, type OpenState } from './parts'
+import { attr, esc, icon, openButton, plural, type OpenState } from './parts'
 import { ALL, type Filters } from './snapshot'
 
 /** What the panel knows of the metrics. */
@@ -164,7 +164,7 @@ function answersPart(w: NonNullable<Report['waits']>): string {
 type Direction = { from: string; to: string } & AskCounts
 const asks = (d: AskCounts, period: 'now' | 'before') => d.questions[period] + d.handoffs[period]
 const pairName = (d: Direction) => `${d.from} → ${d.to}`
-/** The pair as a button to the graph; without an ask in this period the graph has no arrow to show. */
+/** The pair as a button to the graph; without an ask in this period the graph has no line to show. */
 const pairLink = (d: Direction) =>
   asks(d, 'now') > 0 ? `<button class="pair"${attr('data-pair', edgeId(d.from, d.to))} title="Show this pair and its messages on the graph">${esc(pairName(d))}</button>` : `<span>${esc(pairName(d))}</span>`
 

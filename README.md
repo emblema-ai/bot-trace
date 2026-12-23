@@ -6,12 +6,13 @@ it has saved.
 
 ## What it tells you at a glance
 
-1. **The whole picture.** Every bot is on one graph with You in the middle, and arrows show who hands
-   work to whom. Click a bot for its work, or an arrow for the messages behind it.
+1. **The whole picture.** Every bot is on one graph with You in the middle, and lines show who hands
+   work to whom. A bright line is what happens now, a faint one is old. Point at a bot to see only its
+   lines, and click a bot for its work, or a line for the messages behind it.
 2. **How your bots are spread over your devices.** A bot's colour is the device it lives on, so if
    nearly all of them have one colour, that device carries most of your bots.
 3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and a dashed
-   arrow leads from the bot to You.
+   line leads from the bot to You.
 4. **Which bots have work running.** Each green dot under a bot is one of its workers, live now.
 5. **Which bots are idle because of you.** An orange ring: the bot needs you and has no green dot, so
    nothing of it runs until you answer. That is lost time, so answer these bots first.
@@ -44,12 +45,16 @@ Trace shows comes from the `orca` CLI on your machine.
 
 A sidebar panel, **Bot Trace**, with three tabs:
 
-- **Graph**: your bots as a ring around **You**. Arrows are handoffs and questions between bots
-  (thicker for more); dashed arrows point at You for items in Needs you. Badges count those items,
-  a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live
-  workers. Click a bot for its items, stuck and live workers and its work; click an arrow for the messages between two bots. The marks
-  above the graph say how many of its bots need you, are idle, are stuck or have live workers, and
-  how the bots are split between your servers; **Explain** opens what every mark and state means.
+- **Graph**: your bots as a ring around **You**. A line between two bots is their handoffs and
+  questions in the period: thicker for more, with an arrowhead at each bot that got one and a number
+  for both ways together. It is bright while the last one is at most 1 hour old, medium up to 6 hours
+  and faint after that, for either period. A question without an answer keeps its line bright. Dashed
+  lines point at You for items in Needs you. Badges count those items, a red ring marks a bot with a
+  stuck worker, an orange ring an idle one, green dots are live workers. Point at a bot, or reach it
+  with the keyboard, to see only its lines. Click a bot for its items, stuck and live workers and its
+  work; click a line for the messages between two bots, and who wrote to whom. The marks above the
+  graph say how many of its bots need you, are idle, are stuck or have live workers, and how the bots
+  are split between your servers; **Explain** opens what every line, mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands
@@ -188,6 +193,11 @@ run's workers.
 - **Waiting on you**: its mail names an item that is in Needs you now.
 - **Moving**: mail in the last 6 hours. **Done**: it ended with a worker's done report over an hour
   ago. **Quiet**: no mail for 6 hours.
+
+On the graph, a question has an answer once anybody but the bot that asked replies in its thread, as
+for the first replies of the Metrics tab. Orca's own note that a bot ended its turn without a reply is
+no answer, and neither is a new message about the same work. If the mail of one of the two bots'
+servers could not be read, the answer may be there, so the question is not called unanswered.
 
 This is a heuristic. Two features that name the same pull request merge into one; workers on one
 feature that never name its item or pull request stay apart; an item whose number no mail names

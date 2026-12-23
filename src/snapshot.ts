@@ -162,7 +162,9 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       to: l.to as string,
       mac: text(l.mac),
       subject: text(l.subject),
-      traceId: text(l.traceId)
+      traceId: text(l.traceId),
+      // 0.10.0 and older did not store it: nothing counts as open until the worker's first answer.
+      open: l.open === true
     }))
   const counts = isObj(raw.counts) ? raw.counts : {}
   const window = (w: Window) => (isObj(counts[w]) ? (counts[w] as Snapshot['counts'][Window]) : {})
