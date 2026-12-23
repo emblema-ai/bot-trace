@@ -7,8 +7,9 @@ it has saved.
 ## What it tells you at a glance
 
 1. **The whole picture.** Every bot is on one graph with You in the middle, and lines show who hands
-   work to whom. A bright line is what happens now, a faint one is old. Point at a bot to see only its
-   lines, and click a bot for its work, or a line for the messages behind it.
+   work to whom. A bright line is what happens now, or a question that still has no answer; a faint
+   one is old. Point at a bot to see only its lines, and click a bot for its work, or a line for the
+   messages behind it.
 2. **How your bots are spread over your devices.** A bot's colour is the device it lives on, so if
    nearly all of them have one colour, that device carries most of your bots.
 3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and a dashed
@@ -45,16 +46,17 @@ Trace shows comes from the `orca` CLI on your machine.
 
 A sidebar panel, **Bot Trace**, with three tabs:
 
-- **Graph**: your bots as a ring around **You**. A line between two bots is their handoffs and
-  questions in the period: thicker for more, with an arrowhead at each bot that got one and a number
-  for both ways together. It is bright while the last one is at most 1 hour old, medium up to 6 hours
-  and faint after that, for either period. A question without an answer keeps its line bright. Dashed
-  lines point at You for items in Needs you. Badges count those items, a red ring marks a bot with a
-  stuck worker, an orange ring an idle one, green dots are live workers. Point at a bot, or reach it
-  with the keyboard, to see only its lines. Click a bot for its items, stuck and live workers and its
-  work; click a line for the messages between two bots, and who wrote to whom. The marks above the
-  graph say how many of its bots need you, are idle, are stuck or have live workers, and how the bots
-  are split between your servers; **Explain** opens what every line, mark and state means.
+- **Graph**: your bots as a ring around **You**. Two bots share one line for their handoffs and
+  questions in the period: thicker for more, with an arrowhead at each bot that got one. From two
+  on, a number counts them, both ways together. The line is bright while the last one is at most 1
+  hour old, medium up to 6 hours and faint after that, for either period. A question without an
+  answer keeps its line bright. Dashed lines point at You for items in Needs you. Badges count those
+  items, a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live
+  workers. Point at a bot, or reach it with the keyboard, to see only its lines. Click a bot for its
+  items, stuck and live workers and its work; click a line for the messages between two bots, and
+  who wrote to whom. The marks above the graph say how many of its bots need you, are idle, are
+  stuck or have live workers, and how the bots are split between your servers; **Explain** opens
+  what every line, mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands
@@ -78,9 +80,9 @@ again.
 
 Bot Trace runs code (a worker) on your machine, so Orca asks you to approve it when you install it.
 
-**New in 0.10.0: one more permission, `agent:launch`.** Analyze it needs it, to start a chat or to put
-a message into a bot's chat. If you update from an older version, Orca asks for your approval again.
-Until you give it, the version you have keeps running.
+**New in 0.10.0: one more permission, `agent:launch`.** Analyze it needs it, to start a chat or to
+put a message into a bot's chat. If you update from a version before 0.10.0, Orca asks for your
+approval again. Until you give it, the version you have keeps running.
 
 It asks for:
 
@@ -293,7 +295,7 @@ orca plugin install emblema-ai/bot-trace --json
 
 The first run stops with `approval_required`: it lists the access above and the exact command to
 approve it. An update that asks for no more access keeps your approval. One that asks for more, as
-0.10.0 does, waits until you approve it, and the version you have keeps running.
+0.10.0 did, waits until you approve it, and the version you have keeps running.
 
 ## Develop
 
