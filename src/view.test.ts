@@ -89,6 +89,7 @@ test('the legend is one line above the graph until it is opened', () => {
   assert.match(html, /teal is Laptop, blue is Build Box/)
   assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
   assert.match(html, /<span class="key-live"><\/span><\/dt><dd>One dot is one live worker\. Live means its session is open, not that it is busy<\/dd>/)
+  assert.match(html, /The numbers after × count the bots on the graph, but live counts workers and moving pieces of work\./)
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
   // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
   const snap = fixtureList().snapshot!

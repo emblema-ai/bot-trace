@@ -235,7 +235,7 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
     (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? '<p class="muted">The numbers after × count the bots on the graph; only moving counts pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots.</p>' : '') +
+    (on ? '<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots.</p>' : '') +
     '</div></details>'
   )
 }
