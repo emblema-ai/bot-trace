@@ -155,8 +155,11 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   return { nodes, edges: [...edges.values()], links, items, stuck, now }
 }
 
-/** How many bots carry each mark, by name, and how many are drawn in each Orca's colour. */
-export type Marks = { needsYou: string[]; idle: string[]; stuck: string[]; live: string[]; macs: Map<string, number> }
+/**
+ * The bots that carry each mark, by name, and how many are drawn in each Orca's colour. `live` has
+ * the number of dots of each bot too, as a bot has one for each live worker.
+ */
+export type Marks = { needsYou: string[]; idle: string[]; stuck: string[]; live: { name: string; workers: number }[]; macs: Map<string, number> }
 
 /**
  * The bots on the graph by the marks they carry, so the counts always agree with the picture. A
@@ -172,7 +175,7 @@ export function graphMarks(g: Graph): Marks {
     needsYou: names((n) => n.needsYou > 0),
     idle: names((n) => n.idle && n.stuck === 0),
     stuck: [...new Set(g.stuck.map((s) => s.bot ?? s.laneLabel))],
-    live: names((n) => n.live.length > 0),
+    live: bots.filter((n) => n.live.length > 0).map((n) => ({ name: n.label, workers: n.live.length })),
     macs
   }
 }

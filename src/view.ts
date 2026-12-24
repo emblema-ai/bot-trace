@@ -171,19 +171,20 @@ function named(names: string[], none: string, some: string): string {
 }
 
 /**
- * The counts over the graph, which are its legend too: each chip has the mark it counts, and
- * counts the bots that carry it. Moving counts pieces of work, which have no mark.
+ * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs
+ * you, idle and stuck count the bots that carry it. Live counts the dots, one for each worker: a bot
+ * can have many. Moving counts pieces of work, which have no mark.
  */
 function markChips(graph: Graph, moving: number): string {
   const m: Marks = graphMarks(graph)
-  const live = graph.nodes.reduce((n, x) => n + x.live.length, 0)
+  const live = m.live.reduce((n, b) => n + b.workers, 0)
   const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
   return (
     '<div class="chips marks">' +
     `<button ${cls('waiting', m.needsYou.length)} data-jump="waiting"${attr('title', `${plural(graph.items.length, 'item')} from ${plural(m.needsYou.length, 'bot')} in Needs you. Go to the list`)}><i class="key-badge blank"></i>${times('needs you', m.needsYou.length)}</button>` +
     `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
     `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
-    `<span ${cls('live', m.live.length)}${attr('title', named(m.live, 'No bot has a live worker', plural(live, 'live worker')))}><i class="key-live"></i>${times('live', m.live.length)}</span>` +
+    `<span ${cls('live', live)}${attr('title', named(m.live.map((b) => `${b.name} ×${b.workers}`), 'No bot has a live worker', `${plural(live, 'live worker')} in ${plural(m.live.length, 'bot')}`))}><i class="key-live"></i>${times('live', live)}</span>` +
     `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck nor waiting on you">${times('moving', moving)}</span>` +
     '</div>'
   )
@@ -214,7 +215,7 @@ function graphKey(snap: Snapshot, period: string): string {
     [line('needs-you'), 'Items a bot put in Needs you'],
     ['<span class="key-badge">3</span>', 'How many items wait on you'],
     ['<span class="key-ring"></span>', 'A worker of this bot is stuck'],
-    ['<span class="key-live"></span>', 'A live worker'],
+    ['<span class="key-live"></span>', 'One dot is one live worker. Live means its session is open, not that it is busy'],
     ['<span class="key-ring idle"></span>', 'Idle: it needs you and nothing of it is running. Answer these bots first'],
     ...(macs.length > 0
       ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The bot's server: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${shortMacs([m.mac])}`).join(', ')}`] as [string, string]]

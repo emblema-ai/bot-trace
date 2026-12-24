@@ -53,7 +53,7 @@ test('the panel opens on the graph, with filters, counts, the legend and what wa
   assert.ok(html.indexOf('class="bt-graph"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
   for (const filter of ['mac', 'bot', 'window']) assert.ok(html.includes(`data-filter="${filter}"`))
   assert.match(html, /<select data-filter="mac" aria-label="Server" title="Server"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
-  // The counts are bots, and jump to their lists: 10 items wait, from 6 bots.
+  // Needs you and stuck count bots, and jump to their lists: 10 items wait, from 6 bots.
   assert.equal(chips(html), 'needs you ×6 | idle ×4 | stuck ×2 | live ×2 | moving ×2')
   assert.match(html, /<button class="chip m-waiting" data-jump="waiting" title="10 items from 6 bots in Needs you\. Go to the list">/)
   assert.match(html, /<button class="chip m-stuck" data-jump="stuck" title="2 stuck workers\. Go to the list">/)
@@ -88,6 +88,7 @@ test('the legend is one line above the graph until it is opened', () => {
   assert.match(html, /<svg class="key-line faint"[^>]*>.{0,120}<\/svg><\/dt><dd>Faint: older than that<\/dd>/)
   assert.match(html, /teal is Laptop, blue is Build Box/)
   assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
+  assert.match(html, /<span class="key-live"><\/span><\/dt><dd>One dot is one live worker\. Live means its session is open, not that it is busy<\/dd>/)
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
   // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
   const snap = fixtureList().snapshot!
@@ -119,6 +120,31 @@ test('the counts over the graph follow the filters; a zero stays, dimmed', () =>
   assert.match(ball, /<button class="chip s-waiting" data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
   assert.match(ball, /<button class="chip s-stuck" data-jump="stuck"[^>]*>2 stuck<\/button>/)
   assert.ok(!ball.includes('class="chips marks"'))
+})
+
+test('the live number is the live workers the graph draws, under every filter', () => {
+  // The fixtures have one live worker of Docs Bot and one of Infra Keeper. Seven of one bot are five
+  // dots and "+2".
+  const list = fixtureList()
+  const more = (bot: string, mac: string, n: number) => Array.from({ length: n }, (_, i) => ({ bot, mac, label: `Extra ${i}`, state: 'ready' }))
+  const snapshot: Snapshot = { ...list.snapshot!, liveWorkers: [...list.snapshot!.liveWorkers, ...more('Docs Bot', BOX, 6), ...more('Design Desk', LOCAL_NAME, 2)] }
+  /** The number on the chip, its tooltip, and what the graph has: every dot and every "+N". */
+  const live = (ui: Partial<UiState>) => {
+    const html = view(ui, { answer: { ...list, snapshot } })
+    const chip = /<span class="chip m-live( zero)?" title="([^"]*)"><i class="key-live"><\/i>live <b><u>×<\/u>(\d+)<\/b><\/span>/.exec(html)!
+    const svg = /<svg[^>]* class="bt-graph[^]*?<\/svg>/.exec(html)![0]
+    const rest = [...svg.matchAll(/class="live-more"[^>]*>\+(\d+)</g)].map((m) => Number(m[1]))
+    const dots = count(svg, 'class="live-dot"')
+    assert.equal(Number(chip[3]), dots + rest.reduce((a, b) => a + b, 0), JSON.stringify(ui))
+    assert.equal(chip[1] === ' zero', chip[3] === '0')
+    return { number: Number(chip[3]), dots, rest, title: chip[2] }
+  }
+  assert.deepEqual(live({}), { number: 10, dots: 8, rest: [2], title: '10 live workers in 3 bots: Design Desk ×2, Docs Bot ×7, Infra Keeper ×1' })
+  // Infra Keeper lives on Build Box, and is drawn because Design Desk handed it work.
+  assert.deepEqual(live({ mac: LOCAL_NAME }), { number: 3, dots: 3, rest: [], title: '3 live workers in 2 bots: Design Desk ×2, Infra Keeper ×1' })
+  assert.deepEqual(live({ mac: BOX, bot: 'Docs Bot' }), { number: 7, dots: 5, rest: [2], title: '7 live workers in 1 bot: Docs Bot ×7' })
+  assert.deepEqual(live({ bot: 'Support Desk' }), { number: 0, dots: 0, rest: [], title: 'No bot has a live worker' })
+  for (const mac of ['all', ...snapshot.macs]) for (const bot of ['all', ...snapshot.bots]) for (const window of ['24h', '7d'] as const) live({ mac, bot, window })
 })
 
 test('the server filter shows only with more than one Orca, and a server no longer read filters nothing', () => {

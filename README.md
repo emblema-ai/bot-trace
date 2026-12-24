@@ -18,8 +18,9 @@ it has saved.
 5. **Which bots are idle because of you.** An orange ring: the bot needs you and has no green dot, so
    nothing of it runs until you answer. That is lost time, so answer these bots first.
 
-A green dot is a worker the bot started. A bot that is busy in its own chat, without a worker, has no
-green dot, but it does not get the orange ring either. A bot with a stuck worker keeps its red ring.
+A green dot is a worker the bot started. Its session is open, which does not mean that it is busy. A
+bot that is busy in its own chat, without a worker, has no green dot, but it does not get the orange
+ring either. A bot with a stuck worker keeps its red ring.
 
 It also says **which workers are stuck, and why** (a permission prompt, a usage limit, an error, a
 worker that stopped without reporting, mail that did not arrive, or a worker that says it is
@@ -54,9 +55,9 @@ A sidebar panel, **Bot Trace**, with three tabs:
   items, a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live
   workers. Point at a bot, or reach it with the keyboard, to see only its lines. Click a bot for its
   items, stuck and live workers and its work; click a line for the messages between two bots, and
-  who wrote to whom. The marks above the graph say how many of its bots need you, are idle, are
-  stuck or have live workers, and how the bots are split between your servers; **Explain** opens
-  what every line, mark and state means.
+  who wrote to whom. The marks above the graph say how many of its bots need you, are idle or are
+  stuck, how many live workers they have together, and how the bots are split between your servers;
+  **Explain** opens what every line, mark and state means.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands

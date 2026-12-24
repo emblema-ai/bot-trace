@@ -209,6 +209,7 @@ test('the marks are counted as they are drawn, and a stuck worker of an unknown 
   assert.equal(marks.idle.length, drawn('idle-ring'))
   assert.equal(marks.stuck.length, drawn('stuck-ring'))
   assert.equal(marks.needsYou.length, drawn('badge') - 1, 'every badge but the one on You')
+  assert.deepEqual(marks.live, [{ name: 'App Builder', workers: 7 }], 'its workers, not its five dots')
   assert.equal([...marks.macs.values()].reduce((a, b) => a + b, 0), g.nodes.length - 1)
   // Two stuck workers of one bot are one bot; one of no known bot has no ring, and counts.
   const [one] = s.stuck
