@@ -19,6 +19,40 @@ export function attr(name: string, value: string): string {
   return ` ${name}="${esc(value)}"`
 }
 
+/** How wide a character is, in parts of the font size: rather a little too wide than too narrow. */
+function charWidth(c: string): number {
+  // Chinese, Japanese and Korean characters and emoji take a full square.
+  if ((c.codePointAt(0) ?? 0) >= 0x1100) return 1.1
+  if (/[iljtfrI.,:;'|!()[\] ]/.test(c)) return 0.38
+  if (/[mwMW@%]/.test(c)) return 0.92
+  return /[A-Z0-9]/.test(c) ? 0.7 : 0.6
+}
+
+/** About how wide a text is, for placing it without measuring, which only the page could do. */
+export function textWidth(text: string, size: number): number {
+  let sum = 0
+  for (const c of text) sum += charWidth(c)
+  return sum * size
+}
+
+/** The text, cut with "…" where it gets wider than `room`. */
+export function cutText(text: string, room: number, size: number): string {
+  if (textWidth(text, size) <= room) return text
+  const chars = [...text]
+  while (chars.length > 1 && textWidth(`${chars.join('')}…`, size) > room) chars.pop()
+  return `${chars.join('').trimEnd()}…`
+}
+
+/** Breaks a text into at most two lines that fit `room`, at spaces when it can. */
+export function twoLines(text: string, room: number, size: number): string[] {
+  if (textWidth(text, size) <= room) return [text]
+  const words = text.split(' ')
+  let first = words.shift() ?? ''
+  if (textWidth(first, size) > room) return [cutText(text, room, size)]
+  while (words.length > 0 && textWidth(`${first} ${words[0]}`, size) <= room) first = `${first} ${words.shift()}`
+  return words.length > 0 ? [first, cutText(words.join(' '), room, size)] : [first]
+}
+
 const ICONS = { open: 'M7 17 17 7M8 7h9v9', down: 'm6 9 6 6 6-6', sparkles: 'M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0zM20 3v4M22 5h-4' }
 export function icon(name: keyof typeof ICONS): string {
   return `<svg class="icon ${name}" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name]}"/></svg>`

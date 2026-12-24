@@ -1,14 +1,16 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, edgeId, findEdge, graphMarks, graphSvg, layoutGraph, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
+import { buildGraph, edgeId, findEdge, graphMarks, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
+import { LAYOUTS, drawLayout, isLayout, type LayoutName } from './layouts'
 import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
 import { attr, chatButton, esc, foldButton, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
 import type { ListAnswer } from './protocol'
+import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
   ACTIVE,
@@ -35,6 +37,10 @@ export type UiState = {
   mac: string
   bot: string
   window: Window
+  /** How the Graph tab draws the bots. */
+  layout: LayoutName
+  /** The order of the bots in the Circle layout, kept so that nobody moves: see keepRing. */
+  ring: Ring | null
   selection: Selection
   /** The trace open as a swimlane, if any. */
   trace: string | null
@@ -48,6 +54,8 @@ export const DEFAULT_UI: UiState = {
   mac: ALL,
   bot: ALL,
   window: '24h',
+  layout: 'graph',
+  ring: null,
   selection: null,
   trace: null,
   showStatus: false,
@@ -63,6 +71,8 @@ export function normalizeUi(value: unknown): UiState {
     mac: typeof v.mac === 'string' ? v.mac : ALL,
     bot: typeof v.bot === 'string' ? v.bot : ALL,
     window: v.window === '7d' ? '7d' : '24h',
+    layout: isLayout(v.layout) ? v.layout : 'graph',
+    ring: normalizeRing(v.ring),
     selection:
       sel && (sel.kind === 'node' || sel.kind === 'edge') && typeof sel.id === 'string' ? { kind: sel.kind, id: sel.id } : null,
     trace: typeof v.trace === 'string' ? v.trace : null,
@@ -208,8 +218,14 @@ function macLine(snap: Snapshot, graph: Graph): string {
   return rows.map((r) => `<span${r.n === 0 ? ' class="zero"' : ''}><i class="key-dot mac-${r.index}"></i>${times(r.name, r.n)}</span>`).join('') + bar
 }
 
+/** Where the bots are in a layout, and why there. */
+const PLACES: Record<LayoutName, string> = {
+  graph: '',
+  circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.'
+}
+
 /** The graph's symbols, one row each. */
-function graphKey(snap: Snapshot, period: string): string {
+function graphKey(snap: Snapshot, period: string, layout: LayoutName): string {
   const line = (cls: string, both = false) =>
     `<svg class="key-line ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M${both ? 8 : 1} 5h${both ? 14 : 21}"/><path class="tip" d="M21 1l8 4-8 4z${both ? 'M9 1L1 5l8 4z' : ''}"/></svg>`
   const macs = colouredMacs(snap)
@@ -227,19 +243,20 @@ function graphKey(snap: Snapshot, period: string): string {
       ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The bot's server: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${shortMacs([m.mac])}`).join(', ')}`] as [string, string]]
       : [])
   ]
-  return `<dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>`
+  const place = PLACES[layout]
+  return `${place ? `<p>${place}</p>` : ''}<dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>`
 }
 
 /**
  * The legend, closed until asked for. Over the graph its one line has the Orcas' colours, as the
  * chips above it have the marks; elsewhere it only names what it explains.
  */
-export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; period: string } | null = null): string {
+export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; period: string; layout?: LayoutName } | null = null): string {
   const line = on ? macLine(on.snap, on.graph) : '<span>What the states mean</span>'
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
-    (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period)}` : '') +
+    (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? 'graph')}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
     (on ? '<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots. Double click a bot to open its chat.</p>' : '') +
     '</div></details>'
@@ -261,12 +278,16 @@ function tabBar(ui: UiState): string {
   )
 }
 
-function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters): string {
+/** `layout`: how the bots are drawn, only where they are. */
+function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters, layout: LayoutName | null = null): string {
   return (
     '<div class="filters">' +
     (of.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(of.macs, f.mac, 'Every server')}</select>` : '') +
     `<select data-filter="bot" aria-label="Bot" title="Bot">${options(of.bots, f.bot, 'Every bot')}</select>` +
     `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${f.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${f.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
+    (layout
+      ? `<select data-filter="layout" aria-label="Layout" title="Layout">${(Object.keys(LAYOUTS) as LayoutName[]).map((l) => `<option value="${l}"${l === layout ? ' selected' : ''}>${LAYOUTS[l]}</option>`).join('')}</select>`
+      : '') +
     '</div>'
   )
 }
@@ -300,7 +321,7 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
   const read = snap ? `read ${span(now - snap.generatedAt)} ago` : ''
   const out = [titleRow(v.busy ? 'reading…' : read, v.busy, 'Read every Orca now, items included'), tabBar(ui)]
   if (snap && !ui.trace) {
-    out.push(filterBar(snap, f))
+    out.push(filterBar(snap, f, graph && ui.layout))
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
     const moving = filterTraces(snap.traces, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now)).length
@@ -595,12 +616,11 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
 
 function renderGraphTab(snap: Snapshot, graph: Graph, ui: UiState, now: number, width: number): string {
   const f = filtersOf(ui)
-  const layout = layoutGraph(graph, width, snap.macs)
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
-  const svg = graphSvg(graph, layout, { selection, macs: snap.macs, period: PERIOD_LABEL[ui.window] })
+  const svg = drawLayout(ui.layout, graph, { width, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now) })
   const pick = selectionPanel(graph, snap, { ...ui, selection }, now)
   return (
-    renderLegend(ui.explain, { snap, graph, period: PERIOD_LABEL[ui.window] }) +
+    renderLegend(ui.explain, { snap, graph, period: PERIOD_LABEL[ui.window], layout: ui.layout }) +
     `<div class="graph-wrap">${svg}</div>` +
     (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
@@ -793,6 +813,9 @@ h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); f
 .tab[aria-selected="true"] { color: var(--orca-foreground); border-bottom-color: var(--orca-primary); }
 .filters { display: flex; gap: 6px; font-size: 12px; }
 .filters select { font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius, 6px); padding: 2px 4px; flex: 1 1 0; min-width: 0; height: 26px; }
+.filters:has(> :nth-child(4)) select { padding-inline: 1px; }
+.filters:has(> :nth-child(4)) [data-filter="window"] { flex-grow: 1.12; }
+@media (max-width: 440px) { .filters:has(> :nth-child(4)) { display: grid; grid-template-columns: 1fr 1fr; } }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 8px 0; }
 .chip, .state { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: var(--orca-muted); color: var(--orca-foreground); white-space: nowrap; }
 button.chip { font-family: inherit; line-height: inherit; border: 0; cursor: pointer; }
@@ -821,7 +844,7 @@ button.chip:hover { filter: brightness(1.2); }
 .legend .more { margin-left: auto; color: var(--orca-foreground); text-decoration: underline; text-decoration-color: var(--bt-line); text-underline-offset: 3px; }
 .legend summary:hover .more { text-decoration-color: currentColor; }
 .legend-body { border: 1px solid var(--bt-line); border-radius: var(--orca-radius, 6px); padding: 12px; margin: 2px 0 8px; }
-.legend-body h3 { margin: 0 0 8px; }
+.legend-body h3, .legend-body > p { margin: 0 0 8px; }
 .legend-body dl { display: grid; gap: 7px 10px; align-items: center; margin: 0 0 14px; }
 .legend-body dt, .legend-body dd { margin: 0; }
 .legend-body > :last-child { margin-bottom: 0; }
@@ -943,6 +966,7 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .bt-graph .outside { opacity: .55; }
 .bt-graph .quiet { opacity: .45; }
 .bt-graph .node-hit { fill: transparent; }
+.bt-graph .leader { fill: none; stroke: var(--orca-muted-foreground); stroke-width: 1; opacity: .6; }
 .bt-graph .node, .bt-graph .edge { transition: opacity .12s; }
 .bt-graph .edge { cursor: pointer; color: var(--orca-foreground); }
 .bt-graph .edge.needs-you { color: #f59e0b; }

@@ -188,12 +188,33 @@ export type Placed = {
   x: number
   y: number
   r: number
+  /** How far its row of live dots is moved to the side, and how many it shows at most, if not five. */
+  lean?: number
+  dots?: number
   side: 'left' | 'right' | 'center'
   /** The label, broken into at most two lines that fit beside the node. */
   lines: string[]
+  /** Where the label is, when it is not just beside the node: its near end and its middle. */
+  label?: { x: number; y: number; width: number; height: number; leader: string | null }
 }
 
-export type Layout = { width: number; height: number; cx: number; cy: number; nodes: Map<string, Placed> }
+/** A line from bot to bot: its path, an arrowhead at each end that got mail, and its number's place. */
+export type Line = { d: string; tips: string[]; mx: number; my: number }
+
+/**
+ * Where a layout puts the bots, and how it draws a line between two of them; `heads` are the bots
+ * that get an arrowhead. Everything else is the same in all layouts: see graphSvg.
+ */
+export type Layout = {
+  width: number
+  height: number
+  cx: number
+  cy: number
+  nodes: Map<string, Placed>
+  /** How thick the lines are drawn, beside those of the Graph. */
+  thickness: number
+  line: (e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number) => Line
+}
 
 export const NODE_R = 13
 export const YOU_R = 22
@@ -279,24 +300,31 @@ export function layoutGraph(g: Graph, width: number, macs: readonly string[] = [
     nodes.set(id, { id, x: side === 'right' ? cx + dx : cx - dx, y, r: NODE_R, side, lines: fitLabel(node?.label ?? id, maxChars) })
   })
   if (g.nodes.some((n) => n.id === YOU)) nodes.set(YOU, { id: YOU, x: cx, y: cy, r: YOU_R, side: 'center', lines: ['You'] })
-  return { width: w, height, cx, cy, nodes }
+  return { width: w, height, cx, cy, nodes, thickness: 1, line: (_, a, b, heads, size) => edgeGeometry(a, b, heads, size) }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
-const n1 = (v: number) => Math.round(v * 10) / 10
+export const n1 = (v: number) => Math.round(v * 10) / 10
 
 /** Thicker with more messages, on a log scale: 1 message 1.1 px, 8 about 4 px, 5 px at most. */
 export function strokeFor(count: number): number {
   return n1(Math.min(5, 1.1 + Math.log2(Math.max(1, count))))
 }
 
+/** An arrowhead with its point at x,y; `ux`,`uy` is the direction back along its line. */
+export function arrowhead(x: number, y: number, ux: number, uy: number, size: number): string {
+  const back = { x: x + ux * size, y: y + uy * size }
+  const half = size / 2
+  return `M${n1(x)},${n1(y)} L${n1(back.x - uy * half)},${n1(back.y + ux * half)} L${n1(back.x + uy * half)},${n1(back.y - ux * half)} z`
+}
+
 /**
  * A slightly bent line from node to node, with an arrowhead of `size` at the ends in `heads`. The
  * line ends inside its arrowheads, so that a thick one never shows beside a tip.
  */
-export function edgeGeometry(a: Placed, b: Placed, heads: readonly string[], size: number): { d: string; tips: string[]; mx: number; my: number } {
+export function edgeGeometry(a: Placed, b: Placed, heads: readonly string[], size: number): Line {
   const bend = 0.06
   const dx = b.x - a.x
   const dy = b.y - a.y
@@ -312,9 +340,7 @@ export function edgeGeometry(a: Placed, b: Placed, heads: readonly string[], siz
   const end = (p: Placed) => toward(p, heads.includes(p.id) ? 2 + size * 0.7 : 2)
   const tip = (p: Placed) => {
     const t = toward(p, 2)
-    const back = { x: t.x + t.ux * size, y: t.y + t.uy * size }
-    const half = size / 2
-    return `M${n1(t.x)},${n1(t.y)} L${n1(back.x - t.uy * half)},${n1(back.y + t.ux * half)} L${n1(back.x + t.uy * half)},${n1(back.y - t.ux * half)} z`
+    return arrowhead(t.x, t.y, t.ux, t.uy, size)
   }
   const s = end(a)
   const e = end(b)
@@ -378,102 +404,159 @@ export function standsOut(
 /** Faint lines lie under the brighter ones, and the dashed ones to You between them. */
 const layer = (e: GraphEdge) => (e.kind === 'needs-you' ? 2 : { faint: 0, medium: 1, bright: 3 }[e.level])
 
-/**
- * The graph as one `<svg>` element. Nodes carry `data-node` and lines `data-edge` (the ids,
- * escaped) for the panel's click handler, and lines `data-from` and `data-to`, their bots. While
- * something stands out the svg has the class `focus`, and what stands out `near`. Colours and
- * levels come from the panel's CSS classes, which use Orca's theme variables.
- */
-export function graphSvg(g: Graph, layout: Layout, opts: { selection?: Selection; macs?: readonly string[]; period?: string } = {}): string {
-  const sel = opts.selection ?? null
-  const macs = opts.macs ?? []
-  const period = opts.period ?? 'the period'
-  const near = standsOut(g, sel)
-  const isNear = (e: GraphEdge) => near?.edges.has(e.id) ?? false
-  const out: string[] = []
-  out.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph${near ? ' focus' : ''}" width="${layout.width}" height="${layout.height}" viewBox="0 0 ${layout.width} ${layout.height}" role="group" aria-label="Bots and the mail between them">`
-  )
+/** What every layout draws with: the graph, what stands out in it, and the names for its tooltips. */
+export type Pen = { g: Graph; sel: Selection; near: ReturnType<typeof standsOut>; macs: readonly string[]; period: string }
 
-  // Lines under the nodes; the last one drawn is on top.
-  out.push('<g class="edges">')
-  const edges = [...g.edges].sort((a, b) => Number(isNear(a)) - Number(isNear(b)) || layer(a) - layer(b) || a.count - b.count)
-  for (const e of edges) {
+export type DrawOptions = { selection?: Selection; macs?: readonly string[]; period?: string }
+
+export function penFor(g: Graph, opts: DrawOptions): Pen {
+  const sel = opts.selection ?? null
+  return { g, sel, near: standsOut(g, sel), macs: opts.macs ?? [], period: opts.period ?? 'the period' }
+}
+
+/** The `<svg>` round a drawing. While something stands out it has the class `focus`. */
+export function svgOf(pen: Pen, width: number, height: number, inner: string): string {
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph${pen.near ? ' focus' : ''}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Bots and the mail between them">` +
+    `${inner}</svg>`
+  )
+}
+
+/** The lines, the last one on top: what stands out over the rest, bright over faint, thick over thin. */
+export function inLayers(pen: Pen): GraphEdge[] {
+  const isNear = (e: GraphEdge) => Number(pen.near?.edges.has(e.id) ?? false)
+  return [...pen.g.edges].sort((a, b) => isNear(a) - isNear(b) || layer(a) - layer(b) || a.count - b.count)
+}
+
+/**
+ * What stands for a line in any layout: the panel finds it by `data-edge` (the id, escaped) for a
+ * click, and by `data-from` and `data-to`, its bots, when it lights the lines of a bot.
+ */
+export function edgeGroup(pen: Pen, e: GraphEdge, inner: string): string {
+  const cls = ['edge', e.kind === 'mail' ? e.level : 'needs-you', pen.near?.edges.has(e.id) ? 'near' : ''].filter(Boolean).join(' ')
+  const title = esc(edgeTitle(e, pen.period, pen.g.now))
+  return (
+    `<g class="${cls}" data-edge="${esc(e.id)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" tabindex="0" role="button" aria-label="${title}">` +
+    `<title>${title}</title>${inner}</g>`
+  )
+}
+
+/** What stands for a bot, or for You, in any layout: `data-node` has the id, escaped. */
+export function nodeGroup(pen: Pen, n: GraphNode, inner: string): string {
+  const index = n.mac ? pen.macs.indexOf(n.mac) : -1
+  const quiet = n.kind === 'bot' && n.traffic === 0 && n.needsYou === 0 && n.stuck === 0 && n.live.length === 0
+  const cls = [
+    'node',
+    n.kind === 'you' ? 'you' : `mac-${index >= 0 && index < HOST_COLORS ? index : HOST_COLORS}`,
+    n.outside ? 'outside' : '',
+    quiet ? 'quiet' : '',
+    pen.near?.nodes.has(n.id) ? 'near' : '',
+    pen.sel?.kind === 'node' && pen.sel.id === n.id ? 'selected' : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const title = esc(nodeTitle(n, pen.period))
+  return `<g class="${cls}" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${title}"><title>${title}</title>${inner}</g>`
+}
+
+type Dot = Pick<Placed, 'x' | 'y' | 'r' | 'lean' | 'dots'>
+
+/** A bot's dot in its server's colour, inside a red ring (a stuck worker) or an orange one (idle). */
+export function nodeDot(n: GraphNode, p: Dot): string {
+  const at = `cx="${n1(p.x)}" cy="${n1(p.y)}"`
+  const ring = n.stuck > 0 ? 'stuck-ring' : n.idle ? 'idle-ring' : ''
+  return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + `<circle class="node-dot" ${at} r="${p.r}"/>`
+}
+
+/** How many live workers show as a dot each; the rest is a number. */
+const MAX_DOTS = 5
+
+/** A bot's live workers, a small dot each under its own dot, and its items in Needs you on it. */
+export function nodeMarks(n: GraphNode, p: Dot): string {
+  const parts: string[] = []
+  if (n.live.length > 0) {
+    const shown = Math.min(p.dots ?? MAX_DOTS, n.live.length)
+    const x0 = p.x + (p.lean ?? 0) - ((shown - 1) * 7) / 2
+    for (let i = 0; i < shown; i++) parts.push(`<circle class="live-dot" cx="${n1(x0 + i * 7)}" cy="${n1(p.y + p.r + 6)}" r="2.6"/>`)
+    if (n.live.length > shown) parts.push(`<text class="live-more" x="${n1(x0 + shown * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown}</text>`)
+  }
+  if (n.needsYou > 0) {
+    const bx = n1(p.x + p.r * 0.72)
+    const by = n1(p.y - p.r * 0.72)
+    parts.push(`<circle class="badge" cx="${bx}" cy="${by}" r="8"/><text class="badge-count" x="${bx}" y="${by}" dy="3.5">${n.needsYou}</text>`)
+  }
+  return parts.join('')
+}
+
+export type Box = { left: number; top: number; right: number; bottom: number }
+
+/** The room a bot's dot, ring and marks take, for what must not lie on them. */
+export function markBoxes(n: GraphNode, p: Dot): Box[] {
+  const r = p.r + (n.stuck > 0 || n.idle ? 5.5 : 1)
+  const boxes = [{ left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r }]
+  if (n.needsYou > 0) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
+  if (n.live.length > 0) {
+    const shown = Math.min(p.dots ?? MAX_DOTS, n.live.length)
+    const half = (shown - 1) * 3.5 + 3
+    const more = n.live.length > shown ? 4 + 5.5 * String(n.live.length).length + 4 : 0
+    const x = p.x + (p.lean ?? 0)
+    boxes.push({ left: x - half, top: p.y, right: x + half + more, bottom: p.y + p.r + 10 })
+  }
+  return boxes
+}
+
+/** The label, and one target for it and the dot, so that pointing does not stop in the gap between. */
+function nodeLabel(n: GraphNode, p: Placed): { hit: string; text: string } {
+  const right = p.side !== 'left'
+  const at = p.label
+  const reach = p.r + 10 + Math.max(...p.lines.map((l) => l.length)) * CHAR_W
+  const hit = at
+    ? `<circle class="node-hit" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 6}"/>` +
+      `<rect class="node-hit" x="${n1(right ? at.x - 6 : at.x - at.width)}" y="${n1(at.y - at.height / 2)}" width="${n1(at.width + 6)}" height="${n1(at.height)}"/>` +
+      (at.leader ? `<path class="leader" d="${at.leader}"/>` : '')
+    : `<rect class="node-hit" x="${n1(right ? p.x : p.x - reach)}" y="${n1(p.y - 16)}" width="${n1(reach)}" height="32"/>`
+  const gap = p.r + (n.stuck > 0 || n.idle ? 10 : 6)
+  const x = n1(at ? at.x : right ? p.x + gap : p.x - gap)
+  const y = (at ? at.y : p.y) + (p.lines.length > 1 ? -3 : 4)
+  return {
+    hit,
+    text:
+      `<text class="node-label" x="${x}" y="${n1(y)}" text-anchor="${right ? 'start' : 'end'}">` +
+      p.lines.map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : 13}">${esc(line)}</tspan>`).join('') +
+      '</text>'
+  }
+}
+
+/**
+ * The graph as one `<svg>` element, for the layouts with a dot for each bot and lines between them.
+ * Colours and levels come from the panel's CSS classes, which use Orca's theme variables.
+ */
+export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): string {
+  const pen = penFor(g, opts)
+  const edges = inLayers(pen).map((e) => {
     const a = layout.nodes.get(e.from)
     const b = layout.nodes.get(e.to)
-    if (!a || !b) continue
+    if (!a || !b) return ''
     const mail = e.kind === 'mail'
     // Items already show as the badge: their dashed lines stay thin so bot-to-bot mail stands out.
-    const stroke = mail ? strokeFor(e.count) : 1.4
-    const geo = edgeGeometry(a, b, mail ? e.ways.map((w) => w.to) : [e.to], n1(6 + stroke * 1.5))
-    const cls = ['edge', mail ? e.level : 'needs-you', isNear(e) ? 'near' : ''].filter(Boolean).join(' ')
-    const title = esc(edgeTitle(e, period, g.now))
-    out.push(
-      `<g class="${cls}" data-edge="${esc(e.id)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" tabindex="0" role="button" aria-label="${title}">` +
-        `<title>${title}</title>` +
-        `<path class="edge-line" d="${geo.d}" stroke-width="${stroke}"/>` +
+    const stroke = mail ? n1(strokeFor(e.count) * layout.thickness) : 1.4
+    const geo = layout.line(e, a, b, mail ? e.ways.map((w) => w.to) : [e.to], n1(6 + stroke * 1.5))
+    return edgeGroup(
+      pen,
+      e,
+      `<path class="edge-line" d="${geo.d}" stroke-width="${stroke}"/>` +
         geo.tips.map((d) => `<path class="edge-tip" d="${d}"/>`).join('') +
         `<path class="edge-hit" d="${geo.d}" stroke-width="${Math.max(12, stroke + 8)}"/>` +
-        (e.count > 1 && mail ? `<text class="edge-count" x="${geo.mx}" y="${geo.my}" dy="-3">${e.count}</text>` : '') +
-        '</g>'
+        (e.count > 1 && mail ? `<text class="edge-count" x="${geo.mx}" y="${geo.my}" dy="-3">${e.count}</text>` : '')
     )
-  }
-  out.push('</g>')
-
-  out.push('<g class="nodes">')
-  for (const n of g.nodes) {
+  })
+  const nodes = g.nodes.map((n) => {
     const p = layout.nodes.get(n.id)
-    if (!p) continue
-    const index = n.mac ? macs.indexOf(n.mac) : -1
-    const macClass = n.kind === 'you' ? 'you' : `mac-${index >= 0 && index < HOST_COLORS ? index : HOST_COLORS}`
-    const quiet = n.kind === 'bot' && n.traffic === 0 && n.needsYou === 0 && n.stuck === 0 && n.live.length === 0
-    const cls = [
-      'node',
-      macClass,
-      n.outside ? 'outside' : '',
-      quiet ? 'quiet' : '',
-      near?.nodes.has(n.id) ? 'near' : '',
-      sel?.kind === 'node' && sel.id === n.id ? 'selected' : ''
-    ]
-      .filter(Boolean)
-      .join(' ')
-    const title = esc(nodeTitle(n, period))
-    const parts: string[] = [`<title>${title}</title>`]
-    // One target for the dot and its label, so that pointing does not stop in the gap between them.
-    if (n.kind === 'bot') {
-      const reach = p.r + 10 + Math.max(...p.lines.map((l) => l.length)) * CHAR_W
-      parts.push(`<rect class="node-hit" x="${n1(p.side === 'left' ? p.x - reach : p.x)}" y="${n1(p.y - 16)}" width="${n1(reach)}" height="32"/>`)
-    }
-    if (n.stuck > 0) parts.push(`<circle class="stuck-ring" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 4}"/>`)
-    else if (n.idle) parts.push(`<circle class="idle-ring" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 4}"/>`)
-    parts.push(`<circle class="node-dot" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r}"/>`)
-    if (n.kind === 'you') parts.push(`<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>`)
-    else {
-      const anchor = p.side === 'left' ? 'end' : 'start'
-      const gap = p.r + (n.stuck > 0 || n.idle ? 10 : 6)
-      const lx = p.side === 'left' ? p.x - gap : p.x + gap
-      const y0 = p.lines.length > 1 ? p.y - 3 : p.y + 4
-      parts.push(
-        `<text class="node-label" x="${n1(lx)}" y="${n1(y0)}" text-anchor="${anchor}">` +
-          p.lines.map((line, i) => `<tspan x="${n1(lx)}" dy="${i === 0 ? 0 : 13}">${esc(line)}</tspan>`).join('') +
-          '</text>'
-      )
-    }
-    // Live workers: a small dot each under the node, at most five and a count.
-    if (n.live.length > 0) {
-      const shown = Math.min(5, n.live.length)
-      const x0 = p.x - ((shown - 1) * 7) / 2
-      for (let i = 0; i < shown; i++) parts.push(`<circle class="live-dot" cx="${n1(x0 + i * 7)}" cy="${n1(p.y + p.r + 6)}" r="2.6"/>`)
-      if (n.live.length > shown) parts.push(`<text class="live-more" x="${n1(x0 + shown * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown}</text>`)
-    }
-    if (n.needsYou > 0) {
-      const bx = n1(p.x + p.r * 0.72)
-      const by = n1(p.y - p.r * 0.72)
-      parts.push(`<circle class="badge" cx="${bx}" cy="${by}" r="8"/><text class="badge-count" x="${bx}" y="${by}" dy="3.5">${n.needsYou}</text>`)
-    }
-    out.push(`<g class="${cls}" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${title}">${parts.join('')}</g>`)
-  }
-  out.push('</g>')
-  out.push('</svg>')
-  return out.join('')
+    if (!p) return ''
+    if (n.kind === 'you') return nodeGroup(pen, n, `${nodeDot(n, p)}<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>${nodeMarks(n, p)}`)
+    const label = nodeLabel(n, p)
+    return nodeGroup(pen, n, label.hit + nodeDot(n, p) + label.text + nodeMarks(n, p))
+  })
+  // The nodes lie over the lines.
+  return svgOf(pen, layout.width, layout.height, `<g class="edges">${edges.join('')}</g><g class="nodes">${nodes.join('')}</g>`)
 }

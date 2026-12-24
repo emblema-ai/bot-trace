@@ -15,6 +15,8 @@ import { ALL, normalizeSnapshot } from './snapshot'
 import { readMetrics, readSnapshot } from './store'
 import { edgeId, standsOut } from './graph'
 import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
+import { isLayout } from './layouts'
+import { keepRing } from './ring'
 import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
 
 const UI_KEY = 'ui'
@@ -83,6 +85,13 @@ function render(): void {
   late = typing()
   if (late) return
   width = pageWidth()
+  if (ui.layout === 'circle' && answer?.snapshot) {
+    const ring = keepRing(answer.snapshot, ui.ring, Date.now())
+    if (ring !== ui.ring) {
+      ui = { ...ui, ring }
+      save()
+    }
+  }
   const focused = focusedControl()
   const boxes = scrolled()
   drawing = true
@@ -145,6 +154,11 @@ let saving: ReturnType<typeof setTimeout> | null = null
 function update(next: Partial<UiState>): void {
   ui = { ...ui, ...next }
   render()
+  save()
+}
+
+/** Keeps the tab, the filters, the layout and the selection for the next time the panel opens. */
+function save(): void {
   if (saving) clearTimeout(saving)
   saving = setTimeout(() => {
     saving = null
@@ -461,6 +475,7 @@ root.addEventListener('change', (event) => {
   const filter = el.dataset.filter
   if (filter === 'mac' || filter === 'bot') update({ [filter]: el.value, selection: null })
   else if (filter === 'window') update({ window: el.value === '7d' ? '7d' : '24h' })
+  else if (filter === 'layout' && isLayout(el.value)) update({ layout: el.value })
 })
 
 root.addEventListener('input', (event) => {

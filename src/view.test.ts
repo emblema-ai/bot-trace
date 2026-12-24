@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
 import { YOU, buildGraph, edgeId } from './graph'
+import { LAYOUTS, type LayoutName } from './layouts'
 import { normalizeItems, type HostData, type StuckItem } from './model'
 import type { ListAnswer } from './protocol'
 import type { Snapshot, TraceRow } from './snapshot'
@@ -322,6 +323,8 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     mac: BOX,
     bot: 'Release Desk',
     window: '7d',
+    layout: 'graph',
+    ring: null,
     selection: { kind: 'edge', id: 'a→b' },
     trace: 'tr_1',
     showStatus: true,
@@ -456,6 +459,47 @@ test('Open chat says beside its own button that it is opening, then a short line
   const failed = page({ state: 'failed', error: 'open failed: <none>' })
   assert.match(failed, /<\/div><p class="pick-note"><span class="chat-error">Could not open the chat of Infra Keeper: open failed: &lt;none&gt;<\/span><\/p>/)
   assert.match(failed, /data-key="chat of Infra Keeper"[^>]*>Open chat<svg/, 'the button stays to try again')
+})
+
+// ---------------------------------------------------------------------------------------------
+// The layouts
+
+const menu = (html: string) => /<select data-filter="layout"[^>]*>(.*?)<\/select>/.exec(html)?.[1]
+
+test('Layout is the last choice of the filter row, on the Graph tab only, and Graph is the default', () => {
+  const ORDER = ['Graph', 'Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
+  const names = [...menu(view())!.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)</g)].map((m) => ({ value: m[1], picked: m[2] !== undefined, label: m[3] }))
+  assert.deepEqual(names.map((n) => n.label), ORDER.filter((l) => names.some((n) => n.label === l)))
+  assert.ok(names.length > 1)
+  assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['graph'])
+  assert.deepEqual([...view().matchAll(/data-filter="(\w+)"/g)].map((m) => m[1]).slice(-1), ['layout'])
+  assert.equal(menu(view({ tab: 'ball' })), undefined)
+  assert.equal(menu(view({ tab: 'metrics' })), undefined)
+  assert.match(menu(view({ layout: 'circle' }))!, /<option value="circle" selected>Circle</)
+})
+
+test('the picked layout is remembered, and one it does not know falls back to Graph', () => {
+  for (const layout of Object.keys(LAYOUTS)) assert.equal(normalizeUi(JSON.parse(JSON.stringify({ ...DEFAULT_UI, layout }))).layout, layout)
+  for (const layout of ['spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'graph', String(layout))
+  assert.equal(normalizeUi({ ring: { talk: 'x' } }).ring, null)
+  const ring = { talk: ['Docs Bot'], quiet: ['Release Desk'], at: 5 }
+  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify({ ring }))).ring, ring)
+})
+
+test('a layout changes the picture and what Explain says of it, and nothing else on the page', () => {
+  const place = /<h3>On the graph<\/h3><p>[^<]*<\/p>/
+  const rest = (html: string) => html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, '<h3>On the graph</h3>')
+  const svg = (html: string) => /<svg [^>]*class="bt-graph[^]*?<\/svg>/.exec(html)![0]
+  const seen = new Set<string | undefined>()
+  for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
+    for (const ui of [{}, { mac: BOX }, { bot: 'Release Desk' }, { selection: { kind: 'node', id: 'Infra Keeper' } }, { window: '24h' }] as Partial<UiState>[])
+      assert.equal(rest(view({ ...ui, layout })), rest(view(ui)), `${layout} ${JSON.stringify(ui)}`)
+    const page = view({ layout, explain: true })
+    seen.add(svg(page))
+    seen.add(place.exec(page)?.[0])
+  }
+  // Every layout has a picture and an explanation of its own.
+  assert.equal(seen.size, 2 * Object.keys(LAYOUTS).length)
 })
 
 test('a trace that names items gets an Open item button for each', () => {
