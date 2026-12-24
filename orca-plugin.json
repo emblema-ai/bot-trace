@@ -2,22 +2,27 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.11.0",
-  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. The Metrics tab counts how long your answers take, who gets asked and what stands still. Analyze it sends those numbers to a new chat with your own agent, or to a bot you pick, which sees them as a message from you. Bot names and item titles go along, message text does not, and it uses your agent's tokens. You see the text first, and nothing is sent until you press the button. Everything else only reads and uses no language model.",
+  "version": "0.12.0",
+  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. Seven layouts show the same bots, from a circle around you to a timeline, and Open chat brings you to a bot's chat. The Metrics tab counts how long your answers take, who gets asked and what stands still. Analyze it sends those numbers to a new chat with your own agent, or to a bot you pick, which sees them as a message from you. Bot names and item titles go along, message text does not, and it uses your agent's tokens. You see the text first, and nothing is sent until you press the button. Everything else only reads and uses no language model.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
-    "alt": "Nine made-up bots around You, linked by bright and faint lines, with rings on idle and stuck ones. Above: how many need you or are stuck, and bots per server."
+    "alt": "Nine made-up bots in a circle around You, with lines for their mail and rings on idle and stuck ones. Above: items that need you, live workers, bots per server."
   },
   "screenshots": [
     {
       "path": "media/graph.png",
-      "alt": "The graph with Release Desk selected: its lines stand out, and below it says the bot is idle until you answer, with the question it asks and its two answers.",
-      "caption": "The graph under its counts: an orange ring marks a bot that sits idle until you answer. Click a bot to see what it asks."
+      "alt": "The circle with Release Desk selected: its lines stand out. Below: the bot is idle until you answer, what it asks, and the buttons Open item and Open chat.",
+      "caption": "The graph, in a circle: an orange ring marks a bot idle until you answer. Click a bot to see what it asks."
+    },
+    {
+      "path": "media/layouts.png",
+      "alt": "The same nine made-up bots in six more layouts: Threads, Hubs, Closer to you, Lines, Timeline and Graph, each with You and the five items that wait on you.",
+      "caption": "Six more layouts to choose from: the same bots, items and mail, by longest wait, over time or by busiest bot."
     },
     {
       "path": "media/ball.png",
-      "alt": "Who has the ball: a card for a stuck worker and why it stopped, then cards for items waiting on you, with question, answers and Open item.",
+      "alt": "Who has the ball: a card for a stuck worker and why it stopped, then cards for items waiting on you, with question, answers, Open item and Open chat.",
       "caption": "Who has the ball: what is stuck and why, and what each bot asks you, longest wait first."
     },
     {

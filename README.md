@@ -6,14 +6,14 @@ it has saved.
 
 ## What it tells you at a glance
 
-1. **The whole picture.** Every bot is on one graph with You in the middle, and lines show who hands
-   work to whom. A bright line is what happens now, or a question that still has no answer; a faint
-   one is old. Point at a bot to see only its lines, and click a bot for its work, or a line for the
-   messages behind it.
+1. **The whole picture.** Every bot is on one graph with You, in a circle around you unless you pick
+   one of six other layouts, and lines show who hands work to whom. A bright line is what happens
+   now, or a question that still has no answer; a faint one is old. Point at a bot to see only its
+   lines, and click a bot for its work, or a line for the messages behind it.
 2. **How your bots are spread over your devices.** A bot's colour is the device it lives on, so if
    nearly all of them have one colour, that device carries most of your bots.
-3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and a dashed
-   line leads from the bot to You.
+3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and in the
+   circle a dashed line leads from the bot to You.
 4. **Which bots have work running.** Each green dot under a bot is one of its workers, live now.
 5. **Which bots are idle because of you.** An orange ring: the bot needs you and has no green dot, so
    nothing of it runs until you answer. That is lost time, so answer these bots first.
@@ -30,9 +30,11 @@ when.
 And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
 take, which bots get asked most, and what stands still**.
 
-Bot Trace reads. It does two things more, each only when you press its button:
+Bot Trace reads. It does three things more, each only when you ask for it:
 
 - **Open item** asks Orca to show an item in its bot's Home tab.
+- **Open chat** asks Orca to show a bot and its Home chat. It sends the bot nothing: what you write
+  there, you write yourself. See [Open chat](#open-chat).
 - **Analyze it**, on the Metrics tab, has an agent tell you what the numbers mean: a new chat with your
   own agent, or a bot you pick. It sends that agent a prompt, which you can read and edit first, and
   the numbers. The names of your bots and servers and the titles of some items go along; the text of
@@ -47,35 +49,71 @@ Trace shows comes from the `orca` CLI on your machine.
 
 A sidebar panel, **Bot Trace**, with three tabs:
 
-- **Graph**: your bots as a ring around **You**. Two bots share one line for their handoffs and
-  questions in the period: thicker for more, with an arrowhead at each bot that got one. From two
-  on, a number counts them, both ways together. The line is bright while the last one is at most 1
-  hour old, medium up to 6 hours and faint after that, for either period. A question without an
-  answer keeps its line bright. Dashed lines point at You for items in Needs you. Badges count those
-  items, a red ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live
-  workers. Point at a bot, or reach it with the keyboard, to see only its lines. Click a bot for its
-  items, stuck and live workers and its work; click a line for the messages between two bots, and
-  who wrote to whom. The marks above the graph say how many of its bots need you, are idle or are
-  stuck, how many live workers they have together, and how the bots are split between your servers;
-  **Explain** opens what every line, mark and state means.
+- **Graph**: your bots and **You**, in a circle unless you pick another of the
+  [layouts](#the-layouts). In the circle, two bots share one line for their handoffs and questions
+  in the period: thicker for more, with an arrowhead at each bot that got one. From two on, a number
+  counts them, both ways together. The line is bright while the last one is at most 1 hour old,
+  medium up to 6 hours and faint after that, for either period. A question without an answer keeps
+  its line bright. Dashed lines point at You for items in Needs you. Badges count those items, a red
+  ring marks a bot with a stuck worker, an orange ring an idle one, green dots are live workers.
+  Point at a bot, or reach it with the keyboard, to see only its lines. Click a bot for its items,
+  stuck and live workers and its work, and double click it to open its chat; click a line for the
+  messages between two bots, and who wrote to whom. The marks above the graph count what is on it:
+  **needs you** counts items, **idle** and **stuck** count bots, **live** counts workers and
+  **moving** counts pieces of work. Under them is how the bots are split between your servers;
+  **Explain** opens what every line, mark and state means in the layout you picked.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
-- **Metrics**: what waits for you and how long your answers take, who gets asked, and what stands
-  still, over the last 24 hours or 7 days. Each part opens for the details, with the number of the
-  period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to your own
-  agent or to one of your bots.
+- **Metrics**: how many items wait for you and how long your answers take, who gets asked, and what
+  stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
+  of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
+  your own agent or to one of your bots.
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
-unfold in place, **Open item** takes you to the item in Orca to answer it, and **Trace** shows the
-messages behind it.
+unfold in place, **Open item** takes you to the item in Orca to answer it, **Open chat** to the chat
+of its bot, and **Trace** shows the messages behind it.
 
 Click any piece of work, or **Trace** on an item or a stuck worker, to see it as a swimlane: one
 column per bot, chat or worker, one row per message, with who holds it now. Filters pick the server,
 the bot and the period.
 
-A status bar item reads, for example, `Bots: 10 need you · 1 stuck`; pressing it reads everything
-again.
+A status bar item reads, for example, `Bots: 10 items need you · 1 stuck worker`; pressing it reads
+everything again.
+
+### The layouts
+
+The **Layout** menu on the Graph tab has seven. They show the same bots, items and mail, and Bot Trace
+keeps the one you pick.
+
+| Layout | How it shows your bots |
+| --- | --- |
+| **Circle**, the default | In a ring around You: bots that write to each other most sit side by side, and those without mail at the bottom. |
+| **Graph** | In two columns with You between them: bots that write to each other face each other. |
+| **Lines** | One row for each bot: on the left bows for the mail between them, on the right what each asks you. |
+| **Closer to you** | You are the bar, and the longer a bot waits for you, the closer it stands. |
+| **Timeline** | One row for each bot, with time from left to right: how long each item waits, and when each message went. |
+| **Threads** | One row for each bot, and an upright line for each two that wrote to each other, the newest next to the names. |
+| **Hubs** | One row for each bot, and a column with all the mail of each of the busiest ones: circles in place of lines. |
+
+In Lines, Timeline, Threads and Hubs the bots that need you are at the top, the longest wait first. In
+Circle a bot keeps its place while mail comes in, and in Closer to you its row; at most once a day
+the order is worked out again.
+
+**New in 0.12.0: Circle comes first.** If you update from an older version, you see Circle too. To
+have the old picture back, choose **Graph** in the Layout menu; it stays that way.
+
+### Open chat
+
+**Open chat** brings Orca to a bot and its Home chat, so that you can write to it. The button is beside
+the name of the bot you clicked, once for each bot of a line you clicked, and on the cards of items and
+stuck workers. A double click on a bot does the same. Its limits:
+
+- It always opens the bot's Home chat, not the chat of one of its workers and not a certain message.
+- It needs macOS.
+- A bot has no button when Orca did not give Bot Trace its id.
+- If macOS cannot open the link, the reason shows beside the button. Orca does not report back, so Bot
+  Trace cannot tell you whether the chat came up.
 
 ## What it asks for, and why
 
@@ -93,7 +131,7 @@ It asks for:
 | `agent:read` | To read the new mail soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
 | `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
-| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's filters. |
+| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout and order of the bots. |
 | `settings:own` | To read its own settings: which Orcas to read. |
 
 ### The commands it runs
@@ -121,9 +159,11 @@ workspaces and bots (there with every page). They run only while that tab is ope
 | `orca bot item list --all --json --limit 100 --bot <name>` | every item of a bot, closed ones too |
 | `orca bot item show --json <number>` | when the status of an item changed, for the items that changed in the last 14 days or are in Needs you |
 
-For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number>`, to macOS
-`open` (no shell), and Orca shows the item. That button needs macOS; everything else works wherever
-the `orca` CLI runs.
+For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number>`, to macOS `open`
+(no shell), and Orca shows the item. For **Open chat** it hands over `orca://bot/<bot-id>` the same
+way, and Orca shows the bot and its Home chat; the worker takes the id from the bots and items it
+read, never from the panel. These buttons need macOS; everything else works wherever the `orca` CLI
+runs.
 
 For **Analyze it** it runs these (`src/send.ts`). For a bot on a paired server they go there, with
 `--environment <id>`:
@@ -138,7 +178,7 @@ For **Analyze it** it runs these (`src/send.ts`). For a bot on a paired server t
 | `orca agent launch --agent <id> --worktree <workspace> --prompt=<text> --json` | the new chat, when you press **Start the chat**; with `--focus` if **Go to the chat when it starts** is ticked |
 | `orca agent send --id=<chat> --text=<text> --json` | the message to a bot, when you press **Send to** that bot. If Orca's answer is lost, it runs once more with `--retry-request <request id>`: Orca then says what became of the message, and never sends it twice. |
 
-**Open** a bot, after a message, hands Orca's link `orca://bot/<bot-id>` to macOS `open`.
+**Open** a bot, after a message, uses the same link as Open chat.
 
 Apart from that chat and that message it changes nothing: it sends no other mail, answers no prompts,
 and changes no items, bots, terminals or workspaces.
@@ -318,8 +358,10 @@ is replaced can start nothing.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in
-a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph. The
-pictures of the Metrics tab and of Analyze it show the numbers and bots of `test/demo-metrics.ts`.
+a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph.
+`layouts.png` puts the graphs of the six other layouts beside each other, the Timeline over 24 hours
+and the rest over 7 days. The pictures of the Metrics tab and of Analyze it show the numbers and
+bots of `test/demo-metrics.ts`.
 
 ## License
 
