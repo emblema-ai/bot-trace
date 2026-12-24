@@ -66,7 +66,7 @@ test('the data has the numbers of both periods, and no text of any message or su
   assert.deepEqual(a.asksBetweenBots.questions, [3, 1])
   assert.deepEqual(a.askedBots.list[0], { bot: 'Docs Bot', server: a.askedBots.list[0].server, questionsGot: [3, 1], shareOfAll: [1, 1], typicalFirstReply: [7, 2], handoffsGot: [2, 1], questionsSent: [0, 0] })
   assert.deepEqual(a.pairs.list[0], { from: 'Release Desk', to: 'Docs Bot', questions: [3, 1], handoffs: [0, 0] })
-  assert.equal(a.waitingForMeNow.count, 1)
+  assert.equal(a.itemsWaitingForMeNow.count, 1)
   assert.equal(a.unchangedItems.count, 2)
   assert.equal(a.stuckWorkers.stillStuckNow.inAll, 1)
   assert.deepEqual(a.notRead, [])
@@ -480,7 +480,7 @@ test('the button stands beside what waits for the user, in every case, and nowhe
     assert.deepEqual(strong(html), ['analyze'], name)
     assert.ok(!html.split('</header>')[0].includes('data-action="analyze"'), name)
   }
-  assert.match(words(page({}, {}, [], cases.nobody)), /0 waiting for you Analyze it Typical wait/)
+  assert.match(words(page({}, {}, [], cases.nobody)), /0 items waiting for you Analyze it Typical wait/)
   assert.match(words(page({}, {}, [], cases['nothing read'])), /Waiting for you Not read Analyze it/)
   assert.ok(!page({}, { tab: 'graph' }).includes('data-action="analyze"'))
 })

@@ -189,10 +189,14 @@ function named(names: string[], none: string, some: string): string {
   return names.length > 0 ? `${some}: ${names.join(', ')}` : none
 }
 
+/** The items that wait on the user, and how many bots they are from, for the tooltip of their number. */
+const itemsFrom = (items: readonly NeedsYouItem[]) => `${plural(items.length, 'item')} from ${plural(new Set(items.map((i) => i.bot)).size, 'bot')} in Needs you. Go to the list`
+
 /**
- * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs
- * you, idle and stuck count the bots that carry it. Live counts the dots, one for each worker: a bot
- * can have many. Moving counts pieces of work, which have no mark.
+ * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs you
+ * counts the items, as the number on You does: a bot can have many. Idle and stuck count the bots
+ * that carry the ring. Live counts the dots, one for each worker. Moving counts pieces of work,
+ * which have no mark.
  */
 function markChips(graph: Graph, moving: number): string {
   const m: Marks = graphMarks(graph)
@@ -200,7 +204,7 @@ function markChips(graph: Graph, moving: number): string {
   const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
   return (
     '<div class="chips marks">' +
-    `<button ${cls('waiting', m.needsYou.length)} data-jump="waiting"${attr('title', `${plural(graph.items.length, 'item')} from ${plural(m.needsYou.length, 'bot')} in Needs you. Go to the list`)}><i class="key-badge blank"></i>${times('needs you', m.needsYou.length)}</button>` +
+    `<button ${cls('waiting', m.needsYou)} data-jump="waiting"${attr('title', itemsFrom(graph.items))}><i class="key-badge blank"></i>${times('needs you', m.needsYou)}</button>` +
     `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
     `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
     `<span ${cls('live', live)}${attr('title', named(m.live.map((b) => `${b.name} ×${b.workers}`), 'No bot has a live worker', `${plural(live, 'live worker')} in ${plural(m.live.length, 'bot')}`))}><i class="key-live"></i>${times('live', live)}</span>` +
@@ -299,7 +303,7 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
     (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? 'graph')}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? `<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
+    (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and moving counts pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
     '</div></details>'
   )
 }
@@ -365,12 +369,13 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
     out.push(filterBar(snap, f, graph && ui.layout))
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
+    const items = filterItems(snap.items, f)
     const moving = filterTraces(snap.traces, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now)).length
     out.push(
       graph
         ? markChips(graph, moving)
         : '<div class="chips">' +
-            `<button class="chip s-waiting" data-jump="waiting" title="Go to the items waiting on you">${filterItems(snap.items, f).length} waiting on you</button>` +
+            `<button class="chip s-waiting" data-jump="waiting"${attr('title', itemsFrom(items))}>${items.length} waiting on you</button>` +
             `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${filterStuck(snap.stuck, snap.traces, f, now).length} stuck</button>` +
             `<span class="chip s-moving">${moving} moving</span>` +
             '</div>'

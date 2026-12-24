@@ -218,7 +218,7 @@ test('the short text gives both periods', async () => {
     '  First reply to a question: 2 of 3 got one, half within 7 min, the slowest quarter over 8.5 min',
     '  You answered: 3, half within 1 h, the slowest quarter over 4 h 45 min',
     '  Not counted above: a bot ended it 1 (0), you ended it without an answer 1 (0), asked then and still open 1 (0)',
-    '  Open now: 1, the oldest for 1 day',
+    '  Open now: 1 item, the oldest for 1 day',
     '  Opened 4 (2), closed 2 (1)'
   ])
     assert.ok(text.split('\n').includes(line), line)

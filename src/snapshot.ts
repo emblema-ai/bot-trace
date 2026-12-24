@@ -12,6 +12,7 @@ import {
   type TraceSummary,
   type Window
 } from './model'
+import { plural } from './parts'
 
 export type TraceRow = Pick<
   TraceSummary,
@@ -270,7 +271,7 @@ export const LEGEND: { state: TraceState; text: string }[] = [
 
 export type StatusBar = { text: string; tone: 'neutral' | 'warning' | 'danger' | 'success'; tooltip: string }
 
-/** "Bots: 22 need you · 3 stuck": Needs you items now, stuck workers in the last 24 hours. */
+/** "Bots: 22 items need you · 3 stuck workers": what is in Needs you now, and stuck in the last 24 hours. */
 export function statusBarFor(snapshot: Snapshot, now: number): StatusBar {
   const all: Filters = { mac: ALL, bot: ALL, window: '24h' }
   const day = snapshot.traces.filter((t) => inWindow(t.lastAt, '24h', now))
@@ -279,15 +280,15 @@ export function statusBarFor(snapshot: Snapshot, now: number): StatusBar {
   const moving = day.filter((t) => t.state === 'moving').length
   const failed = snapshot.hosts.filter((h) => !h.ok).map((h) => h.mac)
   const parts: string[] = []
-  if (waiting > 0) parts.push(`${waiting} need you`)
-  if (stuck > 0) parts.push(`${stuck} stuck`)
+  if (waiting > 0) parts.push(`${plural(waiting, 'item')} ${waiting === 1 ? 'needs' : 'need'} you`)
+  if (stuck > 0) parts.push(plural(stuck, 'stuck worker'))
   if (parts.length === 0) parts.push(moving > 0 ? `${moving} moving` : 'quiet')
   const time = new Date(snapshot.generatedAt).toISOString().slice(11, 16)
   const top = itemsByBot(snapshot.items)
     .slice(0, 4)
     .map((b) => `${b.bot} ${b.count}`)
   const tooltip =
-    `Bot Trace: ${waiting} item${waiting === 1 ? '' : 's'} in Needs you${top.length > 0 ? ` (${top.join(', ')})` : ''}; ` +
+    `Bot Trace: ${plural(waiting, 'item')} in Needs you${top.length > 0 ? ` (${top.join(', ')})` : ''}; ` +
     `last 24 hours: ${stuck} stuck, ${moving} moving. Read at ${time} UTC.` +
     (failed.length > 0 ? ` Could not read ${failed.join(', ')}.` : '')
   return {

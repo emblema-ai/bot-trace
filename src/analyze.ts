@@ -87,7 +87,7 @@ export function analysisData(r: Report, only: Only): AnalysisData {
       endedByOrca: counts(waits.endedByOrca),
       askedThenAndStillOpen: counts(waits.stillOpen)
     },
-    waitingForMeNow: waits && {
+    itemsWaitingForMeNow: waits && {
       count: waits.openNow.count,
       oldest: waits.openNow.oldestMinutes,
       ...top(waits.openNow.items.map((i) => ({ item: i.item, title: clip(i.title), bot: i.bot, server: i.server, waiting: i.waitingMinutes })), TOP.waiting)

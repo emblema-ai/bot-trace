@@ -1,5 +1,6 @@
 // The trace model against made-up mail of a paired server, "Build Box", and this Orca ("Laptop").
 import { assert, test } from 'orca/testing'
+import { CROWD_NOW, crowd, type CrowdOptions } from '../test/crowd'
 import { localHost, serverHost } from '../test/fixture-model'
 import { LOCAL_NAME, SERVER, localBots, localItems, sample } from '../test/fixtures/sample'
 import {
@@ -368,7 +369,9 @@ test('Needs you items come from each bot, by Orca, and mark the traces that name
   // The status bar counts the items, not the traces.
   const snap = toSnapshot(buildModel([serverHost()], NOW), NOW)
   const bar = statusBarFor(snap, NOW)
-  assert.equal(bar.text, 'Bots: 10 need you')
+  assert.equal(bar.text, 'Bots: 10 items need you')
+  const text = (options: CrowdOptions) => statusBarFor(crowd(options), CROWD_NOW).text
+  assert.deepEqual([text({ bots: 1, items: 3 }), text({ bots: 8, items: 1 }), text({ bots: 21 })], ['Bots: 3 items need you', 'Bots: 1 item needs you · 1 stuck worker', 'Bots: 2 stuck workers'])
   assert.match(bar.tooltip, /^Bot Trace: 10 items in Needs you \(Docs Bot 3, Release Desk 2, Test Bench 2, Infra Keeper 1\)/)
 })
 

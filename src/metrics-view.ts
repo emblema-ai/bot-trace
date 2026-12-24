@@ -135,7 +135,7 @@ function answersGroup(r: Report, period: Period, folds: Folds, end: string): str
   const { all } = w.answered
   return (
     `<section class="group lead" data-metric="answers">${gaps(r, w)}` +
-    `<div class="now"><div class="waits"><b class="main${count > 0 ? ' due' : ''}">${count}</b><div><h2>waiting for you</h2>${oldestMinutes === null ? '' : `<p>the oldest for ${esc(took(oldestMinutes))}</p>`}</div></div>${end}</div>` +
+    `<div class="now"><div class="waits"><b class="main${count > 0 ? ' due' : ''}">${count}</b><div><h2>${count === 1 ? 'item' : 'items'} waiting for you</h2>${oldestMinutes === null ? '' : `<p>the oldest for ${esc(took(oldestMinutes))}</p>`}</div></div>${end}</div>` +
     `<p class="typical">Typical wait ${esc(took(all.now.medianMinutes))}</p><p class="soft">${esc(change(all.now.medianMinutes, all.before.medianMinutes, period))}</p>` +
     `${opens('metrics answers', 'By day and at night, slowest quarter', '', () => answersPart(w), folds, 'more')}</section>`
   )

@@ -159,7 +159,7 @@ test('the SVG draws badges, red rings, live dots and lines that grow with the co
   assert.equal(svg.match(/data-edge="/g)?.length, g.edges.length)
   // One red ring: Test Bench has a stuck worker.
   assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
-  assert.match(svg, /data-node="Test Bench"[^>]*aria-label="Test Bench: Build Box · 1 in Needs you · 1 stuck worker/)
+  assert.match(svg, /data-node="Test Bench"[^>]*aria-label="Test Bench: Build Box · 1 item in Needs you · 1 stuck worker/)
   // Badges: Release Desk 2, Test Bench 1, You 3.
   assert.deepEqual([...svg.matchAll(/class="badge-count"[^>]*>(\d+)</g)].map((m) => m[1]).sort(), ['1', '2', '3'])
   // App Builder has 7 live workers: five dots and "+2".
@@ -208,7 +208,7 @@ test('the marks are counted as they are drawn, and a stuck worker of an unknown 
   assert.deepEqual([marks.idle, marks.stuck], [['Release Desk'], ['Test Bench']])
   assert.equal(marks.idle.length, drawn('idle-ring'))
   assert.equal(marks.stuck.length, drawn('stuck-ring'))
-  assert.equal(marks.needsYou.length, drawn('badge') - 1, 'every badge but the one on You')
+  assert.equal(marks.needsYou, g.nodes[0].needsYou, 'the items, as on You, and not the bots that ask')
   assert.deepEqual(marks.live, [{ name: 'App Builder', workers: 7 }], 'its workers, not its five dots')
   assert.equal([...marks.macs.values()].reduce((a, b) => a + b, 0), g.nodes.length - 1)
   // Two stuck workers of one bot are one bot; one of no known bot has no ring, and counts.

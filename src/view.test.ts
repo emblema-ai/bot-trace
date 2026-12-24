@@ -43,7 +43,7 @@ function view(ui: Partial<UiState> = {}, extra: Partial<ViewInput> = {}): string
 const count = (html: string, needle: string) => html.split(needle).length - 1
 const ITEM = '<li class="card item"'
 const words = (html: string) => html.replace(/<[^>]+>/g, '').trim()
-/** The chips over the graph as text: "needs you ×6 | idle ×4 | …". */
+/** The chips over the graph as text: "needs you ×10 | idle ×4 | …". */
 const chips = (html: string) => (/<div class="chips marks">(.*?)<\/div>/.exec(html)?.[1] ?? '').split(/(?<=<\/button>|<\/span>)/).map(words).join(' | ')
 /** The one line of the legend. */
 const key = (html: string) => /<details class="legend" data-legend(?: open)?><summary>(.*?)<\/summary>/.exec(html)?.[1] ?? ''
@@ -55,8 +55,8 @@ test('the panel opens on the graph, with filters, counts, the legend and what wa
   assert.ok(html.indexOf('class="bt-graph"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
   for (const filter of ['mac', 'bot', 'window']) assert.ok(html.includes(`data-filter="${filter}"`))
   assert.match(html, /<select data-filter="mac" aria-label="Server" title="Server"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
-  // Needs you and stuck count bots, and jump to their lists: 10 items wait, from 6 bots.
-  assert.equal(chips(html), 'needs you ×6 | idle ×4 | stuck ×2 | live ×2 | moving ×2')
+  // Needs you counts the items and stuck the bots, and both jump to their lists.
+  assert.equal(chips(html), 'needs you ×10 | idle ×4 | stuck ×2 | live ×2 | moving ×2')
   assert.match(html, /<button class="chip m-waiting" data-jump="waiting" title="10 items from 6 bots in Needs you\. Go to the list">/)
   assert.match(html, /<button class="chip m-stuck" data-jump="stuck" title="2 stuck workers\. Go to the list">/)
   for (const name of ['waiting', 'stuck']) assert.equal(count(html, `data-section="${name}"`), 1)
@@ -64,6 +64,39 @@ test('the panel opens on the graph, with filters, counts, the legend and what wa
   assert.match(html, /data-bot="Docs Bot"[^>]*>Docs Bot <b>3<\/b>/)
   assert.equal(count(html, ITEM), 10)
   assert.match(html, /#41<\/span><span>Release Desk · Build Box<\/span><span class="age" title="Waiting 13m">13m<\/span><\/div><p class="item-title">Ship v2\.4\.0 of the sample app<\/p>/)
+})
+
+test('needs you counts items: its chip is the number on You, in every layout, period, server and bot', () => {
+  const show = (snapshot: Snapshot, ui: Partial<UiState> = {}) => {
+    const html = view(ui, { answer: { snapshot, refreshing: false, error: null }, now: CROWD_NOW })
+    const badges = new Map([...html.matchAll(/ data-node="([^"]*)"[^]*?<\/g>/g)].map(([group, id]) => [id, Number(/class="badge-count"[^>]*>(\d+)</.exec(group)?.[1] ?? 0)]))
+    const you = badges.get(YOU)
+    badges.delete(YOU)
+    return {
+      chip: Number(/^needs you ×(\d+) /.exec(chips(html))?.[1]),
+      you,
+      bots: [...badges.values()].reduce((sum, n) => sum + n, 0),
+      list: Number(/data-section="waiting"><div class="block-head"><h2>Waiting on you <span class="n">(\d+)</.exec(html)?.[1]),
+      cards: count(html, ITEM),
+      html
+    }
+  }
+  // One bot that asks three things: three items wait, and not one.
+  const one = show(crowd({ bots: 1, items: 3 }))
+  assert.deepEqual([one.chip, one.you], [3, 3])
+  assert.ok(one.html.includes('title="3 items from 1 bot in Needs you. Go to the list"'))
+  const snap = crowd({ bots: 12, items: 20, pairs: 14 })
+  const seen = new Set<number>()
+  for (const layout of Object.keys(LAYOUTS) as LayoutName[])
+    for (const window of ['24h', '7d'] as const)
+      for (const mac of ['all', ...snap.macs])
+        for (const bot of ['all', ...snap.bots]) {
+          const { chip, you, bots, list, cards } = show(snap, { layout, window, mac, bot })
+          const wait = snap.items.filter((i) => (mac === 'all' || i.mac === mac) && (bot === 'all' || i.bot === bot)).length
+          assert.deepEqual({ chip, you, bots, list, cards }, { chip: wait, you: wait, bots: wait, list: wait, cards: wait }, `${layout}, ${window}, ${mac}, ${bot}`)
+          seen.add(wait)
+        }
+  assert.ok(seen.has(0) && seen.has(20) && seen.size > 4, 'none, all and some of the items')
 })
 
 test('a picked bot that is idle says so; one with a live worker does not', () => {
@@ -91,7 +124,7 @@ test('the legend is one line above the graph until it is opened', () => {
   assert.match(html, /teal is Laptop, blue is Build Box/)
   assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
   assert.match(html, /<span class="key-live"><\/span><\/dt><dd>One dot is one live worker\. Live means its session is open, not that it is busy<\/dd>/)
-  assert.match(html, /The numbers after × count the bots on the graph, but live counts workers and moving pieces of work\./)
+  assert.match(html, /The numbers after × count the bots on the graph, but needs you counts items, live counts workers and moving counts pieces of work\./)
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
   // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
   const snap = fixtureList().snapshot!
@@ -120,7 +153,7 @@ test('the counts over the graph follow the filters; a zero stays, dimmed', () =>
   assert.ok(!key(desk).includes('class="bar"'))
   // Who has the ball has no marks to explain: it counts the items and workers of its lists.
   const ball = view({ tab: 'ball' })
-  assert.match(ball, /<button class="chip s-waiting" data-jump="waiting"[^>]*>10 waiting on you<\/button>/)
+  assert.match(ball, /<button class="chip s-waiting" data-jump="waiting" title="10 items from 6 bots in Needs you\. Go to the list">10 waiting on you<\/button>/)
   assert.match(ball, /<button class="chip s-stuck" data-jump="stuck"[^>]*>2 stuck<\/button>/)
   assert.ok(!ball.includes('class="chips marks"'))
 })

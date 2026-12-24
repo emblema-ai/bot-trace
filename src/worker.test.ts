@@ -124,7 +124,7 @@ test('lists the paired servers, reads this Orca and each one with read commands 
   assert.equal(bar.length, 1)
   assert.deepEqual(
     { ...(bar[0] as Record<string, unknown>), tooltip: undefined },
-    { id: 'bot-trace', icon: 'bot', text: 'Bots: 10 need you', tone: 'warning', tooltip: undefined }
+    { id: 'bot-trace', icon: 'bot', text: 'Bots: 10 items need you', tone: 'warning', tooltip: undefined }
   )
   assert.equal(w.posts.length, 1)
   assert.equal(w.posts[0].event, 'trace.updated')
@@ -323,7 +323,7 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   // items at 13, 16 and 19.
   assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'inbox 200': 18, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 44 })
   const bar = w.host.callsOf('statusBar.update').at(-1) as { text: string }
-  assert.equal(bar.text, 'Bots: 10 need you')
+  assert.equal(bar.text, 'Bots: 10 items need you')
   // The stored stats count the same calls.
   const stored = w.host.data().storage[main.STATS_KEY] as { calls: Record<string, number>; passes: Record<string, number> }
   assert.equal(stored.passes.full, 2)

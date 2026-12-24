@@ -157,14 +157,15 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
 
 /**
  * The bots that carry each mark, by name, and how many are drawn in each Orca's colour. `live` has
- * the number of dots of each bot too, as a bot has one for each live worker.
+ * the number of dots of each bot too, as a bot has one for each live worker. `needsYou` is the
+ * number on You: all the items, as a bot can have many.
  */
-export type Marks = { needsYou: string[]; idle: string[]; stuck: string[]; live: { name: string; workers: number }[]; macs: Map<string, number> }
+export type Marks = { needsYou: number; idle: string[]; stuck: string[]; live: { name: string; workers: number }[]; macs: Map<string, number> }
 
 /**
- * The bots on the graph by the marks they carry, so the counts always agree with the picture. A
- * bot with a stuck worker has the red ring only. A stuck worker of an unknown bot has no ring at
- * all, and counts by itself: the count is never zero while the list of stuck workers is not empty.
+ * What the marks on the graph add up to, so the counts always agree with the picture. A bot with a
+ * stuck worker has the red ring only. A stuck worker of an unknown bot has no ring at all, and
+ * counts by itself: the count is never zero while the list of stuck workers is not empty.
  */
 export function graphMarks(g: Graph): Marks {
   const bots = g.nodes.filter((n) => n.kind === 'bot')
@@ -172,7 +173,7 @@ export function graphMarks(g: Graph): Marks {
   const macs = new Map<string, number>()
   for (const n of bots) if (n.mac) macs.set(n.mac, (macs.get(n.mac) ?? 0) + 1)
   return {
-    needsYou: names((n) => n.needsYou > 0),
+    needsYou: g.items.length,
     idle: names((n) => n.idle && n.stuck === 0),
     stuck: [...new Set(g.stuck.map((s) => s.bot ?? s.laneLabel))],
     live: bots.filter((n) => n.live.length > 0).map((n) => ({ name: n.label, workers: n.live.length })),
@@ -375,7 +376,7 @@ export function nodeTitle(n: GraphNode, period: string): string {
   if (n.kind === 'you') return `You: ${plural(n.needsYou, 'item')} in Needs you`
   const parts = [
     n.mac ?? 'server unknown',
-    `${n.needsYou} in Needs you`,
+    `${plural(n.needsYou, 'item')} in Needs you`,
     plural(n.stuck, 'stuck worker'),
     plural(n.live.length, 'live worker'),
     ...(n.idle ? ['idle until you answer'] : []),

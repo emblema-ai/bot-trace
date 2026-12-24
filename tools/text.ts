@@ -104,7 +104,7 @@ export function renderText(r: Report): string {
       line(`  ${name.startsWith(' ') ? '  ' : ''}  the period before: ${waited(t.before)}`)
     }
     line(`  Not counted above: a bot ended it ${pair(w.endedByBot)}, you ended it without an answer ${pair(w.endedByOwnerWithoutAnswer)}${w.endedByOrca.now + w.endedByOrca.before > 0 ? `, Orca ended it ${pair(w.endedByOrca)}` : ''}, asked then and still open ${pair(w.stillOpen)}`)
-    line(`  Open now: ${w.openNow.count}${w.openNow.oldestMinutes === null ? '' : `, the oldest for ${span(w.openNow.oldestMinutes)}`}`)
+    line(`  Open now: ${plural(w.openNow.count, 'item')}${w.openNow.oldestMinutes === null ? '' : `, the oldest for ${span(w.openNow.oldestMinutes)}`}`)
     for (const o of w.openNow.items.slice(0, TOP)) line(`    ${span(o.waitingMinutes)}: ${o.bot}, item ${o.item} on ${o.server}, ${clip(o.title, 70)}`)
     if (w.openNow.items.length > TOP) line(`    and ${w.openNow.items.length - TOP} more`)
   }

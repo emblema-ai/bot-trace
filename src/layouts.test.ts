@@ -57,7 +57,7 @@ test('in every layout a bot keeps its server colour, its live dots, its badge an
         assert.equal(html.includes('class="stuck-ring"'), n.stuck > 0, where)
         assert.equal(html.includes('class="idle-ring"'), n.idle && n.stuck === 0, where)
       }
-      assert.ok(marks.needsYou.length > 0 && marks.stuck.length > 0 && marks.live.length > 0)
+      assert.ok(marks.needsYou > 0 && marks.stuck.length > 0 && marks.live.length > 0)
     }
   }
 })
