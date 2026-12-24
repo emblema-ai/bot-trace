@@ -2,6 +2,7 @@
 // swimlane, and the Stuck and Waiting on you lists. The panel script only puts this on the page.
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
+import { CROWD_NOW, crowd } from '../test/crowd'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
 import { YOU, buildGraph, edgeId } from './graph'
 import { LAYOUTS, type LayoutName } from './layouts'
@@ -487,8 +488,8 @@ test('the picked layout is remembered, and one it does not know falls back to Gr
 })
 
 test('a layout changes the picture and what Explain says of it, and nothing else on the page', () => {
-  const place = /<h3>On the graph<\/h3><p>[^<]*<\/p>/
-  const rest = (html: string) => html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, '<h3>On the graph</h3>')
+  const place = /<div class="legend-body">[^]*?<\/div><\/details>/
+  const rest = (html: string) => html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, '')
   const svg = (html: string) => /<svg [^>]*class="bt-graph[^]*?<\/svg>/.exec(html)![0]
   const seen = new Set<string | undefined>()
   for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
@@ -500,6 +501,26 @@ test('a layout changes the picture and what Explain says of it, and nothing else
   }
   // Every layout has a picture and an explanation of its own.
   assert.equal(seen.size, 2 * Object.keys(LAYOUTS).length)
+})
+
+test('Explain has the marks of the layout that shows, and no others', () => {
+  // A mark in Explain, and what it stands for in the picture.
+  const marks: [string, RegExp][] = [
+    ['<svg class="key-line bright', /class="edge-tip"/],
+    ['<svg class="key-line needs-you', /class="edge needs-you( near)?"/],
+    ['class="key-pull"', /class="edge needs-you pull/],
+    ['class="key-age"', /class="ask-age"/],
+    ['class="key-wait idle"', /class="wait-box"/],
+    ['class="key-cell bright"', /<circle class="cell-dot"/],
+    ['class="key-cell square"', /<rect class="cell-dot"/]
+  ]
+  const snap = crowd({ bots: 25, items: 20, pairs: 50 })
+  for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
+    const page = view({ layout, explain: true }, { answer: { snapshot: snap, refreshing: false, error: null }, now: CROWD_NOW })
+    const [, key, picture] = /<div class="legend-body">([^]*?)<\/details>[^]*?(<svg [^>]*class="bt-graph[^]*?<\/svg>)/.exec(page)!
+    for (const [mark, drawn] of marks) assert.equal(key.includes(mark), drawn.test(picture), `${mark} in ${layout}`)
+    for (const mark of ['key-badge', 'key-ring', 'key-live', 'key-ring idle', 'key-dot mac-0']) assert.ok(key.includes(`class="${mark}"`), `${mark} in ${layout}`)
+  }
 })
 
 test('a trace that names items gets an Open item button for each', () => {

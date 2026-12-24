@@ -4,8 +4,8 @@
 import { buildGraph, edgeId, findEdge, graphMarks, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
-import { LAYOUTS, drawLayout, isLayout, type LayoutName } from './layouts'
-import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
+import { LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutName } from './layouts'
+import { STUCK_LABEL, WINDOWS, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
 import { attr, chatButton, esc, foldButton, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
@@ -130,9 +130,12 @@ export type ViewInput = {
   /** Analyze it: how far the user is with it, and the numbers that would go along. */
   analyze?: AnalyzeState
   analysis?: AnalysisData | null
-  /** Which hours were night; this computer's own time zone when left out. */
+  /** For the hours of the Timeline and of the night; this computer's own time zone when left out. */
   timeZone?: string
 }
+
+/** This computer's own time zone. */
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 export const PERIOD_LABEL: Record<Window, string> = { '24h': 'the last 24 hours', '7d': 'the last 7 days' }
 const TYPE_LABEL: Record<string, string> = {
@@ -221,20 +224,57 @@ function macLine(snap: Snapshot, graph: Graph): string {
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
   graph: '',
-  circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.'
+  circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.',
+  lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
+  closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
+  timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
+  threads: 'A row for each bot, and an upright line of its own for each two that wrote to each other, the newest next to the names. Those that need you are at the top, the longest wait first.',
+  hubs: 'A row for each bot, and a column with all the mail of each of the busiest ones. Those that need you are at the top, the longest wait first.'
+}
+
+/** What the marks between two bots mean in a layout, and those of what waits on you. */
+function lineKey(period: string, layout: LayoutName): [string, string][] {
+  const line = (cls: string, both = false) =>
+    `<svg class="key-line ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M${both ? 8 : 1} 5h${both ? 14 : 21}"/><path class="tip" d="M21 1l8 4-8 4z${both ? 'M9 1L1 5l8 4z' : ''}"/></svg>`
+  const cell = (cls: string) => `<span class="key-cell ${cls}"></span>`
+  const mail = `Handoffs and questions between two bots in ${period}`
+  const levels = (mark: (cls: string) => string, one = 'the last one'): [string, string][] => [
+    [mark('bright'), `Bright: ${one} is at most 1 hour old, or a question still has no answer`],
+    [mark('medium'), `Medium: ${one} is at most 6 hours old`],
+    [mark('faint'), 'Faint: older than that']
+  ]
+  const asks: [string, string] = ['<span class="key-age">4h</span>', 'The item that waits on you longest, and for how long. +2 means two more items of this bot']
+  switch (layout) {
+    case 'closer':
+      return [
+        [line('bright', true), `${mail}. Thicker means more, and an arrowhead points at each bot that got one. Only those of the last hour, or with a question that has no answer, show at first; point at a bot, or click it, for all of its lines`],
+        ['<span class="key-pull"></span>', 'Items a bot put in Needs you. Thicker means more']
+      ]
+    case 'timeline':
+      return [
+        [line('bright'), 'One handoff or question, at the time it was sent. The arrowhead points at the bot that got it'],
+        ...levels(line, 'it'),
+        ['<span class="key-wait idle"></span>', 'What an idle bot asks, from when it began to wait until now. < means it began before that. +2 means two more items, and a small mark shows when each began'],
+        ['<span class="key-wait"></span>', 'The same for a bot that still has something running']
+      ]
+    case 'threads':
+      return [[line('bright', true), `${mail}. Thicker means more. An arrowhead points at each bot that got one, and a dot is at a bot that only wrote`], ...levels(line), asks]
+    case 'hubs':
+      return [[cell('bright'), `${mail}, the one of the row and the one of the column. Bigger means more`], [cell('square'), 'The same with a bot that has no column. +2 means two more of them'], ...levels(cell), asks]
+    default:
+      return [
+        [line('bright', true), `${mail}. Thicker means more, and an arrowhead points at each bot that got one`],
+        ...levels(line),
+        layout === 'lines' ? asks : [line('needs-you'), 'Items a bot put in Needs you']
+      ]
+  }
 }
 
 /** The graph's symbols, one row each. */
 function graphKey(snap: Snapshot, period: string, layout: LayoutName): string {
-  const line = (cls: string, both = false) =>
-    `<svg class="key-line ${cls}" width="30" height="10" aria-hidden="true"><path class="line" d="M${both ? 8 : 1} 5h${both ? 14 : 21}"/><path class="tip" d="M21 1l8 4-8 4z${both ? 'M9 1L1 5l8 4z' : ''}"/></svg>`
   const macs = colouredMacs(snap)
   const rows: [string, string][] = [
-    [line('bright', true), `Handoffs and questions between two bots in ${period}. Thicker means more, and an arrowhead points at each bot that got one`],
-    [line('bright'), 'Bright: the last one is at most 1 hour old, or a question still has no answer'],
-    [line('medium'), 'Medium: the last one is at most 6 hours old'],
-    [line('faint'), 'Faint: older than that'],
-    [line('needs-you'), 'Items a bot put in Needs you'],
+    ...lineKey(period, layout),
     ['<span class="key-badge">3</span>', 'How many items wait on you'],
     ['<span class="key-ring"></span>', 'A worker of this bot is stuck'],
     ['<span class="key-live"></span>', 'One dot is one live worker. Live means its session is open, not that it is busy'],
@@ -253,12 +293,13 @@ function graphKey(snap: Snapshot, period: string, layout: LayoutName): string {
  */
 export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; period: string; layout?: LayoutName } | null = null): string {
   const line = on ? macLine(on.snap, on.graph) : '<span>What the states mean</span>'
+  const [lines, aLine] = on?.layout === 'hubs' ? ['circles and squares', 'a circle or square'] : ['lines', 'a line']
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
     (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? 'graph')}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? '<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots. Double click a bot to open its chat.</p>' : '') +
+    (on ? `<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
     '</div></details>'
   )
 }
@@ -614,10 +655,10 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   )
 }
 
-function renderGraphTab(snap: Snapshot, graph: Graph, ui: UiState, now: number, width: number): string {
+function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone = HERE }: ViewInput): string {
   const f = filtersOf(ui)
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
-  const svg = drawLayout(ui.layout, graph, { width, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now) })
+  const svg = drawLayout(ui.layout, graph, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now) })
   const pick = selectionPanel(graph, snap, { ...ui, selection }, now)
   return (
     renderLegend(ui.explain, { snap, graph, period: PERIOD_LABEL[ui.window], layout: ui.layout }) +
@@ -763,9 +804,8 @@ export function renderApp(input: ViewInput): string {
   try {
     if (input.ui.tab === 'metrics' && !input.ui.trace) {
       const state = input.metrics ?? NO_METRICS
-      const timeZone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
       const filters = filtersOf(input.ui)
-      const { analyze: a = NO_ANALYSIS, analysis, folds = new Set<string>() } = input
+      const { analyze: a = NO_ANALYSIS, analysis, folds = new Set<string>(), timeZone = HERE } = input
       const analyze = { button: analyzeButton(a), preview: state.data && analysis ? analyzePreview(a, analysis, analyzedPart(state.data, filters), folds.has(DATA_FOLD)) : '' }
       return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, analyze })}</main></div>`
     }
@@ -774,7 +814,7 @@ export function renderApp(input: ViewInput): string {
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
-    else body = graph ? renderGraphTab(snap, graph, v.ui, v.now, v.width) : renderBallTab(snap, v.ui, v.now)
+    else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
     return `<div class="bt">${head}<main>${body}</main></div>`
   } finally {
     current = NO_OPENS
@@ -1009,4 +1049,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
-${METRICS_CSS}${ANALYZE_CSS}`
+${LAYOUT_CSS}${METRICS_CSS}${ANALYZE_CSS}`

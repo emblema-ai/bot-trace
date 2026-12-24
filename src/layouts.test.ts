@@ -10,7 +10,7 @@ const NAMES = Object.keys(LAYOUTS) as LayoutName[]
 const ALL7 = { mac: 'all', bot: 'all', window: '7d' } as const
 const graphOf = (snap: Snapshot): Graph => buildGraph(snap, ALL7, NOW)
 const draw = (name: LayoutName, snap: Snapshot, width = 456, extra: Partial<LayoutInput> = {}) =>
-  drawLayout(name, graphOf(snap), { width, macs: snap.macs, period: 'the last 7 days', ring: () => newRing(snap, NOW), ...extra })
+  drawLayout(name, graphOf(snap), { width, macs: snap.macs, period: 'the last 7 days', length: 7 * 24 * 60 * 60_000, timeZone: 'UTC', ring: () => newRing(snap, NOW), ...extra })
 const count = (html: string, needle: string) => html.split(needle).length - 1
 /** The group of each bot, by its name. */
 const groups = (svg: string) => new Map([...svg.matchAll(/<g class="(node[^"]*)" data-node="([^"]*)"[^]*?<\/g>/g)].map((m) => [m[2], { cls: m[1], html: m[0] }]))
@@ -24,8 +24,13 @@ test('every layout shows every bot, every line and You once, at any width', () =
         const svg = draw(name, snap, width)
         const where = `${name}, ${bots} bots at ${width}`
         for (const n of g.nodes) assert.equal(count(svg, ` data-node="${n.id}"`), 1, `${n.id}: ${where}`)
-        for (const e of g.edges) assert.equal(count(svg, ` data-edge="${e.id}" data-from="${e.from}" data-to="${e.to}"`), 1, `${e.id}: ${where}`)
-        assert.match(svg, /^<svg [^>]*class="bt-graph"/)
+        for (const e of g.edges) {
+          // A pair can show in the rows of both its bots; only the first of the two is a button.
+          const drawn = [...svg.matchAll(new RegExp(` data-edge="${e.id}" data-from="${e.from}" data-to="${e.to}" ([^>]*)>`, 'g'))].map((m) => m[1])
+          assert.equal(drawn.filter((rest) => rest.includes('role="button"')).length, 1, `${e.id}: ${where}`)
+          assert.ok(drawn.length === 1 || (name === 'hubs' && drawn.length === 2 && drawn.some((rest) => rest.includes('aria-hidden="true"'))), `${e.id}: ${where}`)
+        }
+        assert.match(svg, /^<svg [^>]*class="bt-graph[ "]/)
         assert.ok(Number(/ width="(\d+)"/.exec(svg)?.[1]) <= width, `no wider than the panel: ${where}`)
         assert.ok(!/NaN|Infinity|undefined/.test(svg), where)
       }
@@ -63,7 +68,7 @@ test('what is picked stands out in every layout, and each bot and line says what
   const line = g.edges.find((e) => e.kind === 'mail')!
   for (const name of NAMES) {
     const bot = draw(name, snap, 456, { selection: { kind: 'node', id: line.from } })
-    assert.match(bot, /^<svg [^>]*class="bt-graph focus"/, name)
+    assert.match(bot, /^<svg [^>]*class="bt-graph[^"]* focus"/, name)
     assert.ok(groups(bot).get(line.from)!.cls.includes('near selected'), name)
     const pair = draw(name, snap, 456, { selection: { kind: 'edge', id: line.id } })
     assert.deepEqual([...groups(pair)].filter(([, n]) => n.cls.includes('near')).map(([id]) => id).sort(), [line.from, line.to].sort(), name)

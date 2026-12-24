@@ -85,7 +85,7 @@ function render(): void {
   late = typing()
   if (late) return
   width = pageWidth()
-  if (ui.layout === 'circle' && answer?.snapshot) {
+  if (ui.layout !== 'graph' && answer?.snapshot) {
     const ring = keepRing(answer.snapshot, ui.ring, Date.now())
     if (ring !== ui.ring) {
       ui = { ...ui, ring }
