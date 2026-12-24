@@ -414,10 +414,10 @@ export function penFor(g: Graph, opts: DrawOptions): Pen {
   return { g, sel, near: standsOut(g, sel), macs: opts.macs ?? [], period: opts.period ?? 'the period' }
 }
 
-/** The `<svg>` round a drawing. While something stands out it has the class `focus`. */
-export function svgOf(pen: Pen, width: number, height: number, inner: string): string {
+/** The `<svg>` round a drawing, of the layout `name`. While something stands out it has the class `focus`. */
+export function svgOf(pen: Pen, width: number, height: number, inner: string, name = ''): string {
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph${pen.near ? ' focus' : ''}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Bots and the mail between them">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph${name && ` ${name}`}${pen.near ? ' focus' : ''}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Bots and the mail between them">` +
     `${inner}</svg>`
   )
 }
@@ -430,26 +430,30 @@ export function inLayers(pen: Pen): GraphEdge[] {
 
 /**
  * What stands for a line in any layout: the panel finds it by `data-edge` (the id, escaped) for a
- * click, and by `data-from` and `data-to`, its bots, when it lights the lines of a bot.
+ * click, and by `data-from` and `data-to`, its bots, when it lights the lines of a bot. `as` is a
+ * class of the layout's own. A `twin` stands for a line that is drawn before: the keyboard and
+ * screen readers get only the first.
  */
-export function edgeGroup(pen: Pen, e: GraphEdge, inner: string): string {
-  const cls = ['edge', e.kind === 'mail' ? e.level : 'needs-you', pen.near?.edges.has(e.id) ? 'near' : ''].filter(Boolean).join(' ')
+export function edgeGroup(pen: Pen, e: GraphEdge, inner: string, { as = '', twin = '' }: { as?: string; twin?: string } = {}): string {
+  const cls = ['edge', e.kind === 'mail' ? e.level : 'needs-you', as, pen.near?.edges.has(e.id) ? 'near' : ''].filter(Boolean).join(' ')
   const title = esc(edgeTitle(e, pen.period, pen.g.now))
   return (
-    `<g class="${cls}" data-edge="${esc(e.id)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" tabindex="0" role="button" aria-label="${title}">` +
+    `<g class="${cls}" data-edge="${esc(e.id)}" data-from="${esc(e.from)}" data-to="${esc(e.to)}" ${twin ? `data-twin="${esc(twin)}" tabindex="-1" aria-hidden="true"` : `tabindex="0" role="button" aria-label="${title}"`}>` +
     `<title>${title}</title>${inner}</g>`
   )
 }
 
+/** Nothing to say of it now: no mail in the period, nothing that waits, and no worker. */
+export const isQuiet = (n: GraphNode) => n.kind === 'bot' && n.traffic === 0 && n.needsYou === 0 && n.stuck === 0 && n.live.length === 0
+
 /** What stands for a bot, or for You, in any layout: `data-node` has the id, escaped. */
 export function nodeGroup(pen: Pen, n: GraphNode, inner: string): string {
   const index = n.mac ? pen.macs.indexOf(n.mac) : -1
-  const quiet = n.kind === 'bot' && n.traffic === 0 && n.needsYou === 0 && n.stuck === 0 && n.live.length === 0
   const cls = [
     'node',
     n.kind === 'you' ? 'you' : `mac-${index >= 0 && index < HOST_COLORS ? index : HOST_COLORS}`,
     n.outside ? 'outside' : '',
-    quiet ? 'quiet' : '',
+    isQuiet(n) ? 'quiet' : '',
     pen.near?.nodes.has(n.id) ? 'near' : '',
     pen.sel?.kind === 'node' && pen.sel.id === n.id ? 'selected' : ''
   ]
@@ -469,7 +473,7 @@ export function nodeDot(n: GraphNode, p: Dot): string {
 }
 
 /** How many live workers show as a dot each; the rest is a number. */
-const MAX_DOTS = 5
+export const MAX_DOTS = 5
 
 /** A bot's live workers, a small dot each under its own dot, and its items in Needs you on it. */
 export function nodeMarks(n: GraphNode, p: Dot): string {
@@ -489,6 +493,7 @@ export function nodeMarks(n: GraphNode, p: Dot): string {
 }
 
 export type Box = { left: number; top: number; right: number; bottom: number }
+export const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 
 /** The room a bot's dot, ring and marks take, for what must not lie on them. */
 export function markBoxes(n: GraphNode, p: Dot): Box[] {
@@ -503,6 +508,28 @@ export function markBoxes(n: GraphNode, p: Dot): Box[] {
     boxes.push({ left: x - half, top: p.y, right: x + half + more, bottom: p.y + p.r + 10 })
   }
   return boxes
+}
+
+/**
+ * Where the number of each line goes: in its middle, or further along it where another number or a
+ * bot is in the way. The bright and busy lines choose first. `along` gives the points of a line, from
+ * 0 to 1.
+ */
+export function placeNumbers(edges: readonly GraphEdge[], along: (e: GraphEdge) => ((t: number) => { x: number; y: number }) | null, taken: readonly Box[]): Map<string, { x: number; y: number }> {
+  const boxes = [...taken]
+  const out = new Map<string, { x: number; y: number }>()
+  const rank = { bright: 0, medium: 1, faint: 2 }
+  for (const e of [...edges].sort((a, b) => rank[a.level] - rank[b.level] || b.count - a.count)) {
+    const line = along(e)
+    if (!line || e.count < 2) continue
+    const half = 3 + 3 * String(e.count).length
+    const boxAt = (p: { x: number; y: number }): Box => ({ left: p.x - half, right: p.x + half, top: p.y - 6, bottom: p.y + 6 })
+    const places = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.2, 0.8].map(line)
+    const place = places.find((p) => !boxes.some((b) => overlap(b, boxAt(p)))) ?? places[0]
+    boxes.push(boxAt(place))
+    out.set(e.id, place)
+  }
+  return out
 }
 
 /** The label, and one target for it and the dot, so that pointing does not stop in the gap between. */
@@ -527,6 +554,18 @@ function nodeLabel(n: GraphNode, p: Placed): { hit: string; text: string } {
   }
 }
 
+/** A line between two bots as it is drawn: the line, its arrowheads and its number. */
+export function lineGroup(pen: Pen, e: GraphEdge, geo: Line, stroke: number): string {
+  return edgeGroup(
+    pen,
+    e,
+    `<path class="edge-line" d="${geo.d}" stroke-width="${stroke}"/>` +
+      geo.tips.map((d) => `<path class="edge-tip" d="${d}"/>`).join('') +
+      `<path class="edge-hit" d="${geo.d}" stroke-width="${Math.max(12, stroke + 8)}"/>` +
+      (e.count > 1 && e.kind === 'mail' ? `<text class="edge-count" x="${geo.mx}" y="${geo.my}" dy="-3">${e.count}</text>` : '')
+  )
+}
+
 /**
  * The graph as one `<svg>` element, for the layouts with a dot for each bot and lines between them.
  * Colours and levels come from the panel's CSS classes, which use Orca's theme variables.
@@ -541,14 +580,7 @@ export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): stri
     // Items already show as the badge: their dashed lines stay thin so bot-to-bot mail stands out.
     const stroke = mail ? n1(strokeFor(e.count) * layout.thickness) : 1.4
     const geo = layout.line(e, a, b, mail ? e.ways.map((w) => w.to) : [e.to], n1(6 + stroke * 1.5))
-    return edgeGroup(
-      pen,
-      e,
-      `<path class="edge-line" d="${geo.d}" stroke-width="${stroke}"/>` +
-        geo.tips.map((d) => `<path class="edge-tip" d="${d}"/>`).join('') +
-        `<path class="edge-hit" d="${geo.d}" stroke-width="${Math.max(12, stroke + 8)}"/>` +
-        (e.count > 1 && mail ? `<text class="edge-count" x="${geo.mx}" y="${geo.my}" dy="-3">${e.count}</text>` : '')
-    )
+    return lineGroup(pen, e, geo, stroke)
   })
   const nodes = g.nodes.map((n) => {
     const p = layout.nodes.get(n.id)

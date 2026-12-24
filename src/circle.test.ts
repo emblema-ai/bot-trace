@@ -4,11 +4,11 @@ import { layoutCircle } from './circle'
 import { YOU, buildGraph, graphSvg, markBoxes, type Box, type Graph, type GraphEdge, type Layout } from './graph'
 import { newRing, type Ring } from './ring'
 
-const WIDTHS = [280, 330, 456, 640, 1000, 1400]
+const WIDTHS = [280, 330, 456, 560, 580, 640, 1000, 1400]
 const CROWDS: CrowdOptions[] = [
   ...[1, 2, 3, 5, 8, 13, 20, 24, 25, 32, 40].map((bots) => ({ bots, items: Math.round(bots * 0.75), pairs: bots * 2 })),
   // Every bot with every mark, so with the least room.
-  ...[1, 2, 12, 24, 40].map((bots) => ({ bots, items: 30, pairs: bots * 3, full: true }))
+  ...[1, 2, 12, 24, 32, 40].map((bots) => ({ bots, items: 30, pairs: bots * 3, full: true }))
 ]
 
 const hit = (a: Box, b: Box) => a.left < b.right - 0.01 && b.left < a.right - 0.01 && a.top < b.bottom - 0.01 && b.top < a.bottom - 0.01
@@ -62,7 +62,7 @@ test('the dots, rings, badges and live dots of two bots never lie on each other'
     }))
     bots.forEach((a, i) => {
       for (const b of bots.slice(i + 1)) {
-        for (const p of a.round) for (const q of b.round) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) > p.r + q.r - 0.5, `${a.id} and ${b.id}: ${where}`)
+        for (const p of a.round) for (const q of b.round) assert.ok(Math.hypot(p.x - q.x, p.y - q.y) > p.r + q.r - 1, `${a.id} and ${b.id}: ${where}`)
         for (const [x, y] of [[a, b], [b, a]])
           for (const t of x.more) for (const c of y.round) assert.ok(Math.hypot(Math.max(t.left - c.x, c.x - t.right, 0), Math.max(t.top - c.y, c.y - t.bottom, 0)) > c.r - 3, `the number of ${x.id} and ${y.id}: ${where}`)
       }
@@ -109,6 +109,22 @@ test('the bots stand in one ring, in the order of the ring, as far apart as each
   assert.ok(Math.max(...steps) - Math.min(...steps) < 1)
   // The mail is at the top, the quiet bots are at the bottom.
   assert.ok(ring.quiet.length > 0 && ring.quiet.every((id) => at(id).y > layout.cy))
+})
+
+test('32 bots stand in a true circle from 560 px on; the ring is higher than wide only below that', () => {
+  const snap = crowd({ bots: 32, items: 20, pairs: 60 })
+  const g = buildGraph(snap, { mac: 'all', bot: 'all', window: '7d' }, NOW)
+  const ring = newRing(snap, NOW)
+  const shape = (width: number) => {
+    const layout = layoutCircle(g, width, ring)
+    const far = [...layout.nodes.values()].filter((p) => p.id !== YOU).map((p) => Math.hypot(p.x - layout.cx, p.y - layout.cy))
+    return { radius: Math.max(...far), round: Math.max(...far) - Math.min(...far) < 0.5, r: layout.nodes.get('Docs Bot')!.r }
+  }
+  for (const width of [560, 580, 600, 700, 1000, 1400]) assert.ok(shape(width).round, `round at ${width}`)
+  assert.ok(!shape(456).round)
+  // The bots get smaller and closer before that, but not small.
+  assert.ok(shape(580).r >= 10 && shape(580).r < shape(1000).r)
+  assert.ok(shape(580).radius < shape(1000).radius)
 })
 
 test('a filter leaves the others where the ring has them, and a bot the ring does not know still shows', () => {

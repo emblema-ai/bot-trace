@@ -181,3 +181,10 @@ export function normalizeRing(value: unknown): Ring | null {
   const all = [...v.talk, ...v.quiet]
   return new Set(all).size === all.length ? { talk: v.talk, quiet: v.quiet, at: v.at } : null
 }
+
+/** The bots in the order of the ring: those with mail, then the quiet ones. One the ring does not
+ * know comes last, never missing. */
+export function inRing<N extends { id: string }>(bots: readonly N[], ring: Ring): N[] {
+  const place = new Map([...ring.talk, ...ring.quiet].map((name, i) => [name, i]))
+  return [...bots].sort((a, b) => (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity) || 0)
+}
