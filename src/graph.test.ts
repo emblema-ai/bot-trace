@@ -76,7 +76,7 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
     'Cleanup Crew', 'Usage Analyst', 'Survey Builder', 'Bridge Bot',
     'Performance Coach', 'Design Desk', 'Inbox Sorter'
   ]
-  const botHomes = names.map((name, i) => ({ name, mac: i >= 16 ? 'Laptop' : 'Build Box' }))
+  const botHomes = names.map((name, i) => ({ name, mac: i >= 16 ? 'Laptop' : 'Build Box', id: null }))
   const links: BotLink[] = []
   const pairs: [string, string, number][] = [
     ['App Builder', 'Bridge Bot', 9], ['Bridge Bot', 'App Builder', 8], ['Desk Keeper', 'Release Desk', 5],
@@ -343,7 +343,7 @@ test('brighter lines are drawn over fainter ones, whatever their count', () => {
 test('names are escaped and long ones break onto two lines', () => {
   const { snap: s, now } = bigSnapshot()
   const evil = '<img src=x onerror="alert(1)"> & co'
-  s.botHomes.push({ name: evil, mac: 'Build Box' })
+  s.botHomes.push({ name: evil, mac: 'Build Box', id: null })
   s.links.push({ key: 'x', at: now - 1000, type: 'handoff', from: evil, to: 'Release Desk', mac: 'Build Box', subject: 's', traceId: 't', open: false })
   const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
   const svg = graphSvg(g, layoutGraph(g, 380, s.macs), { macs: s.macs })

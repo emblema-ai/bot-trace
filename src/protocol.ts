@@ -38,6 +38,9 @@ declare module 'orca' {
      * item's key (`<mac>:<number>`): the worker finds the item and its bot itself, so nothing else
      * can be asked for. */
     'item.open': { input: { key: string }; output: ItemOpenAnswer }
+    /** Has Orca show a bot and its Home chat, by the bot's name and server, on the user's press: the
+     * worker finds the id itself, among the bots it read. */
+    'bot.open': { input: BotName; output: OpenBotAnswer }
     /** Who can get the numbers: a new chat, or a bot. A read, when the user opens Analyze it. */
     'analyze.targets': { output: SendTargets }
     /** The Home Chat of the bot the user picked, and whether it is busy. A read. */

@@ -7,7 +7,7 @@ import type { AnalysisData } from './analyze'
 import { STUCK_LABEL, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
-import { attr, esc, foldButton, icon, openButton, plural, span, type OpenState } from './parts'
+import { attr, chatButton, esc, foldButton, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
 import type { ListAnswer } from './protocol'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
@@ -72,15 +72,16 @@ export function normalizeUi(value: unknown): UiState {
 }
 
 /**
- * What the lists need besides their rows: the items by key and what each press of Open item did,
- * and the cards folded open (by `foldKey`).
+ * What the lists need besides their rows: the items by key, the bots by name, what each press of
+ * Open item and Open chat did, and the cards folded open (by `foldKey`).
  */
 export type OpenContext = {
   items: ReadonlyMap<string, NeedsYouItem>
+  bots: ReadonlyMap<string, OpenableBot>
   states: Readonly<Record<string, OpenState>>
   folds: ReadonlySet<string>
 }
-const NO_OPENS: OpenContext = { items: new Map(), states: {}, folds: new Set() }
+const NO_OPENS: OpenContext = { items: new Map(), bots: new Map(), states: {}, folds: new Set() }
 
 /** Set by `renderApp` for the lists it draws; tests may pass a context to each list instead. */
 let current: OpenContext = NO_OPENS
@@ -90,7 +91,12 @@ export function openContext(
   states: Readonly<Record<string, OpenState>> = {},
   folds: ReadonlySet<string> = new Set()
 ): OpenContext {
-  return { items: new Map((snap?.items ?? []).map((i) => [i.key, i])), states, folds }
+  return {
+    items: new Map((snap?.items ?? []).map((i) => [i.key, i])),
+    bots: new Map((snap?.botHomes ?? []).map((b) => [b.name, { bot: b.name, server: b.mac, id: b.id }])),
+    states,
+    folds
+  }
 }
 
 export type ViewInput = {
@@ -105,7 +111,7 @@ export type ViewInput = {
   width: number
   /** How many more events to show above the newest page of the open trace. */
   earlier?: number
-  /** What Open item did for each item pressed. */
+  /** What each Open item and Open chat pressed did. */
   opens?: Readonly<Record<string, OpenState>>
   /** The cards folded open, by `foldKey`. */
   folds?: ReadonlySet<string>
@@ -235,7 +241,7 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
     (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? '<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots.</p>' : '') +
+    (on ? '<p class="muted">The numbers after × count the bots on the graph, but live counts workers and moving pieces of work. Point at a bot to see only its lines. Click a bot for its items, workers and traces, or a line for the messages between two bots. Double click a bot to open its chat.</p>' : '') +
     '</div></details>'
   )
 }
@@ -332,6 +338,21 @@ function fold(key: string, label: string, html: string, trace: string | undefine
   return (buttons ? `<div class="card-tools">${buttons}</div>` : '') + (open ? `<div class="card-more">${html}</div>` : '')
 }
 
+/** The buttons at the foot of a card, side by side, and what their last press did above them. */
+function cardFeet(buttons: readonly ({ button: string; note: string } | null)[]): { note: string; feet: string } {
+  const some = buttons.filter((b) => b !== null)
+  return {
+    note: some.map((b) => (b.note ? `<p class="card-note">${b.note}</p>` : '')).join(''),
+    feet: some.length > 0 ? `<div class="card-feet">${some.map((b) => b.button).join('')}</div>` : ''
+  }
+}
+
+/** Open chat of a bot named in the head of the details, under one key wherever it is picked. */
+function headChat(bot: string, label = 'Open chat', ctx: OpenContext = current): { button: string; note: string } | null {
+  const of = ctx.bots.get(bot)
+  return of ? chatButton(of, `chat of ${bot}`, ctx.states, label, 'inline') : null
+}
+
 export function renderStuckList(rows: readonly StuckItem[], now: number, ctx: OpenContext = current): string {
   if (rows.length === 0) return '<p class="muted">No worker is stuck.</p>'
   return (
@@ -342,6 +363,8 @@ export function renderStuckList(rows: readonly StuckItem[], now: number, ctx: Op
         // A stopped worker's reason only spells out the label; every other one says what to act on.
         const spelledOut = s.kind === 'stopped'
         const details = (spelledOut ? `<p>${esc(s.reason)}</p>` : '') + `<p class="meta">${esc(`${s.laneLabel} · since ${hhmm(s.since, now)} UTC`)}</p>`
+        const of = s.bot ? ctx.bots.get(s.bot) : undefined
+        const { note, feet } = cardFeet([of ? chatButton(of, `chat ${foldKey(s)}`, ctx.states, 'Open chat', 'foot') : null])
         return (
           '<li class="card stuck-item"><div class="card-in">' +
           `<div class="card-meta"><span>${esc([s.bot ?? 'bot unknown', shortMacs([s.mac])].join(' · '))}</span><span class="age">${esc(span(now - s.since))}</span></div>` +
@@ -350,7 +373,7 @@ export function renderStuckList(rows: readonly StuckItem[], now: number, ctx: Op
           (notes ? `<p class="meta">${esc(notes)}</p>` : '') +
           (s.task ? `<p class="stuck-task">${esc(s.task)}</p>` : '') +
           fold(foldKey(s), 'Details', details, s.traceId, ctx) +
-          '</div></li>'
+          `${note}</div>${feet}</li>`
         )
       })
       .join('') +
@@ -416,7 +439,10 @@ export function renderItemList(items: readonly NeedsYouItem[], now: number, show
           .filter(Boolean)
           .join(' · ')
         const question = itemQuestion(i)
-        const open = openButton(i, opens.states, 'Open item', 'foot')
+        const { note, feet } = cardFeet([
+          openButton(i, opens.states, 'Open item', 'foot'),
+          chatButton({ bot: i.bot, server: i.mac, id: i.botId }, `chat ${foldKey(i)}`, opens.states, 'Open chat', 'foot')
+        ])
         const age = span(now - i.since)
         return (
           '<li class="card item"><div class="card-in">' +
@@ -424,8 +450,7 @@ export function renderItemList(items: readonly NeedsYouItem[], now: number, show
           `<p class="item-title">${esc(i.title)}</p>` +
           question.html +
           fold(foldKey(i), question.label, question.more, i.traceIds[0], opens) +
-          (open?.note ? `<p class="card-note">${open.note}</p>` : '') +
-          `</div>${open?.button ?? ''}</li>`
+          `${note}</div>${feet}</li>`
         )
       })
       .join('') +
@@ -520,6 +545,8 @@ function linkRows(graph: Graph, a: string, b: string, now: number): string {
   )
 }
 
+const chatNote = (chat: { note: string } | null) => (chat?.note ? `<p class="pick-note">${chat.note}</p>` : '')
+
 function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number): string {
   const sel = ui.selection
   if (!sel) return ''
@@ -530,10 +557,14 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
     if (!e) return ''
     if (e.kind === 'needs-you') {
       const items = graph.items.filter((i) => i.bot === e.from)
-      return `<section class="block pick"><div class="pick-head"><h2>${esc(`${e.from} → You`)}</h2>${close}</div>${renderItemList(items, now, false)}</section>`
+      const chat = headChat(e.from)
+      return `<section class="block pick"><div class="pick-head"><h2>${esc(`${e.from} → You`)}</h2>${chat?.button ?? ''}${close}</div>${chatNote(chat)}${renderItemList(items, now, false)}</section>`
     }
+    const [one, other] = e.ways.length > 1 ? [e.from, e.to] : [e.ways[0].from, e.ways[0].to]
+    const chats = [one, other].map((bot) => headChat(bot, `Open chat of ${bot}`)).filter((c) => c !== null)
     return (
-      `<section class="block pick"><div class="pick-head"><h2>${esc(e.ways.length > 1 ? `${e.from} ⇄ ${e.to}` : `${e.ways[0].from} → ${e.ways[0].to}`)}</h2>${close}</div>` +
+      `<section class="block pick"><div class="pick-head"><h2>${esc(`${one} ${e.ways.length > 1 ? '⇄' : '→'} ${other}`)}</h2>${close}</div>` +
+      (chats.length > 0 ? `<div class="chat-row">${chats.map((c) => c.button).join('')}</div>${chats.map(chatNote).join('')}` : '') +
       e.ways.map((w) => `<p class="way">${wrote(w)}: ${esc(wayCounts(w))}</p>`).join('') +
       `<p class="meta">${esc(`Handoffs and questions between them in ${PERIOD_LABEL[ui.window]}, newest first.`)}</p>` +
       `${linkRows(graph, e.from, e.to, now)}</section>`
@@ -548,9 +579,11 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   const items = graph.items.filter((i) => i.bot === bot)
   const stuck = graph.stuck.filter((s) => s.bot === bot)
   const traces = filterTraces(snap.traces, { ...f, bot }, now)
+  const chat = headChat(bot)
   const live = node.live.length > 0 ? `<ul class="list plain">${node.live.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '<p class="muted">No live worker.</p>'
   return (
-    `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${close}</div>` +
+    `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
+    chatNote(chat) +
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
@@ -848,7 +881,9 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .open-item { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-weight: 600; border: 1px solid var(--bt-line); background: var(--orca-secondary); color: var(--orca-secondary-foreground); cursor: pointer; }
 .open-item:hover:not(:disabled) { background: var(--orca-primary); color: var(--orca-primary-foreground, var(--orca-background)); }
 .open-item:disabled { opacity: .6; cursor: default; }
-.open-item.foot { display: flex; width: 100%; height: 36px; border-width: 1px 0 0; }
+.card-feet { display: flex; border-top: 1px solid var(--bt-line); }
+.open-item.foot { flex: 1; height: 36px; border-width: 0; }
+.open-item.foot + .open-item.foot { border-left-width: 1px; }
 .bt .open-item.foot:focus-visible { outline-offset: -3px; }
 .open-item.inline { font-size: 12px; height: 26px; padding: 0 10px; border-radius: var(--orca-radius, 6px); }
 .chat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; }
@@ -865,6 +900,14 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .kv > b { font-weight: 500; }
 .trace-title { font-size: 14px; margin: 6px 0; }
 .pick-head { display: flex; align-items: center; gap: 8px; }
+.pick-head .btn, .pick-head .open-item { flex: none; }
+.pick-note { margin: 6px 0 0; }
+@media (max-width: 440px) {
+  .pick-head { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 0 8px; }
+  .pick-head h2 { grid-area: 1 / 1; overflow-wrap: anywhere; }
+  .pick-head .muted { grid-area: 2 / 1; }
+  .pick-head button { grid-row: 1 / span 2; }
+}
 .pick-head h2 { margin: 0; flex: 0 1 auto; }
 .pick-head .muted { flex: 1; font-size: 12px; }
 .idle-note { margin: 6px 0 0; font-weight: 600; color: var(--bt-amber); }

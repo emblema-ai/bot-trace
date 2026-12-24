@@ -378,7 +378,7 @@ export type UrlOpener = (url: string) => Promise<void>
 export const macOpener: UrlOpener = (url) =>
   new Promise((resolve, reject) => {
     if (process.platform !== 'darwin') {
-      reject(new Error('Opening an item in Orca needs macOS.'))
+      reject(new Error('Opening Orca from here needs macOS.'))
       return
     }
     execFile('/usr/bin/open', [url], { timeout: 15_000 }, (error, _stdout, stderr) => {

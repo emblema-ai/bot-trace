@@ -11,8 +11,9 @@
 //           Needs you items, enough for the status bar
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
-// a setting changes. It only reads, apart from two buttons, each only when the user presses it:
+// a setting changes. It only reads, apart from three buttons, each only when the user presses it:
 // Open item hands Orca's orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item;
+// Open chat hands over the link without an item, and Orca shows the bot and its Home chat;
 // Analyze it sends the text they saw to a new chat with their own agent, or to a bot (send.ts).
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
@@ -38,7 +39,7 @@ import {
 } from './cli'
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
-import { SEND_TIMEOUT_MS, sender as analyzeSender } from './send'
+import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, writeSnapshot } from './store'
 
@@ -474,6 +475,41 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('item.open', async (input) => {
     seen()
     return openItem((input as { key?: unknown } | null)?.key)
+  })
+
+  /**
+   * Open chat: it hands Orca's orca://bot/<bot-id> link to macOS `open`; Orca's window then shows
+   * the bot and its Home chat, on whichever Orca the bot lives, and changes no data. Only a bot
+   * that Orca itself named, with the id Orca gave it.
+   */
+  async function openChat(input: unknown): Promise<OpenBotAnswer> {
+    const { server, bot } = (input ?? {}) as { server?: unknown; bot?: unknown }
+    if (typeof server !== 'string' || typeof bot !== 'string' || !bot) return { ok: false, error: 'No bot was named.' }
+    // A bot of the same name on a second Orca is known by its items alone.
+    const known = () => [
+      ...(model?.botHomes ?? []).filter((b) => b.name === bot && b.mac === server).map((b) => b.id),
+      ...(model?.items ?? []).filter((i) => i.bot === bot && i.mac === server).map((i) => i.botId)
+    ]
+    if (known().length === 0) await firstRead()
+    const ids = known()
+    if (ids.length === 0) return { ok: false, error: `Orca lists no bot ${bot} on ${server} now.` }
+    const id = ids.find((i) => i !== null)
+    if (!id) return { ok: false, error: `Bot Trace does not know the id of ${bot} on ${server}.` }
+    try {
+      stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1
+      await openUrl(botLink(id))
+      orca.log(`opened ${bot} on ${server} through orca://bot/`)
+      return { ok: true }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      orca.log(`could not open ${bot}: ${message}`)
+      return { ok: false, error: message }
+    }
+  }
+
+  orca.panels.handle('bot.open', async (input) => {
+    seen()
+    return openChat(input)
   })
 
   orca.commands.register('refresh', async () => {

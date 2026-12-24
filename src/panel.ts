@@ -1,7 +1,7 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
 // It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
 // and `metrics.get` and `metrics.refresh` while the Metrics tab shows) and, when the user presses
-// the button for it, to open an item in Orca (`item.open`) or to send the numbers to a new chat or
+// the button for it, to open an item or a bot in Orca (`item.open`, `bot.open`) or to send the numbers to a new chat or
 // to a bot (`analyze.send`); it keeps its tab, filters and selection in the plugin's storage.
 // Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts
 // and graph.ts; this file puts the HTML on the page and turns clicks into state.
@@ -20,7 +20,7 @@ import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, normalizeUi, renderApp, selecti
 const UI_KEY = 'ui'
 const TIMEOUT = { timeoutMs: 120_000 }
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone
-/** How long "Opened item 41 of Release Desk." stays under an item. */
+/** How long "Opened item 41 of Release Desk." stays beside its button. */
 const OPENED_NOTE_MS = 30_000
 /** While it shows, the panel tells the worker this often, so the worker reads more. */
 const SEEN_EVERY_MS = 30_000
@@ -208,14 +208,27 @@ async function loadDetail(id: string): Promise<void> {
 }
 
 /** Open item: the worker checks the item is still in Needs you and opens Orca's link to it. */
-async function openItem(key: string): Promise<void> {
+const openItem = (key: string) =>
+  open(key, async () => {
+    const result = await orca.plugin.request('item.open', { key }, { timeoutMs: 30_000 })
+    return result.ok ? { state: 'opened', bot: result.bot, number: result.number } : { state: 'failed', error: result.error }
+  })
+
+/** Open chat: the worker finds the bot's id among the bots it read and opens Orca's link to it. */
+const openChat = ({ key = '', server = '', name = '' }: DOMStringMap) =>
+  open(key, async () => {
+    const result = await orca.plugin.request('bot.open', { server, bot: name }, { timeoutMs: 30_000 })
+    return result.ok ? { state: 'opened', bot: name, number: null } : { state: 'failed', error: result.error }
+  })
+
+/** Shows beside the button named `key` that it is opening, and then what came of it. */
+async function open(key: string, ask: () => Promise<OpenState>): Promise<void> {
   if (!key || opens[key]?.state === 'opening') return
   opens = { ...opens, [key]: { state: 'opening' } }
   render()
   let next: OpenState
   try {
-    const result = await orca.plugin.request('item.open', { key }, { timeoutMs: 30_000 })
-    next = result.ok ? { state: 'opened', bot: result.bot, number: result.number } : { state: 'failed', error: result.error }
+    next = await ask()
   } catch (err) {
     next = { state: 'failed', error: message(err) }
   }
@@ -324,6 +337,20 @@ function select(kind: 'node' | 'edge', id: string): void {
   update({ selection: same || reverse ? null : { kind, id } })
 }
 
+/**
+ * A click on a bot picks it; the second click of a double click opens its chat, as the button in
+ * its details does, and leaves it picked, so that what came of it shows there.
+ */
+let clicked: string | null = null
+function clickBot(id: string, clicks: number): void {
+  const twice = clicks === 2 && clicked === id
+  clicked = id
+  if (!twice) return select('node', id)
+  if (ui.selection?.kind !== 'node' || ui.selection.id !== id) update({ selection: { kind: 'node', id } })
+  const button = root.querySelector<HTMLElement>('.pick-head [data-action="open-chat"]')
+  if (button) void openChat(button.dataset)
+}
+
 /** A pair of the Metrics tab, on the graph with its messages. */
 function showPair(id: string): void {
   update({ tab: 'graph', trace: null, selection: { kind: 'edge', id } })
@@ -362,6 +389,7 @@ root.addEventListener('click', (event) => {
   const data = (el as HTMLElement | SVGElement).dataset
   if (data.action === 'refresh') void (onMetrics() ? loadMetrics(true) : loadList(true))
   else if (data.action === 'open-item') void openItem(data.key ?? '')
+  else if (data.action === 'open-chat') void openChat(data)
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
@@ -377,7 +405,7 @@ root.addEventListener('click', (event) => {
     render()
   } else if (data.tab === 'graph' || data.tab === 'ball' || data.tab === 'metrics') showTab(data.tab)
   else if (data.jump !== undefined) jump(data.jump)
-  else if (data.node !== undefined) select('node', data.node)
+  else if (data.node !== undefined) clickBot(data.node, event.detail)
   else if (data.edge !== undefined) select('edge', data.edge)
   else if (data.pair !== undefined) showPair(data.pair)
   else if (data.trace !== undefined) openTrace(data.trace)

@@ -434,6 +434,50 @@ test('when macOS cannot open the link, the panel gets the reason', async () => {
   assert.ok(w.logs.includes('could not open item 41 of Release Desk: open failed: no application knows orca://'))
 })
 
+// ---------------------------------------------------------------------------------------------
+// Open chat: the same link, without an item
+
+test("Open chat opens Orca's link to the bot on the user's press, on whichever Orca it lives", async () => {
+  const calls: Call[] = []
+  const urls: string[] = []
+  const w = await start(calls, undefined, mockHost(), { localItems: true, urls })
+  const { snapshot } = await w.request('trace.list')
+  const homes = snapshot!.botHomes
+  assert.deepEqual(homes.find((b) => b.name === 'Release Desk'), { name: 'Release Desk', mac: BOX, id: 'bot-release-desk' })
+  assert.deepEqual(homes.find((b) => b.name === 'Design Desk'), { name: 'Design Desk', mac: LOCAL_NAME, id: 'bot-design-desk' })
+  assert.deepEqual(urls, [], 'no link without a press')
+  const read = calls.length
+  assert.deepEqual(await w.request('bot.open', { server: BOX, bot: 'Release Desk' }), { ok: true })
+  assert.deepEqual(await w.request('bot.open', { server: LOCAL_NAME, bot: 'Design Desk' }), { ok: true })
+  assert.deepEqual(urls, ['orca://bot/bot-release-desk', 'orca://bot/bot-design-desk'])
+  assert.equal(calls.length, read, 'no CLI call')
+  assert.ok(w.logs.includes('opened Release Desk on Build Box through orca://bot/'))
+  assert.deepEqual(w.refusals, [])
+})
+
+test('Open chat refuses anything that is not a bot Orca named, and opens nothing', async () => {
+  const urls: string[] = []
+  const w = await start([], undefined, mockHost(), { urls })
+  await w.request('trace.list')
+  // An unknown bot, a bot on the wrong Orca, an id, a flag, a link, You.
+  for (const [server, bot] of [[BOX, 'Nobody'], [LOCAL_NAME, 'Release Desk'], ['', 'Release Desk'], [BOX, 'bot-release-desk'], [BOX, '--focus'], [BOX, 'orca://bot/bot-release-desk'], [BOX, '@you']]) {
+    const answer = await w.request('bot.open', { server, bot })
+    assert.deepEqual(answer, { ok: false, error: `Orca lists no bot ${bot} on ${server} now.` })
+  }
+  for (const input of [{}, { server: BOX }, { server: BOX, bot: '' }, { server: 1, bot: ['Release Desk'] }, null])
+    assert.deepEqual(await w.request('bot.open', input as { server: string; bot: string }), { ok: false, error: 'No bot was named.' })
+  // An id sent along is not looked at.
+  assert.equal((await w.request('bot.open', { server: BOX, bot: 'Release Desk', id: 'bot-other' } as { server: string; bot: string })).ok, true)
+  assert.deepEqual(urls, ['orca://bot/bot-release-desk'])
+})
+
+test('when macOS cannot open the bot, the panel gets the reason', async () => {
+  const w = await start([], undefined, mockHost(), { openFails: 'open failed: no application knows orca://' })
+  await w.request('trace.list')
+  assert.deepEqual(await w.request('bot.open', { server: BOX, bot: 'Release Desk' }), { ok: false, error: 'open failed: no application knows orca://' })
+  assert.ok(w.logs.includes('could not open Release Desk: open failed: no application knows orca://'))
+})
+
 test("the link names only a bot id and item number Orca's link takes", () => {
   // Orca's bot ids are 36 characters; any id of letters, digits, `_` and `-` passes.
   const long = 'example-bot-id-of-thirty-six-letters'

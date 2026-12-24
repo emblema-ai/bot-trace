@@ -177,7 +177,7 @@ export type Model = {
   stuck: StuckItem[]
   items: NeedsYouItem[]
   /** Bots on each Orca, from `orca bot list`. */
-  botHomes: { name: string; mac: string }[]
+  botHomes: { name: string; mac: string; id: string | null }[]
   /** Workers whose terminal is still live, by bot. */
   liveWorkers: { bot: string; mac: string; label: string; state: string }[]
   /** Bots with a chat at work right now, their own or one in a workspace of theirs. */
@@ -865,6 +865,12 @@ function botIdOf(host: HostData, name: string): string | null {
   return null
 }
 
+/** Each bot with the Orca it lives on and its id there; the id is null when Orca lists no such bot. */
+function homesOf(hosts: HostData[], macs: ReadonlyMap<string, string>): Model['botHomes'] {
+  const idOf = (name: string, mac: string) => hosts.filter((h) => h.mac === mac).map((h) => botIdOf(h, name)).find((id) => id !== null) ?? null
+  return [...macs].map(([name, mac]) => ({ name, mac, id: idOf(name, mac) })).sort((a, b) => a.name.localeCompare(b.name))
+}
+
 /** Needs you items as `orca bot item list` prints them, keyed `<mac>:<number>`. */
 
 export function normalizeItems(hosts: HostData[]): NeedsYouItem[] {
@@ -1132,7 +1138,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     details,
     stuck,
     items,
-    botHomes: [...botMac.entries()].map(([name, mac]) => ({ name, mac })).sort((a, b) => a.name.localeCompare(b.name)),
+    botHomes: homesOf(hosts, botMac),
     liveWorkers: liveWorkersOf(hosts, dir),
     workingBots: workingBotsOf(hosts),
     links,

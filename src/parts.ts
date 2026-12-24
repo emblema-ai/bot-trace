@@ -33,14 +33,24 @@ export function foldButton(key: string, label: string, open: boolean): string {
   return `<button class="quiet" data-action="fold"${attr('data-key', key)} aria-expanded="${open}">${esc(open ? 'Show less' : label)}${icon('down')}</button>`
 }
 
-/** What pressing Open item did, by item key; kept by the panel while it is open. */
+/**
+ * What pressing Open item did, by item key, or Open chat, by the button's own key (the same bot may
+ * have one in several places); kept by the panel while it is open. `number`: null for a chat.
+ */
 export type OpenState =
   | { state: 'opening' }
-  | { state: 'opened'; bot: string; number: number }
+  | { state: 'opened'; bot: string; number: number | null }
   | { state: 'failed'; error: string }
 
 /** An item the Open item button can open: its key is `<server>:<number>`. */
 export type OpenableItem = { key: string; bot: string; number: number; botId: string | null }
+
+/** What the last press of an open button did, for beside it. `what` could not be opened. */
+function openNote(s: OpenState | undefined, what: string): string {
+  if (s?.state === 'failed') return `<span class="chat-error">${esc(`Could not open ${what}: ${s.error}`)}</span>`
+  if (s?.state === 'opened') return `<span class="meta">${esc(s.number === null ? `Opened ${s.bot}.` : `Opened item ${s.number} of ${s.bot}.`)}</span>`
+  return ''
+}
 
 /** The Open item button and what its last press did, or null when the bot's id is not known. */
 export function openButton(i: OpenableItem, states: Readonly<Record<string, OpenState>>, label: string, cls: string): { button: string; note: string } | null {
@@ -52,11 +62,25 @@ export function openButton(i: OpenableItem, states: Readonly<Record<string, Open
     button:
       `<button class="open-item ${cls}" data-action="open-item"${attr('data-key', i.key)}${attr('title', title)}${opening ? ' disabled' : ''}>` +
       `${esc(opening ? 'Opening…' : label)}${icon('open')}</button>`,
-    note:
-      s?.state === 'failed'
-        ? `<span class="chat-error">${esc(`Could not open the item: ${s.error}`)}</span>`
-        : s?.state === 'opened'
-          ? `<span class="meta">${esc(`Opened item ${s.number} of ${s.bot}.`)}</span>`
-          : ''
+    note: openNote(s, 'the item')
+  }
+}
+
+/** A bot whose chat can be opened, when Orca gave its id: `server` is the Orca it lives on. */
+export type OpenableBot = { bot: string; server: string; id: string | null }
+
+/**
+ * The Open chat button and what its last press did, or null when the bot's id is not known. Orca
+ * shows the bot and its Home chat; `key` names this one button.
+ */
+export function chatButton(of: OpenableBot, key: string, states: Readonly<Record<string, OpenState>>, label: string, cls: string): { button: string; note: string } | null {
+  if (!of.id) return null
+  const s = states[key]
+  const opening = s?.state === 'opening'
+  return {
+    button:
+      `<button class="open-item ${cls}" data-action="open-chat"${attr('data-key', key)}${attr('data-server', of.server)}${attr('data-name', of.bot)}${attr('title', `Show ${of.bot} and its Home chat in Orca`)}${opening ? ' disabled' : ''}>` +
+      `${esc(opening ? 'Opening…' : label)}${icon('open')}</button>`,
+    note: openNote(s, `the chat of ${of.bot}`)
   }
 }

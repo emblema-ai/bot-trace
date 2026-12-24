@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
-import { buildGraph, edgeId } from './graph'
+import { YOU, buildGraph, edgeId } from './graph'
 import { normalizeItems, type HostData, type StuckItem } from './model'
 import type { ListAnswer } from './protocol'
 import type { Snapshot, TraceRow } from './snapshot'
@@ -292,7 +292,7 @@ test('text read from Orca is escaped everywhere', () => {
     items: s.items.map((i) => ({ ...i, title: evil, ask: evil, question: `Why ${evil}?\n- ${evil}: ${evil}\n\n**${evil}** \`${evil}\` [${evil}](https://x.test/"onclick="${evil})`, bot: i.bot === 'Release Desk' ? evil : i.bot })),
     stuck: s.stuck.map((x) => ({ ...x, reason: evil, laneLabel: evil, task: evil })),
     links: s.links.map((l) => ({ ...l, subject: evil })),
-    botHomes: [...s.botHomes, { name: evil, mac: BOX }],
+    botHomes: [...s.botHomes, { name: evil, mac: BOX, id: 'bot-evil' }],
     bots: [...s.bots, evil],
     macs: [...s.macs, evil]
   }
@@ -358,7 +358,7 @@ test('each item shows its question and an Open item button, on every Orca and wh
   const elsewhere = snap.items.filter((i) => !i.here && i.chat?.title !== 'Home')
   assert.equal(elsewhere.length, 2)
   for (const i of elsewhere) assert.ok(html.includes(`data-key="${i.key}"`), i.key)
-  assert.ok(!html.includes('open-chat') && !html.includes('class="note"'))
+  assert.ok(!html.includes('class="note"'))
   // Only a chat other than the bot's Home chat is named.
   assert.match(html, /<span>Docs Bot · Build Box · chat &quot;API review&quot;<\/span>/)
   assert.ok(!html.includes('&quot;Home&quot;'))
@@ -408,6 +408,54 @@ test('Open item shows that it is opening, then a short line or the error', () =>
   const failed = state({ state: 'failed', error: 'Item <41> is not in Needs you now.' })
   assert.ok(failed.includes('<span class="chat-error">Could not open the item: Item &lt;41&gt; is not in Needs you now.</span>'))
   assert.match(failed, /data-key="Build Box:41"[^>]*>Open item<svg/, 'the button stays to try again')
+})
+
+const chatButtons = (html: string) => [...html.matchAll(/<button class="open-item (foot|inline)" data-action="open-chat" data-key="([^"]*)" data-server="([^"]*)" data-name="([^"]*)"[^>]*>([^<]*)</g)].map((m) => m.slice(1))
+
+test('Explain names the double click that opens a chat', () => {
+  assert.ok(view({ explain: true }).includes('Double click a bot to open its chat.'))
+})
+
+test('a picked bot has Open chat beside its name, a picked line one for each bot, You none', () => {
+  const head = (selection: UiState['selection'], extra: Partial<ViewInput> = {}) => /<section class="block pick">([^]*?)(?:<h3>|<ul|<p class="way">)/.exec(view({ selection }, extra))![1]
+  const bot = head({ kind: 'node', id: 'Infra Keeper' })
+  assert.match(bot, /<h2>Infra Keeper<\/h2><span class="muted">Build Box<\/span><button class="open-item inline" data-action="open-chat"/)
+  assert.deepEqual(chatButtons(bot), [['inline', 'chat of Infra Keeper', BOX, 'Infra Keeper', 'Open chat']])
+  // It says what Orca will show, and no more than that.
+  assert.ok(bot.includes('title="Show Infra Keeper and its Home chat in Orca"'))
+  const pair = view({ selection: { kind: 'edge', id: edgeId('Design Desk', 'Infra Keeper') } })
+  assert.deepEqual(chatButtons(pair).map((b) => [b[2], b[3], b[4]]).sort(), [[BOX, 'Infra Keeper', 'Open chat of Infra Keeper'], [LOCAL_NAME, 'Design Desk', 'Open chat of Design Desk']])
+  assert.deepEqual(chatButtons(head({ kind: 'edge', id: edgeId('Infra Keeper', YOU) })).map((b) => b[3]), ['Infra Keeper'])
+  assert.deepEqual(chatButtons(head({ kind: 'node', id: YOU })), [])
+  // A bot whose id Orca did not give has no button.
+  const list = fixtureList()
+  const answer: ListAnswer = { ...list, snapshot: { ...list.snapshot!, botHomes: list.snapshot!.botHomes.map((b) => ({ ...b, id: null })) } }
+  assert.deepEqual(chatButtons(head({ kind: 'node', id: 'Infra Keeper' }, { answer })), [])
+})
+
+test('the cards of items and stuck workers have Open chat, beside Open item, where the bot is known', () => {
+  const snap = withLocalItem()
+  const items = renderItemList(snap.items, FIXTURE_NOW, true, openContext(snap))
+  assert.equal(chatButtons(items).length, snap.items.length)
+  assert.match(items, /<div class="card-feet"><button class="open-item foot" data-action="open-item" data-key="Laptop:17"[^>]*>Open item<svg[^]*?<\/button><button class="open-item foot" data-action="open-chat" data-key="chat item Laptop:17" data-server="Laptop" data-name="Design Desk"/)
+  assert.deepEqual(chatButtons(renderItemList([{ ...snap.items[0], botId: null }], FIXTURE_NOW, true, openContext(snap))), [])
+  // A stuck worker may run on another Orca than its bot: the button goes to the bot's own.
+  const worker = { ...snap.stuck[0], bot: 'Design Desk', mac: BOX }
+  const stuck = (s: typeof worker | (Omit<typeof worker, 'bot'> & { bot: string | null })) => chatButtons(renderStuckList([s], FIXTURE_NOW, openContext(snap)))
+  assert.deepEqual(stuck(worker).map((b) => b.slice(2)), [[LOCAL_NAME, 'Design Desk', 'Open chat']])
+  assert.deepEqual(stuck({ ...worker, bot: null }), [])
+  assert.deepEqual(stuck({ ...worker, bot: 'Somebody Else' }), [])
+})
+
+test('Open chat says beside its own button that it is opening, then a short line or the error', () => {
+  const page = (s: OpenState) => view({ selection: { kind: 'node', id: 'Infra Keeper' } }, { opens: { 'chat of Infra Keeper': s } })
+  const opening = page({ state: 'opening' })
+  assert.match(opening, /data-key="chat of Infra Keeper"[^>]* disabled>Opening…<svg/)
+  assert.equal(count(opening, 'Opening…'), 1, 'only the button that was pressed')
+  assert.match(page({ state: 'opened', bot: 'Infra Keeper', number: null }), /<\/div><p class="pick-note"><span class="meta">Opened Infra Keeper\.<\/span><\/p>/)
+  const failed = page({ state: 'failed', error: 'open failed: <none>' })
+  assert.match(failed, /<\/div><p class="pick-note"><span class="chat-error">Could not open the chat of Infra Keeper: open failed: &lt;none&gt;<\/span><\/p>/)
+  assert.match(failed, /data-key="chat of Infra Keeper"[^>]*>Open chat<svg/, 'the button stays to try again')
 })
 
 test('a trace that names items gets an Open item button for each', () => {
