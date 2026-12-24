@@ -8,8 +8,10 @@ import { inRing, type Ring } from './ring'
 const LABEL_FONT = 12
 /** From the middle of a line of a label to its edge, for one line and for two. */
 const HALF = [7, 13.5]
-/** A label further than this from its place beside the bot gets a thin line to it. */
+/** A label further than this from its place beside the bot gets a thin line to it, if another bot is
+ * not much further from it than its own. */
 const FAR = 12
+const NEAR = 30
 /** Free room round You that no line between bots enters, past the badge of the thickest one. */
 const FREE = 8
 const THICKNESS = 0.8
@@ -20,6 +22,8 @@ const BETWEEN = 17
 const CLOSE = 36
 /** A label has at least this much room, in one or two lines. */
 const LEAST_LABEL = 74
+/** The smallest ring, by radius, so that there is room between You and the bots. */
+const SMALLEST = 104
 
 /** A point of the ring, from its centre: `nx`,`ny` is the way straight out of the ring there. */
 type Point = { x: number; y: number; nx: number; ny: number }
@@ -43,21 +47,31 @@ function pointsOf({ rx, ry }: Shape): Points {
   }
 }
 
+/** The width of a name in one line, or in two where that is less. */
+function leastWidth(name: string): number {
+  const words = name.split(' ')
+  const wide = (from: number, to?: number) => textWidth(words.slice(from, to).join(' '), LABEL_FONT)
+  return Math.min(...words.map((_, i) => Math.max(wide(0, i), wide(i))))
+}
+
 /**
  * A circle, with room between the bots where the panel has it. Where it has not, the bots first get
  * smaller and closer; only when that is not enough is the ring higher than wide.
  */
-function shapeFor(count: number, width: number): Shape & { r: number } {
+function shapeFor(names: readonly string[], width: number): Shape & { r: number } {
+  const count = names.length
   const most = count > 24 || width < 420 ? NODE_R - 2 : NODE_R
-  const radiusFor = (step: number) => Math.max(104, (count * step) / (2 * Math.PI))
+  const radiusFor = (step: number) => Math.max(SMALLEST, (count * step) / (2 * Math.PI))
   /** What is left beside labels of this width. */
   const beside = (labels: number, r: number) => width / 2 - labels - r - 10
   const room = beside(Math.min(104, Math.max(LEAST_LABEL, width * 0.21)), most)
   const roomy = radiusFor(2 * most + BETWEEN)
   if (room >= roomy) return { rx: roomy, ry: roomy, r: most }
   const close = radiusFor(CLOSE)
-  const rx = beside(LEAST_LABEL, sizeFor(CLOSE)) >= close ? Math.max(room, close) : room
-  const ry = Math.max(rx, 104, rx + (count * CLOSE - 2 * Math.PI * rx) / 4)
+  let rx = beside(LEAST_LABEL, sizeFor(CLOSE)) >= close ? Math.max(room, close) : room
+  // A few bots in a narrow panel: as round as their own names leave room for.
+  if (roomy === SMALLEST) rx = Math.min(SMALLEST, Math.max(rx, beside(Math.max(0, ...names.map(leastWidth)) + 7, most)))
+  const ry = Math.max(rx, SMALLEST, rx + (count * CLOSE - 2 * Math.PI * rx) / 4)
   const step = (2 * Math.PI * rx + 4 * (ry - rx)) / Math.max(1, count)
   return { rx, ry, r: Math.min(most, sizeFor(step)) }
 }
@@ -67,16 +81,19 @@ const sizeFor = (step: number) => (step - 15) / 2
 
 type Spot = Point & { node: GraphNode; part: number; lean?: number; dots?: number }
 
+/** The room a bot's dot and marks take, and its row of live dots no more than it is high. */
+const roomOf = (s: Spot, r: number): Box[] => {
+  const boxes = markBoxes(s.node, { ...s, r })
+  return s.node.live.length > 0 ? [...boxes.slice(0, -1), { ...boxes[boxes.length - 1], top: s.y + r + 3 }] : boxes
+}
+
 /**
  * Moves the rows of live dots to the side, so that they stay clear of You and of the bots beside and
  * below them: a long row with its "+2" is wider than the bot. Where even that leaves no room, it
  * shows three dots, or one, and a higher number.
  */
 function leanRows(spots: readonly Spot[], r: number, youR: number): void {
-  const rowOf = (s: Spot, lean = s.lean ?? 0): Box => {
-    const [row] = markBoxes(s.node, { ...s, r, lean }).slice(-1)
-    return { ...row, top: s.y + r + 3, bottom: s.y + r + 9 }
-  }
+  const rowOf = (s: Spot, lean = s.lean ?? 0): Box => ({ ...roomOf({ ...s, lean }, r).slice(-1)[0], bottom: s.y + r + 9 })
   // Two rows side by side each go half the way.
   for (let turn = 0; turn < 2; turn++)
     for (const s of spots) {
@@ -112,16 +129,20 @@ function leanRows(spots: readonly Spot[], r: number, youR: number): void {
     }
 }
 
+type Label = Pick<Placed, 'side' | 'lines'> & { label: NonNullable<Placed['label']> }
+
 /**
  * Puts the labels of one side of the ring outside it. From the middle of the side outwards, each
  * goes beside its bot, or as much further out as the labels and bots before it need: so no label
- * ever lies on another, or on a bot.
+ * ever lies on another, or on a bot. The label of a bot straight over or under You is in the middle
+ * over or under that bot, if it has room there.
  */
-function placeLabels(spots: readonly Spot[], r: number, width: number, cx: number): Map<string, Pick<Placed, 'side' | 'lines'> & { label: NonNullable<Placed['label']> }> {
-  const out = new Map<string, Pick<Placed, 'side' | 'lines'> & { label: NonNullable<Placed['label']> }>()
+function placeLabels(spots: readonly Spot[], r: number, width: number, cx: number): Map<string, Label> {
+  const out = new Map<string, Label>()
+  const placed = new Map<Spot, Box>()
   for (const right of [true, false]) {
     const side = spots.filter((s) => s.x >= -0.01 === right)
-    const boxes = new Map(side.map((s) => [s, markBoxes(s.node, { ...s, r })]))
+    const boxes = new Map(side.map((s) => [s, roomOf(s, r)]))
     for (const down of [true, false]) {
       const way = down ? 1 : -1
       const row = side.filter((s) => s.y >= 0 === down).sort((a, b) => way * (a.y - b.y))
@@ -158,7 +179,9 @@ function placeLabels(spots: readonly Spot[], r: number, width: number, cx: numbe
             label = fit()
           }
         edge = way * label.y + label.half
-        const moved = Math.abs(label.y - natural) > FAR
+        placed.set(s, label.box)
+        const to = (o: Spot) => Math.hypot(o.x - x, o.y - label.y)
+        const moved = Math.abs(label.y - natural) > FAR && spots.some((o) => o !== s && to(o) < to(s) + NEAR)
         const from = { x: s.x + s.nx * (r + 6), y: s.y + s.ny * (r + 6) }
         out.set(s.node.id, {
           side: right ? 'right' : 'left',
@@ -168,6 +191,17 @@ function placeLabels(spots: readonly Spot[], r: number, width: number, cx: numbe
       })
     }
   }
+  for (const s of spots.filter((s) => Math.abs(s.nx) < 0.02)) {
+    const lines = twoLines(s.node.label, width - 8, LABEL_FONT)
+    const wide = Math.max(...lines.map((l) => textWidth(l, LABEL_FONT)))
+    const half = HALF[lines.length - 1]
+    const own = roomOf(s, r)
+    const y = s.ny < 0 ? Math.min(...own.map((b) => b.top)) - 3 - half : Math.max(...own.map((b) => b.bottom)) + 3 + half
+    const box: Box = { left: s.x - wide / 2 - 2, top: y - half, right: s.x + wide / 2 + 2, bottom: y + half }
+    if (spots.some((o) => o !== s && [placed.get(o), ...roomOf(o, r)].some((b) => b && overlap(b, box)))) continue
+    placed.set(s, box)
+    out.set(s.node.id, { side: 'center', lines, label: { x: s.x, y, width: wide, height: 2 * half, leader: null } })
+  }
   return out
 }
 
@@ -176,12 +210,13 @@ export function layoutCircle(g: Graph, width: number, ring: Ring): Layout {
   const bots = inRing(g.nodes.filter((n) => n.kind === 'bot'), ring)
   const mailing = new Set(ring.talk)
   const talking = bots.filter((n) => mailing.has(n.id)).length
-  const { rx, ry, r } = shapeFor(bots.length, w)
-  const youR = rx < 70 ? 17 : YOU_R
+  const { rx, ry, r } = shapeFor(bots.map((n) => n.label), w)
+  const youR = Math.min(YOU_R, Math.max(17, Math.round(rx * 0.2 + 8)))
   const at = pointsOf({ rx, ry })
   const cx = w / 2
-  // The middle of the bots with mail is at the top, so the quiet ones are at the bottom.
-  const first = (Math.max(1, talking) - 1) / 2
+  // The middle of the bots with mail is at the top, so the quiet ones are at the bottom. Without any
+  // mail it is the middle of them all, so that two bots stand side by side, as they do with mail.
+  const first = (Math.max(1, talking || bots.length) - 1) / 2
   const spots = bots.map((node, i): Spot => {
     const part = (i - first) / bots.length
     return { node, part, ...at(part) }
@@ -189,8 +224,10 @@ export function layoutCircle(g: Graph, width: number, ring: Ring): Layout {
   leanRows(spots, r, youR)
   const labels = placeLabels(spots, r, w, cx)
 
-  const tops = [-ry - 24, ...[...labels.values()].map((l) => l.label.y - l.label.height / 2)]
-  const bottoms = [ry + 28, ...[...labels.values()].map((l) => l.label.y + l.label.height / 2)]
+  // As high as what is in it: one bot, or three, do not fill the ring.
+  const reach = spots.map((s) => s.y)
+  const tops = [Math.min(-youR, ...reach) - 24, ...[...labels.values()].map((l) => l.label.y - l.label.height / 2)]
+  const bottoms = [Math.max(youR, ...reach) + 28, ...[...labels.values()].map((l) => l.label.y + l.label.height / 2)]
   const cy = Math.ceil(10 - Math.min(...tops))
   const nodes = new Map<string, Placed>()
   const shift = (d: string | null) => d && d.replace(/([-\d.]+),([-\d.]+)/g, (_, x: string, y: string) => `${n1(Number(x) + cx)},${n1(Number(y) + cy)}`)

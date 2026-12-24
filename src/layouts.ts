@@ -21,6 +21,9 @@ export const LAYOUTS = {
 } as const
 export type LayoutName = keyof typeof LAYOUTS
 
+/** What everybody sees who has not picked a layout. */
+export const DEFAULT_LAYOUT: LayoutName = 'circle'
+
 export function isLayout(value: unknown): value is LayoutName {
   return typeof value === 'string' && Object.hasOwn(LAYOUTS, value)
 }

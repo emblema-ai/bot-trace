@@ -195,7 +195,7 @@ export type Placed = {
   side: 'left' | 'right' | 'center'
   /** The label, broken into at most two lines that fit beside the node. */
   lines: string[]
-  /** Where the label is, when it is not just beside the node: its near end and its middle. */
+  /** Where the label is, when it is not just beside the node: its near end (or, for `center`, its middle) and its middle line. */
   label?: { x: number; y: number; width: number; height: number; leader: string | null }
 }
 
@@ -536,11 +536,12 @@ export function placeNumbers(edges: readonly GraphEdge[], along: (e: GraphEdge) 
 /** The label, and one target for it and the dot, so that pointing does not stop in the gap between. */
 function nodeLabel(n: GraphNode, p: Placed): { hit: string; text: string } {
   const right = p.side !== 'left'
+  const middle = p.side === 'center'
   const at = p.label
   const reach = p.r + 10 + Math.max(...p.lines.map((l) => l.length)) * CHAR_W
   const hit = at
     ? `<circle class="node-hit" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 6}"/>` +
-      `<rect class="node-hit" x="${n1(right ? at.x - 6 : at.x - at.width)}" y="${n1(at.y - at.height / 2)}" width="${n1(at.width + 6)}" height="${n1(at.height)}"/>` +
+      `<rect class="node-hit" x="${n1(middle ? at.x - at.width / 2 - 3 : right ? at.x - 6 : at.x - at.width)}" y="${n1(at.y - at.height / 2)}" width="${n1(at.width + 6)}" height="${n1(at.height)}"/>` +
       (at.leader ? `<path class="leader" d="${at.leader}"/>` : '')
     : `<rect class="node-hit" x="${n1(right ? p.x : p.x - reach)}" y="${n1(p.y - 16)}" width="${n1(reach)}" height="32"/>`
   const gap = p.r + (n.stuck > 0 || n.idle ? 10 : 6)
@@ -549,7 +550,7 @@ function nodeLabel(n: GraphNode, p: Placed): { hit: string; text: string } {
   return {
     hit,
     text:
-      `<text class="node-label" x="${x}" y="${n1(y)}" text-anchor="${right ? 'start' : 'end'}">` +
+      `<text class="node-label" x="${x}" y="${n1(y)}" text-anchor="${middle ? 'middle' : right ? 'start' : 'end'}">` +
       p.lines.map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : 13}">${esc(line)}</tspan>`).join('') +
       '</text>'
   }

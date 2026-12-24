@@ -5,7 +5,7 @@ import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test
 import { CROWD_NOW, crowd } from '../test/crowd'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
 import { YOU, buildGraph, edgeId } from './graph'
-import { LAYOUTS, type LayoutName } from './layouts'
+import { DEFAULT_LAYOUT, LAYOUTS, type LayoutName } from './layouts'
 import { normalizeItems, type HostData, type StuckItem } from './model'
 import type { ListAnswer } from './protocol'
 import type { Snapshot, TraceRow } from './snapshot'
@@ -357,7 +357,7 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     mac: BOX,
     bot: 'Release Desk',
     window: '7d',
-    layout: 'graph',
+    layout: 'circle',
     ring: null,
     selection: { kind: 'edge', id: 'a→b' },
     trace: 'tr_1',
@@ -500,21 +500,30 @@ test('Open chat says beside its own button that it is opening, then a short line
 
 const menu = (html: string) => /<select data-filter="layout"[^>]*>(.*?)<\/select>/.exec(html)?.[1]
 
-test('Layout is the last choice of the filter row, on the Graph tab only, and Graph is the default', () => {
+test('Layout is the last choice of the filter row, on the Graph tab only, and Circle is the default', () => {
   const ORDER = ['Graph', 'Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
   const names = [...menu(view())!.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)</g)].map((m) => ({ value: m[1], picked: m[2] !== undefined, label: m[3] }))
-  assert.deepEqual(names.map((n) => n.label), ORDER.filter((l) => names.some((n) => n.label === l)))
-  assert.ok(names.length > 1)
-  assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['graph'])
+  assert.deepEqual(names.map((n) => n.label), ORDER)
+  assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
   assert.deepEqual([...view().matchAll(/data-filter="(\w+)"/g)].map((m) => m[1]).slice(-1), ['layout'])
   assert.equal(menu(view({ tab: 'ball' })), undefined)
   assert.equal(menu(view({ tab: 'metrics' })), undefined)
-  assert.match(menu(view({ layout: 'circle' }))!, /<option value="circle" selected>Circle</)
+  assert.match(menu(view({ layout: 'graph' }))!, /<option value="graph" selected>Graph</)
 })
 
-test('the picked layout is remembered, and one it does not know falls back to Graph', () => {
+test('who has not picked a layout sees Circle: with nothing stored, and with what 0.11.0 stored', () => {
+  assert.deepEqual([DEFAULT_LAYOUT, DEFAULT_UI.layout, normalizeUi(null).layout, normalizeUi({}).layout], ['circle', 'circle', 'circle', 'circle'])
+  // All that 0.11.0 kept, which had no layouts: the rest stays as the user left it.
+  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
+  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null })
+  assert.match(view(normalizeUi(old)), /<option value="circle" selected>/)
+  // Who picked Graph since then keeps it.
+  assert.equal(normalizeUi(JSON.parse(JSON.stringify({ ...old, layout: 'graph' }))).layout, 'graph')
+})
+
+test('the picked layout is remembered, and one it does not know falls back to Circle', () => {
   for (const layout of Object.keys(LAYOUTS)) assert.equal(normalizeUi(JSON.parse(JSON.stringify({ ...DEFAULT_UI, layout }))).layout, layout)
-  for (const layout of ['spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'graph', String(layout))
+  for (const layout of ['spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'circle', String(layout))
   assert.equal(normalizeUi({ ring: { talk: 'x' } }).ring, null)
   const ring = { talk: ['Docs Bot'], quiet: ['Release Desk'], at: 5 }
   assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify({ ring }))).ring, ring)

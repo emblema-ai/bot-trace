@@ -1,14 +1,15 @@
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, type CrowdOptions } from '../test/crowd'
 import { layoutCircle } from './circle'
-import { YOU, buildGraph, graphSvg, markBoxes, type Box, type Graph, type GraphEdge, type Layout } from './graph'
+import { YOU, buildGraph, graphSvg, markBoxes, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Placed } from './graph'
 import { newRing, type Ring } from './ring'
 
-const WIDTHS = [280, 330, 456, 560, 580, 640, 1000, 1400]
+const WIDTHS = [280, 300, 330, 420, 456, 560, 580, 640, 1000, 1400]
 const CROWDS: CrowdOptions[] = [
-  ...[1, 2, 3, 5, 8, 13, 20, 24, 25, 32, 40].map((bots) => ({ bots, items: Math.round(bots * 0.75), pairs: bots * 2 })),
+  ...[1, 2, 3, 4, 6, 10].map((bots) => ({ bots, items: Math.round(bots / 2), pairs: 0 })),
+  ...[1, 2, 3, 5, 6, 8, 13, 20, 24, 25, 32, 40].map((bots) => ({ bots, items: Math.round(bots * 0.75), pairs: bots * 2 })),
   // Every bot with every mark, so with the least room.
-  ...[1, 2, 12, 24, 32, 40].map((bots) => ({ bots, items: 30, pairs: bots * 3, full: true }))
+  ...[1, 2, 3, 6, 12, 24, 32, 40].map((bots) => ({ bots, items: 30, pairs: bots * 3, full: true }))
 ]
 
 const hit = (a: Box, b: Box) => a.left < b.right - 0.01 && b.left < a.right - 0.01 && a.top < b.bottom - 0.01 && b.top < a.bottom - 0.01
@@ -32,15 +33,22 @@ function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => vo
   }
 }
 
+/** The room of a bot's marks; its live dots take no more than they are high. */
+function roomOf(n: GraphNode, p: Placed): Box[] {
+  const boxes = markBoxes(n, p)
+  if (n.live.length > 0) boxes[boxes.length - 1].top = p.y + p.r + 3
+  return boxes
+}
+
 test('no label lies on another label, on a bot or on You, and all is inside the picture', () => {
   each((g, layout, where) => {
-    const marks = g.nodes.map((n) => ({ id: n.id, boxes: n.kind === 'you' ? [] : markBoxes(n, layout.nodes.get(n.id)!) }))
+    const marks = g.nodes.map((n) => ({ id: n.id, boxes: n.kind === 'you' ? [] : roomOf(n, layout.nodes.get(n.id)!) }))
     const you = layout.nodes.get(YOU)!
     marks.push({ id: 'You', boxes: [{ left: you.x - you.r, right: you.x + you.r, top: you.y - you.r, bottom: you.y + you.r }] })
     const labels = [...layout.nodes.values()].flatMap((p) => {
       if (!p.label) return []
       const { x, y, width, height } = p.label
-      const left = p.side === 'left' ? x - width : x
+      const left = p.side === 'left' ? x - width : p.side === 'center' ? x - width / 2 : x
       return [{ id: p.id, box: { left, right: left + width, top: y - height / 2, bottom: y + height / 2 } }]
     })
     assert.equal(labels.length, g.nodes.length - 1, `every bot has a label: ${where}`)
@@ -125,6 +133,44 @@ test('32 bots stand in a true circle from 560 px on; the ring is higher than wid
   // The bots get smaller and closer before that, but not small.
   assert.ok(shape(580).r >= 10 && shape(580).r < shape(1000).r)
   assert.ok(shape(580).radius < shape(1000).radius)
+})
+
+test('a few bots: names in the middle over and under You, two bots side by side, and as round as the panel allows', () => {
+  /** Rounded, and never -0. */
+  const whole = (n: number) => Math.round(n) + 0
+  const place = (options: CrowdOptions, width: number) => {
+    const snap = crowd(options)
+    const layout = layoutCircle(buildGraph(snap, { mac: 'all', bot: 'all', window: '7d' }, NOW), width, newRing(snap, NOW))
+    const bots = [...layout.nodes.values()].filter((p) => p.id !== YOU).map((p) => ({ x: whole(p.x - layout.cx), y: whole(p.y - layout.cy), side: p.side, name: whole(p.label!.x - layout.cx), leader: p.label!.leader }))
+    return { ...layout, bots, far: bots.map((b) => Math.hypot(b.x, b.y)) }
+  }
+  for (const width of [280, 330, 420, 580]) {
+    for (const pairs of [0, 4]) {
+      const one = place({ bots: 1, items: 1, pairs }, width)
+      assert.deepEqual(one.bots.map(({ x, side, name }) => [x, side, name]), [[0, 'center', 0]])
+      const [a, b] = place({ bots: 2, items: 1, pairs }, width).bots
+      assert.ok(a.y === 0 && b.y === 0 && a.x === -b.x, `two bots at ${width}`)
+      assert.ok(b.x >= 60, `two bots clear of You at ${width}`)
+      // No small line where nothing but the bot itself is in the way of its name.
+      for (const bots of [1, 2, 3, 6]) assert.ok(place({ bots, items: 3, pairs }, width).bots.every((p) => p.leader === null), `${bots} bots at ${width}`)
+    }
+    // Two that write to each other are at the top, the quiet third is straight under You.
+    const three = place({ bots: 3, items: 2, pairs: 4 }, width)
+    assert.deepEqual(three.bots.filter((p) => p.side === 'center').map((p) => [p.x, p.name, p.y > 0]), [[0, 0, true]])
+  }
+  for (const width of [420, 580]) for (const bots of [3, 6, 10]) assert.ok(place({ bots, items: 3 }, width).far.every((far) => Math.abs(far - 104) < 1), `${bots} bots at ${width} stand in a circle`)
+  // The picture is only as high as what is in it.
+  const heights = [0, 2, 3, 6].map((bots) => place({ bots }, 580).height)
+  assert.ok(heights[0] < 130 && heights[1] < 130 && heights[2] < heights[3], String(heights))
+})
+
+test('the middle over the ring is for a name only where the names beside it leave it room', () => {
+  const names = (bots: number, width: number) => {
+    const snap = crowd({ bots, pairs: 0 })
+    return [...layoutCircle(buildGraph(snap, { mac: 'all', bot: 'all', window: '7d' }, NOW), width, newRing(snap, NOW)).nodes.values()].filter((p) => p.side === 'center' && p.id !== YOU).length
+  }
+  assert.deepEqual([names(1, 456), names(3, 456), names(5, 456)], [1, 1, 1])
+  assert.equal(names(39, 456), 0)
 })
 
 test('a filter leaves the others where the ring has them, and a bot the ring does not know still shows', () => {

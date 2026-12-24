@@ -4,7 +4,7 @@
 import { buildGraph, edgeId, findEdge, graphMarks, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
-import { LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutName } from './layouts'
+import { DEFAULT_LAYOUT, LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutName } from './layouts'
 import { STUCK_LABEL, WINDOWS, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
@@ -39,7 +39,7 @@ export type UiState = {
   window: Window
   /** How the Graph tab draws the bots. */
   layout: LayoutName
-  /** The order of the bots in the Circle layout, kept so that nobody moves: see keepRing. */
+  /** The order of the bots in every layout but the Graph, kept so that nobody moves: see keepRing. */
   ring: Ring | null
   selection: Selection
   /** The trace open as a swimlane, if any. */
@@ -54,7 +54,7 @@ export const DEFAULT_UI: UiState = {
   mac: ALL,
   bot: ALL,
   window: '24h',
-  layout: 'graph',
+  layout: DEFAULT_LAYOUT,
   ring: null,
   selection: null,
   trace: null,
@@ -71,7 +71,7 @@ export function normalizeUi(value: unknown): UiState {
     mac: typeof v.mac === 'string' ? v.mac : ALL,
     bot: typeof v.bot === 'string' ? v.bot : ALL,
     window: v.window === '7d' ? '7d' : '24h',
-    layout: isLayout(v.layout) ? v.layout : 'graph',
+    layout: isLayout(v.layout) ? v.layout : DEFAULT_LAYOUT,
     ring: normalizeRing(v.ring),
     selection:
       sel && (sel.kind === 'node' || sel.kind === 'edge') && typeof sel.id === 'string' ? { kind: sel.kind, id: sel.id } : null,
@@ -301,7 +301,7 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
-    (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? 'graph')}` : '') +
+    (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? DEFAULT_LAYOUT)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
     (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and moving counts pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
     '</div></details>'
