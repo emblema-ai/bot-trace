@@ -93,7 +93,9 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
     stuck: [stuck],
     items: [item('Release Desk', 41), item('Release Desk', 44), item('Test Bench', 55)],
     botHomes,
-    liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ bot: 'App Builder', mac: 'Build Box', label: `Worker ${i}`, state: 'ready' })),
+    liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ bot: 'App Builder', mac: 'Build Box', label: `Worker ${i}`, state: 'ready', doing: null, work: null })),
+    liveUnknown: [],
+    workLists: [],
     workingBots: [],
     links,
     counts: { '24h': { all: {} }, '7d': { all: {} } },
@@ -188,7 +190,7 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
   assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
   assert.match(svg, /data-node="Release Desk"[^>]*aria-label="Release Desk: [^"]*idle until you answer/)
   // A live worker, or a chat at work without one, means it is not idle.
-  const worker = { bot: 'Release Desk', mac: 'Build Box', label: 'Worker 9', state: 'ready' }
+  const worker = { bot: 'Release Desk', mac: 'Build Box', label: 'Worker 9', state: 'ready', doing: null, work: null }
   assert.deepEqual(idle({ ...s, liveWorkers: [...s.liveWorkers, worker] }), ['Test Bench'])
   assert.deepEqual(idle({ ...s, workingBots: ['Release Desk'] }), ['Test Bench'])
   assert.ok(!draw({ ...s, workingBots: ['Release Desk'] }).includes('idle-ring'))

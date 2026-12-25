@@ -219,8 +219,85 @@ test('a run mailbox is the bot that briefs its workers', () => {
   assert.equal(model.traces.length, 1)
   assert.equal(t.holderLabel, 'Builder')
   // Builder's chat waits in its terminal, but only Needs you items make a trace wait on you.
-  assert.equal(t.state, 'moving')
+  // Its only worker reported success, so nothing is left to do.
+  assert.equal(t.state, 'done')
   assert.deepEqual(model.details.get(t.id)!.lanes.map((l) => l.label), ['Builder', 'Worker w1'])
+})
+
+/** One piece of work, minutes old: `[type, from, to, more]`, with the bots Ox and Zoo, and worker w1 of Ox. */
+type Mail = [type: string, from: string, to: string, more?: Record<string, unknown>]
+function piece(mail: Mail[], workers: Record<string, unknown>[] = []) {
+  const start = NOW - 30 * 60_000
+  const handles: Record<string, string> = { Ox: 'orca_session_id:s_ox', Zoo: 'orca_session_id:s_zoo', w1: 'structworker_t1', 'to w1': 'dispatch:ctx_w1', run: 'run:run_x', items: 'orca:items' }
+  const messages = mail.map(([type, from, to, { payload, ...more } = {}], i) => ({
+    id: `m${i}`, type, from_handle: handles[from], to_handle: handles[to], subject: 'Item 5: the menu', created_at: new Date(start + i * 60_000).toISOString(),
+    ...(from === 'w1' || to === 'to w1' ? { run_id: 'run_x' } : {}), payload: JSON.stringify({ ...(from === 'w1' || to === 'to w1' ? { dispatchId: 'ctx_w1' } : {}), ...(payload as object) }), ...more
+  }))
+  const worktrees = ['Ox', 'Zoo'].map((bot) => ({ path: `/w/${bot}`, displayName: bot, bot, botHome: true, agents: [{ orcaSessionId: handles[bot].slice(16), state: 'done' }] }))
+  const model = buildModel([box({ messages, worktrees, runs: [], workers })], NOW)
+  assert.equal(model.traces.length, 1)
+  return model.traces[0]
+}
+
+test('work that Orca knows to be over is done, not moving; when that cannot be known it moves', () => {
+  const reply = (to: number) => ({ thread_id: `m${to}` })
+  const report = (outcome: string) => ({ payload: { outcome } })
+  const inList = (state: string) => [{ dispatchId: 'ctx_w1', terminal: 'structworker_t1', state, liveness: 'live', host: 'local' }]
+  const over: [string, Mail[], Record<string, unknown>[]?][] = [
+    ['a question with a reply', [['question', 'Ox', 'Zoo'], ['status', 'Zoo', 'Ox', reply(0)]]],
+    ['a note', [['status', 'Ox', 'Zoo']]],
+    ['a worker that reported success', [['handoff', 'Ox', 'to w1'], ['worker_done', 'w1', 'run', report('succeeded')]]],
+    ['a worker the list calls succeeded, without its report', [['handoff', 'Ox', 'to w1'], ['status', 'w1', 'Ox']], inList('succeeded')]
+  ]
+  for (const [name, mail, workers] of over) assert.equal(piece(mail, workers).state, 'done', name)
+  const open: [string, Mail[], Record<string, unknown>[]?][] = [
+    ['a question without a reply', [['question', 'Ox', 'Zoo']]],
+    ['a question the asker wrote about again', [['question', 'Ox', 'Zoo'], ['status', 'Ox', 'Zoo', reply(0)]]],
+    ['one of two questions with a reply', [['question', 'Ox', 'Zoo'], ['question', 'Ox', 'Zoo'], ['status', 'Zoo', 'Ox', reply(0)]]],
+    ['a handoff', [['handoff', 'Ox', 'Zoo']]],
+    ['a worker at work', [['handoff', 'Ox', 'to w1'], ['status', 'w1', 'Ox']], inList('ready')],
+    ['a worker that failed', [['handoff', 'Ox', 'to w1'], ['worker_done', 'w1', 'run', report('failed')]]],
+    ['a worker that failed, whose handoff is no longer in the mail', [['worker_done', 'w1', 'run', report('failed')]]],
+    ['a report without an outcome', [['handoff', 'Ox', 'to w1'], ['worker_done', 'w1', 'run']]],
+    ['a worker with a new job after its report', [['handoff', 'Ox', 'to w1'], ['worker_done', 'w1', 'run', report('succeeded')], ['handoff', 'Ox', 'to w1']], inList('succeeded')],
+    ['an item the owner changed', [['status', 'items', 'Ox']]],
+    ['a reply to a message that is not in the mail', [['status', 'Zoo', 'Ox', { thread_id: 'gone' }]]],
+    ['a type of mail this version does not know', [['merge_ready', 'Ox', 'Zoo']]]
+  ]
+  for (const [name, mail, workers] of open) {
+    const { state, answered } = piece(mail, workers)
+    assert.deepEqual([state, answered], ['moving', false], name)
+  }
+  // "I take it" and "it is done" look the same: it moves, and is told apart.
+  const { state, answered } = piece([['handoff', 'Ox', 'Zoo'], ['status', 'Zoo', 'Ox', reply(0)]])
+  assert.deepEqual([state, answered], ['moving', true])
+})
+
+test('a live worker without a bot of its own works for the bot whose workers had its workspace before', () => {
+  const row = (id: string, workspace: string, more: Record<string, unknown> = {}) => ({ dispatchId: `ctx_${id}`, terminal: null, workspace, state: 'ready', liveness: 'live', host: 'local', ...more })
+  const mail = (id: string, bot: string) => ({ id: `m_${id}`, type: 'handoff', from_handle: `orca_session_id:s_${bot}`, to_handle: `dispatch:ctx_${id}`, run_id: `run_${id}`, subject: `Task ${id}`, created_at: '2026-12-12T17:00:00Z', payload: `{"dispatchId":"ctx_${id}"}` })
+  const worktrees = ['Ox', 'Zoo'].map((bot) => ({ path: `/w/${bot}`, displayName: bot, bot, botHome: true, agents: [{ orcaSessionId: `s_${bot}`, state: 'done' }] }))
+  const workers = [
+    row('next', 'a::/w/menu', { activity: 'working' }), row('first', 'a::/w/menu', { state: 'succeeded' }),
+    // Two bots had this one, and nobody the last.
+    row('both', 'a::/w/shared', { activity: 'idle' }), row('ox', 'a::/w/shared', { state: 'succeeded' }), row('zoo', 'a::/w/shared', { state: 'succeeded' }),
+    row('alone', 'a::/w/new'),
+    row('closed', 'a::/w/menu', { liveness: 'exited' })
+  ]
+  const model = buildModel([box({ messages: [mail('first', 'Ox'), mail('ox', 'Ox'), mail('zoo', 'Zoo')], worktrees, workers, runs: [] })], NOW)
+  assert.deepEqual(model.liveWorkers.map(({ bot, dispatch, doing, earlier }) => ({ bot, dispatch, doing, earlier })), [{ bot: 'Ox', dispatch: 'ctx_next', doing: 'working', earlier: ['ctx_first', 'ctx_closed'] }])
+  // The panel does not count them either, and the text says how many they are.
+  assert.deepEqual(model.liveUnknown, [{ mac: BOX, workers: 2 }])
+
+  // Its title comes from its own row, else from the worker before it: then as a follow-up, without a time.
+  const list = (...rows: Record<string, unknown>[]) => toSnapshot(model, NOW, new Map([['Ox', { rows, error: null }]]))
+  const first = { dispatchId: 'ctx_first', title: 'Build the menu', state: 'completed', startedAt: NOW - HOUR, pr: null }
+  assert.deepEqual(list(first).liveWorkers[0].work, { title: 'Build the menu', followUp: true, startedAt: null, pr: null })
+  assert.deepEqual(list(first, { ...first, dispatchId: 'ctx_next', title: 'Fix the menu', state: 'working' }).liveWorkers[0].work, { title: 'Fix the menu', followUp: false, startedAt: NOW - HOUR, pr: null })
+  assert.equal(list().liveWorkers[0].work, null)
+  // What the list calls working without an open session is counted apart, never as live.
+  const closed = list({ ...first, dispatchId: 'ctx_closed', state: 'working' })
+  assert.deepEqual([closed.liveWorkers.length, closed.workLists], [1, [{ bot: 'Ox', error: null, notOpen: 1 }]])
 })
 
 test('handles, references and escalations parse as the CLI writes them', () => {
@@ -302,7 +379,7 @@ test('a stuck entry says why in full, names the worker and its bot, and since wh
   assert.equal(s.laneLabel, 'Worker s1 · Deploy Preview')
   assert.equal(s.bot, 'Release Desk')
   assert.equal(s.since, Date.parse('2026-12-12T10:00:00Z'))
-  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready' }])
+  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', doing: null, earlier: [] }])
 
   const permission = escalated({
     subject: 'Worker is waiting for permission',

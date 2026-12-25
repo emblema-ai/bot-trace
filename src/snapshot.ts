@@ -4,6 +4,7 @@ import {
   HOUR,
   WINDOWS,
   type BotLink,
+  type LiveWorker,
   type Model,
   type NeedsYouItem,
   type ReadTimes,
@@ -11,14 +12,26 @@ import {
   type TraceDetail,
   type TraceState,
   type TraceSummary,
-  type Window
+  type Window,
+  type WorkLists
 } from './model'
 import { plural } from './parts'
 
 export type TraceRow = Pick<
   TraceSummary,
-  'id' | 'label' | 'state' | 'holderLabel' | 'heldSince' | 'lastAt' | 'macs' | 'bots' | 'stuck' | 'count' | 'items'
+  'id' | 'label' | 'state' | 'answered' | 'holderLabel' | 'heldSince' | 'lastAt' | 'macs' | 'bots' | 'stuck' | 'count' | 'items'
 >
+
+/** What a worker works on, as its bot's list of work says. */
+export type Work = {
+  title: string
+  /** The title is the one of the worker it goes on from: the list does not have the follow-up itself. */
+  followUp: boolean
+  startedAt: number | null
+  pr: { number: number; state: string | null; url: string | null } | null
+}
+/** `work` is null when the list of work was not read, or does not have the worker. */
+export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'doing'> & { work: Work | null }
 
 export type Snapshot = {
   generatedAt: number
@@ -29,7 +42,11 @@ export type Snapshot = {
   items: NeedsYouItem[]
   /** Every bot, with the Orca it lives on. */
   botHomes: Model['botHomes']
-  liveWorkers: Model['liveWorkers']
+  liveWorkers: LiveRow[]
+  liveUnknown: Model['liveUnknown']
+  /** The bots whose list of work was asked for: why it could not be read, and how many workers it
+   * calls working that have no open session. */
+  workLists: { bot: string; error: string | null; notOpen: number }[]
   workingBots: Model['workingBots']
   /** Handoffs and questions between bots in the last 7 days. */
   links: BotLink[]
@@ -46,14 +63,40 @@ export const MAX_EVENTS = 400
 /** Bump when the snapshot's shape changes: a stored snapshot of another version is not read. */
 export const SNAPSHOT_VERSION = 3
 
-export function toSnapshot(model: Model, now: number): Snapshot {
+type Raw = Record<string, unknown>
+
+function workOf(row: Raw, followUp: boolean): Work | null {
+  if (typeof row.title !== 'string' || !row.title) return null
+  const pr = isObj(row.pr) && typeof row.pr.number === 'number' ? { number: row.pr.number, state: /^[a-z_]{1,12}$/i.test(String(row.pr.state)) ? String(row.pr.state) : null, url: textOrNull(row.pr.url) } : null
+  return { title: row.title, followUp, startedAt: followUp ? null : numOrNull(row.startedAt), pr }
+}
+
+/** Each live worker with its row in its bot's list of work, or the row of the one it goes on from. */
+function withWork(live: readonly LiveWorker[], lists: WorkLists): Pick<Snapshot, 'liveWorkers' | 'workLists'> {
+  const open = new Set(live.map((w) => w.dispatch))
+  return {
+    liveWorkers: live.map(({ dispatch, earlier, ...w }) => {
+      const rows = new Map((lists.get(w.bot)?.rows ?? []).map((row) => [row.dispatchId, row]))
+      const own = rows.get(dispatch)
+      const before = earlier.map((d) => rows.get(d)).find((row) => row !== undefined)
+      // The list knows an agent at rest too, but only for a worker on the bot's own Orca.
+      const doing = w.doing ?? (own?.idle === true ? 'resting' : null)
+      return { ...w, doing, work: own ? workOf(own, false) : before ? workOf(before, true) : null }
+    }),
+    workLists: [...lists].map(([bot, { rows, error }]) => ({ bot, error, notOpen: rows.filter((r) => r.state === 'working' && !open.has(String(r.dispatchId))).length }))
+  }
+}
+
+/** `work`: what the bots' lists of work say, for the live workers. */
+export function toSnapshot(model: Model, now: number, work: WorkLists = new Map()): Snapshot {
   const since = now - WINDOWS['7d']
   const traces = model.traces
     .filter((t) => t.lastAt >= since || t.items.length > 0)
-    .map(({ id, label, state, holderLabel, heldSince, lastAt, macs, bots, stuck, count, items }) => ({
+    .map(({ id, label, state, answered, holderLabel, heldSince, lastAt, macs, bots, stuck, count, items }) => ({
       id,
       label,
       state,
+      answered,
       holderLabel,
       heldSince,
       lastAt,
@@ -70,7 +113,8 @@ export function toSnapshot(model: Model, now: number): Snapshot {
     stuck: model.stuck.filter((s) => s.live || (s.traceId !== null && ids.has(s.traceId))),
     items: model.items.map((item) => ({ ...item, traceIds: item.traceIds.filter((id) => ids.has(id)) })),
     botHomes: model.botHomes,
-    liveWorkers: model.liveWorkers,
+    ...withWork(model.liveWorkers, work),
+    liveUnknown: model.liveUnknown,
     workingBots: model.workingBots,
     links: model.links.filter((l) => l.at >= since),
     counts: model.counts,
@@ -83,7 +127,6 @@ export function toSnapshot(model: Model, now: number): Snapshot {
 // ---------------------------------------------------------------------------------------------
 // A snapshot that came from storage or an older version: check its shape before drawing it.
 
-type Raw = Record<string, unknown>
 const isObj = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v)
 const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
@@ -96,6 +139,7 @@ const readTimes = (v: unknown): ReadTimes => {
 }
 const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
 const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
+const DOING: readonly LiveWorker['doing'][] = ['working', 'command', 'answer', 'resting']
 const STUCK_KINDS: readonly StuckItem['kind'][] = ['permission', 'usage-limit', 'stopped', 'error', 'mail', 'blocked']
 
 /**
@@ -111,6 +155,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       id: t.id as string,
       label: text(t.label, 'Trace'),
       state: STATES.includes(t.state as TraceState) ? (t.state as TraceState) : 'quiet',
+      answered: t.answered === true,
       holderLabel: text(t.holderLabel),
       heldSince: num(t.heldSince),
       lastAt: num(t.lastAt),
@@ -184,7 +229,9 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       .map((b) => ({ name: b.name as string, mac: text(b.mac), id: typeof b.id === 'string' && BOT_ID.test(b.id) ? b.id : null })),
     liveWorkers: rows(raw.liveWorkers)
       .filter((w) => typeof w.bot === 'string')
-      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state) })),
+      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), doing: DOING.find((d) => d === w.doing) ?? null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
+    liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), workers: num(u.workers) })),
+    workLists: rows(raw.workLists).map((l) => ({ bot: text(l.bot), error: textOrNull(l.error), notOpen: num(l.notOpen) })),
     workingBots: texts(raw.workingBots),
     links,
     counts: { '24h': window('24h'), '7d': window('7d') },
@@ -237,7 +284,7 @@ export function filterStuck(
   )
 }
 
-/** The pieces of work that move: with mail in the last 6 hours, neither stuck nor waiting on the user. */
+/** The pieces of work that move: with mail in the last 6 hours, and neither stuck, waiting on the user nor done. */
 export function filterMoving(rows: readonly TraceRow[], f: Filters, now: number): TraceRow[] {
   return filterTraces(rows, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now))
 }
@@ -276,8 +323,8 @@ export const LEGEND: { state: TraceState; text: string }[] = [
     state: 'stuck',
     text: 'A worker waits on a permission prompt, hit its usage limit, stopped without reporting, lost mail or is blocked. It clears once later mail shows it moved on.'
   },
-  { state: 'moving', text: 'Mail in the last 6 hours, and neither stuck nor waiting on you.' },
-  { state: 'done', text: 'Ended with a worker report over an hour ago.' },
+  { state: 'moving', text: 'Mail in the last 6 hours, and not known to be done. A reply to a handoff can mean accepted or done, so that counts as moving.' },
+  { state: 'done', text: 'Every question has a reply, every worker reported success and no handoff is open, or it ended with a worker report over an hour ago.' },
   { state: 'quiet', text: 'No mail for 6 hours.' }
 ]
 

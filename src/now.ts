@@ -2,7 +2,7 @@
 // JSON. The worker writes both after every pass (now-file.ts). Every count comes from the functions
 // the panel counts with. Pure.
 import { buildGraph, graphMarks } from './graph'
-import { STUCK_LABEL, WINDOWS, clip, type StuckKind } from './model'
+import { STUCK_LABEL, WINDOWS, clip, type LiveWorker, type StuckKind } from './model'
 import { hhmm, plain, plural, span } from './parts'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 
@@ -17,8 +17,18 @@ export type Now = {
   stuck: { bot: string | null; server: string; workspace: string | null; worker: string; kind: StuckKind; reason: string; since: string; limitLifts: string | null; promptShows: boolean }[]
   /** The green dots: open sessions. */
   live: { bot: string; workers: number }[]
+  /** The same workers one by one: by bot, the most workers first; those at work first, then the
+   * newest. `title` is null when its bot's list of work was not read or does not have it, and with
+   * `followUp` it is the one of the worker it goes on from. */
+  running: { bot: string; server: string; worker: string; title: string | null; followUp: boolean; doing: LiveWorker['doing']; startedAt: string | null; pr: { number: number; state: string | null; url: string | null } | null }[]
+  /** The bots whose list of work could not be read, so their titles are missing or old. */
+  titlesNotRead: { bot: string; error: string }[]
+  /** Live workers in no number here, as their bot is not known; and what a list of work calls
+   * working while no session of it is open. */
+  notCounted: { botUnknown: { server: string; workers: number }[]; notOpen: { bot: string; workers: number }[] }
   atWork: string[]
-  moving: { title: string; holder: string; since: string; bots: string[] }[]
+  /** `answered`: all that is left of it are handoffs that got a reply, accepted or done. */
+  moving: { title: string; holder: string; since: string; bots: string[]; answered: boolean }[]
   questions: { from: string; to: string; subject: string; since: string }[]
 }
 
@@ -28,6 +38,8 @@ const WEEK: Filters = { ...DAY, window: '7d' }
 
 const iso = (at: number) => new Date(at).toISOString()
 const isoOrNull = (at: number | null) => (at === null ? null : iso(at))
+/** Those at work first, those whose session is only open last. */
+const BY_DOING: readonly LiveWorker['doing'][] = ['working', 'command', 'answer', null, 'resting']
 /** One line of plain text. */
 const say = (text: string) => plain(text).replace(/\s+/g, ' ').trim()
 
@@ -35,6 +47,7 @@ export function nowOf(snap: Snapshot): Now {
   const at = snap.generatedAt
   const day = graphMarks(buildGraph(snap, DAY, at))
   const week = buildGraph(snap, WEEK, at)
+  const live = [...day.live].sort((a, b) => b.workers - a.workers)
   return {
     madeAt: iso(at),
     servers: snap.hosts.map((h) => ({
@@ -59,9 +72,29 @@ export function nowOf(snap: Snapshot): Now {
       limitLifts: isoOrNull(s.until),
       promptShows: s.live
     })),
-    live: day.live.map((b) => ({ bot: say(b.name), workers: b.workers })).sort((a, b) => b.workers - a.workers),
+    live: live.map((b) => ({ bot: say(b.name), workers: b.workers })),
+    running: live.flatMap((b) =>
+      snap.liveWorkers
+        .filter((w) => w.bot === b.name)
+        .sort((x, y) => BY_DOING.indexOf(x.doing) - BY_DOING.indexOf(y.doing) || (y.work?.startedAt ?? 0) - (x.work?.startedAt ?? 0))
+        .map(({ bot, mac, label, doing, work }) => ({
+          bot: say(bot),
+          server: say(mac),
+          worker: say(label),
+          title: work && say(work.title),
+          followUp: work?.followUp === true,
+          doing,
+          startedAt: isoOrNull(work?.startedAt ?? null),
+          pr: work?.pr ? { number: work.pr.number, state: work.pr.state && say(work.pr.state), url: work.pr.url && say(work.pr.url) } : null
+        }))
+    ),
+    titlesNotRead: snap.workLists.flatMap((l) => (l.error === null ? [] : [{ bot: say(l.bot), error: clip(say(l.error), 120) }])),
+    notCounted: {
+      botUnknown: snap.liveUnknown.map((u) => ({ server: say(u.mac), workers: u.workers })),
+      notOpen: snap.workLists.filter((l) => l.notOpen > 0).map((l) => ({ bot: say(l.bot), workers: l.notOpen }))
+    },
     atWork: snap.workingBots.map(say),
-    moving: filterMoving(snap.traces, DAY, at).map((t) => ({ title: say(t.label), holder: say(t.holderLabel), since: iso(t.heldSince), bots: t.bots.map(say) })),
+    moving: filterMoving(snap.traces, DAY, at).map((t) => ({ title: say(t.label), holder: say(t.holderLabel), since: iso(t.heldSince), bots: t.bots.map(say), answered: t.answered })),
     questions: week.links.filter((l) => l.open).map((l) => ({ from: say(l.from), to: say(l.to), subject: say(l.subject), since: iso(l.at) }))
   }
 }
@@ -69,7 +102,9 @@ export function nowOf(snap: Snapshot): Now {
 // ---------------------------------------------------------------------------------------------
 // The text. A language model pays for each word of it, so a list ends after a few rows, and says so.
 
-export const MOST = { items: 12, stuck: 6, stuckLong: 3, holders: 8, questions: 4, names: 10 }
+export const MOST = { items: 12, stuck: 6, stuckLong: 3, workers: 16, ofABot: 5, holders: 8, questions: 4, names: 10 }
+
+const DOING: Record<NonNullable<LiveWorker['doing']>, string> = { working: 'working', command: 'waits for its own command', answer: 'waits for an answer', resting: 'at rest' }
 
 /** What it quotes stays between its quotes. */
 const quote = (text: string, max: number) => `"${clip(text, max).replace(/"/g, "'")}"`
@@ -117,8 +152,41 @@ export function nowText(n: Now): string {
     (s.limitLifts ? ` The limit lifts ${clock(s.limitLifts)}.` : '') +
     (s.promptShows ? ' Orca shows the prompt now.' : '')
 
+  type Running = Now['running'][number]
+  const workerWords = (w: Running) => {
+    // Without a title its label, which has the name of its workspace: that too is chosen by others.
+    const what = w.title === null ? quote(w.worker, 60) : `${w.followUp ? 'follow-up of ' : ''}${quote(w.title, 60)}`
+    const facts = [
+      ...(w.title === null ? ['no title'] : []),
+      w.doing === null ? 'state not known' : DOING[w.doing],
+      ...(w.startedAt === null ? [] : [`for ${span(made - Date.parse(w.startedAt))}`]),
+      ...(w.pr === null ? [] : [`PR ${w.pr.number}${w.pr.state ? ` ${w.pr.state}` : ''}`])
+    ]
+    return `${what} (${facts.join(', ')})`
+  }
+  const inAll = (doing: LiveWorker['doing'], words: string) => {
+    const some = n.running.filter((w) => w.doing === doing).length
+    return some > 0 ? [`${some} ${words}`] : []
+  }
+  /** A line for each bot, until the text has enough workers; what is left out of a bot is said there. */
+  const bots: string[] = []
+  const restOfRunning: Running[] = []
+  let shown = 0
+  for (const { bot, workers } of n.live) {
+    const all = n.running.filter((w) => w.bot === bot)
+    const some = all.slice(0, Math.min(MOST.ofABot, MOST.workers - shown))
+    shown += some.length
+    if (some.length === 0) restOfRunning.push(...all)
+    else bots.push(`- ${bot} ${workers}: ${some.map(workerWords).join('; ')}${all.length > some.length ? `; and ${all.length - some.length} more` : ''}`)
+  }
+  const notCounted = [
+    ...(n.notCounted.botUnknown.length > 0 ? [`live workers whose bot is not known (${most(n.notCounted.botUnknown.map((u) => `${u.server} ${u.workers}`), 'server')})`] : []),
+    ...(n.notCounted.notOpen.length > 0 ? [`work that Orca lists as working, but without an open session (${most(n.notCounted.notOpen.map((o) => `${o.bot} ${o.workers}`), 'bot')})`] : [])
+  ]
+
+  const answered = n.moving.filter((t) => t.answered)
   const held = new Map<string, Now['moving']>()
-  for (const t of n.moving) held.set(t.holder, [...(held.get(t.holder) ?? []), t])
+  for (const t of n.moving) if (!t.answered) held.set(t.holder, [...(held.get(t.holder) ?? []), t])
   const holders = [...held.values()]
   const holderLine = (all: Now['moving']) => {
     const [latest] = all
@@ -152,10 +220,21 @@ export function nowText(n: Now): string {
     ...(stuckLong.length > 0 ? ['For more than a day, maybe leftovers:', ...rows(stuckLong, MOST.stuckLong, stuckLine(60), stuckBot)] : []),
     '',
     `RUNNING: ${plural(n.live.reduce((sum, b) => sum + b.workers, 0), 'live worker')}${missing('workers')}`,
-    ...(n.live.length > 0 ? [`Live means that its session is open, not that it is busy: ${most(n.live.map((b) => `${b.bot} ${b.workers}`), 'bot')}`] : []),
+    ...(n.live.length > 0
+      ? [
+          `Live means that its session is open. When they were read: ${[...inAll('working', 'working'), ...inAll('command', 'waiting for their own command'), ...inAll('answer', 'waiting for an answer'), ...inAll('resting', 'at rest'), ...inAll(null, 'state not known')].join(', ')}.`,
+          'The bot with the most is first; of one bot, those at work, then the newest. The time is since the worker started.',
+          ...bots,
+          ...(restOfRunning.length > 0 ? [`and ${restOfRunning.length} more: ${tally(restOfRunning.map((w) => w.bot), 'bot')}`] : [])
+        ]
+      : []),
+    ...(n.titlesNotRead.length > 0 ? [`TITLES NOT READ, so missing or old: ${most(n.titlesNotRead.map((t) => `${t.bot} (${quote(t.error, 60)})`), 'bot')}`] : []),
+    ...(notCounted.length > 0 ? [`Not counted: ${notCounted.join('; ')}`] : []),
     `Busy now, in the bot's own chat or a chat in its workspaces: ${n.atWork.length === 0 ? 'none' : most(n.atWork, 'bot')}`,
     '',
-    `MOVING WORK: ${plural(n.moving.length, 'piece')} with mail in the last 6 hours. Who holds them, the newest first${missing('mail')}`,
+    `MOVING WORK: ${plural(n.moving.length, 'piece')} with mail in the last 6 hours, not known to be done${missing('mail')}`,
+    ...(answered.length > 0 ? [`${answered.length} of them: a handoff that got a reply, which can mean taken or done. By who holds them: ${tally(answered.map((t) => t.holder), 'holder')}`] : []),
+    ...(holders.length > 0 ? [`${answered.length > 0 ? `The other ${n.moving.length - answered.length}, by` : 'By'} holder, the newest first:`] : []),
     ...holders.slice(0, MOST.holders).map((all) => `- ${holderLine(all)}`),
     ...(restOfMoving.length > 0 ? [`and ${restOfMoving.length} more: ${tally(restOfMoving.map((t) => t.holder), 'holder')}`] : []),
     '',

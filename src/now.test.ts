@@ -1,13 +1,15 @@
 // The picture of right now as a text: the numbers of the panel, what it leaves out and says so, and
 // what a reader must be able to tell from the text alone.
+import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW, crowd } from '../test/crowd'
 import { DEMO_NOW, demoList } from '../test/demo'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
 import { LIVE_NOW, liveSizeHosts } from '../test/live-size'
+import { exampleSnapshot } from '../test/now-example'
 import { HOUR, buildModel, type NeedsYouItem, type StuckItem } from './model'
 import { MOST, nowOf, nowText } from './now'
-import { toSnapshot, type Snapshot } from './snapshot'
+import { toSnapshot, type LiveRow, type Snapshot } from './snapshot'
 import { DEFAULT_UI, renderApp } from './view'
 
 const textOf = (snap: Snapshot) => nowText(nowOf(snap))
@@ -37,8 +39,9 @@ function busy(): Snapshot {
     items: base.items.map((i) => ({ ...i, title })),
     stuck: bots.map((bot, i): StuckItem => ({ ...base.stuck[0], bot, workspace: `workspace-of-${i}`, reason: `Stopped on an error without reporting: ${title}`, since: CROWD_NOW - (i % 2 ? 2 : 50) * HOUR, live: false })),
     workingBots: bots,
+    liveWorkers: base.liveWorkers.map((w, i) => ({ ...w, doing: (['working', 'command', 'resting', null] as const)[i % 4], work: { title, followUp: i % 5 === 4, startedAt: CROWD_NOW - i * 7 * 60_000, pr: i % 3 ? null : { number: 100 + i, state: 'draft', url: null } } })),
     links: base.links.map((l, i) => ({ ...l, type: 'question', subject: title, open: i % 3 === 0 })),
-    traces: bots.flatMap((bot, i) => [0, 1].map((k) => ({ id: `tr_${i}_${k}`, label: title, state: 'moving' as const, holderLabel: bot, heldSince: CROWD_NOW - (i + k) * 60_000, lastAt: CROWD_NOW - i * 60_000, macs: ['Laptop'], bots: [bot], stuck: [], count: 3, items: [] })))
+    traces: bots.flatMap((bot, i) => [0, 1].map((k) => ({ id: `tr_${i}_${k}`, label: title, state: 'moving' as const, answered: i % 3 === 0, holderLabel: bot, heldSince: CROWD_NOW - (i + k) * 60_000, lastAt: CROWD_NOW - i * 60_000, macs: ['Laptop'], bots: [bot], stuck: [], count: 3, items: [] })))
   }
 }
 
@@ -71,7 +74,14 @@ test('every number is the one the panel shows', () => {
     assert.equal(stuck ? Number(stuck[1]) + Number(stuck[2]) : 0, n.stuck.length, name)
     const moving = section(text, 'MOVING WORK')
     assert.ok(moving[0].includes(`: ${n.moving.length} piece`), moving[0])
-    assert.equal(sum(moving.map((l) => Number(/^- .*? has (\d+): "/.exec(l)?.[1] ?? /^and (\d+) more/.exec(l)?.[1] ?? 0))), n.moving.length, name)
+    assert.equal(sum(moving.map((l) => Number(/^- .*? has (\d+): "/.exec(l)?.[1] ?? /^and (\d+) more/.exec(l)?.[1] ?? /^(\d+) of them: /.exec(l)?.[1] ?? 0))), n.moving.length, name)
+    const running = section(text, 'RUNNING')
+    assert.ok(running[0].startsWith(`RUNNING: ${sum(n.live.map((b) => b.workers))} live worker`), running[0])
+    assert.equal(n.running.length, chip(day, 'live'), `${name}: each live worker has its row in the JSON`)
+    // Of the first bots " 7: " says how many, "and 9 more" the rest, and what they do adds up to all.
+    const rows = running.filter((l) => l.startsWith('- '))
+    assert.equal(sum(rows.map((l) => Number(/^- .*? (\d+): /.exec(l)?.[1]))) + Number(/^and (\d+) more: /m.exec(running.join('\n'))?.[1] ?? 0), n.running.length, name)
+    if (rows.length > 0) assert.equal(sum([...running[1].slice(running[1].indexOf('read:')).matchAll(/(\d+) /g)].map((m) => Number(m[1]))), n.running.length, running[1])
   }
 })
 
@@ -85,7 +95,7 @@ test('the demo, word for word: what a bot reads', () => {
   assert.match(items[1], /^- .+ \(since .*\d\d:\d\d\): .+ on Build Box, item \d+ ".+"$/)
   const since = nowOf(demoList().snapshot!).needsYou.map((i) => i.since)
   assert.deepEqual(since, [...since].sort(), 'oldest first')
-  assert.ok(section(text, 'RUNNING').some((l) => l.startsWith('Live means that its session is open, not that it is busy: ')))
+  assert.equal(section(text, 'RUNNING')[1], 'Live means that its session is open. When they were read: 2 state not known.')
 })
 
 test('a server that was not read is named, and a count without it never looks whole', () => {
@@ -117,16 +127,17 @@ test('nothing to report is said, not left out', () => {
     ['NEEDS THE OWNER: nothing'],
     ['STUCK WORKERS: none'],
     ['RUNNING: 0 live workers', "Busy now, in the bot's own chat or a chat in its workspaces: none"],
-    ['MOVING WORK: 0 pieces with mail in the last 6 hours. Who holds them, the newest first'],
+    ['MOVING WORK: 0 pieces with mail in the last 6 hours, not known to be done'],
     ['QUESTIONS BETWEEN BOTS WITHOUT AN ANSWER: none']
   ])
 })
 
-test('30 bots take under 6 KB on a busy day, and under 8 KB whatever they have', () => {
+test('30 bots take under 9 KB on a busy day, and under 10 KB whatever they have', () => {
   const all = busy()
+  // Every bot has seven live workers there, and every title is longer than its line.
   const day: Snapshot = { ...all, items: all.items.slice(0, 15), stuck: all.stuck.slice(0, 8), workingBots: all.workingBots.slice(0, 10), liveWorkers: all.liveWorkers.slice(0, 40), links: crowd({ bots: 30, pairs: 60 }).links }
-  assert.ok(bytes(textOf(day)) < 6 * 1024, `${bytes(textOf(day))} bytes`)
-  assert.ok(bytes(textOf(all)) < 8 * 1024, `${bytes(textOf(all))} bytes`)
+  assert.ok(bytes(textOf(day)) < 9 * 1024, `${bytes(textOf(day))} bytes`)
+  assert.ok(bytes(textOf(all)) < 10 * 1024, `${bytes(textOf(all))} bytes`)
 })
 
 test('a list that is cut says how many more and whose, and the JSON has all of it', () => {
@@ -137,7 +148,16 @@ test('a list that is cut says how many more and whose, and the JSON has all of i
   assert.equal(items.filter((l) => l.startsWith('- ')).length, MOST.items)
   assert.match(items[MOST.items + 1], new RegExp(`^and ${40 - MOST.items} more: `))
   // Long lists of names are cut too, and say so.
-  assert.match(section(text, 'RUNNING')[2], new RegExp(`and ${30 - MOST.names} more bots$`))
+  assert.match(section(text, 'RUNNING').find((l) => l.startsWith('Busy now'))!, new RegExp(`and ${30 - MOST.names} more bots$`))
+  // Of the live workers the first of the first bots have a title, in the last bot as many as still fit.
+  const running = section(text, 'RUNNING')
+  const rows = running.filter((l) => l.startsWith('- '))
+  assert.equal(rows.length, Math.ceil(MOST.workers / MOST.ofABot))
+  assert.equal([...rows.join('\n').matchAll(/"A long title /g)].length, MOST.workers)
+  assert.ok(rows[0].endsWith(`; and ${7 - MOST.ofABot} more`), rows[0])
+  assert.match(running.find((l) => l.startsWith('and '))!, new RegExp(`^and ${(30 - rows.length) * 7} more: .+ and ${30 - rows.length - MOST.names} more bots$`))
+  assert.equal(n.running.length, 210)
+  assert.ok(n.running.every((w) => w.title?.endsWith('of a list should be')), 'uncut in the JSON')
   assert.deepEqual([n.needsYou.length, n.stuck.length, n.moving.length, n.atWork.length], [40, 30, 60, 30])
   // The names after "and N more" add up, when there are few enough of them.
   const few: Snapshot = { ...snap, items: snap.items.map((i, k) => ({ ...i, bot: ['Docs Bot', 'Test Bench', 'Ox'][k % 3] })) }
@@ -147,7 +167,7 @@ test('a list that is cut says how many more and whose, and the JSON has all of i
 test('a cut list of names says what they are: holders are not all bots, and "bot unknown" is none', () => {
   const [trace] = busy().traces
   const labels = [...Array.from({ length: 12 }, (_, i) => `Worker e45c${i + 10}`), ...Array.from({ length: 6 }, (_, i) => `Run: Job ${i}`), 'Chat in checkout', 'Docs Bot']
-  const traces = labels.map((holderLabel, i) => ({ ...trace, id: `tr_${i}`, holderLabel, bots: ['Docs Bot'] }))
+  const traces = labels.map((holderLabel, i) => ({ ...trace, id: `tr_${i}`, answered: false, holderLabel, bots: ['Docs Bot'] }))
   const moving = section(textOf({ ...NOTHING, traces }), 'MOVING WORK')
   assert.match(moving[moving.length - 1], new RegExp(`^and ${20 - MOST.holders} more: Worker .+ and ${20 - MOST.holders - MOST.names} more holders$`))
   assert.ok(!moving.some((l) => /more bots?$/.test(l)))
@@ -174,6 +194,94 @@ test('a new stuck worker or question is never hidden behind old ones', () => {
   assert.equal(questions[0], 'QUESTIONS BETWEEN BOTS WITHOUT AN ANSWER: 1 from the last day, 20 older')
   assert.match(questions[1], /^- 1h \(since 15:00\): Ox asked Test Bench "/)
   assert.equal(questions[2], 'Older, maybe leftovers, by who was asked: Docs Bot 20')
+})
+
+const WITH_BOTS: Snapshot = { ...NOTHING, botHomes: ['Docs Bot', 'Release Desk', 'Test Bench'].map((name) => ({ name, mac: 'Build Box', id: null })) }
+/** A live worker of a bot; `work: null` is one whose title is not known. */
+const runs = (bot: string, doing: LiveRow['doing'], title: string | null, more: Partial<NonNullable<LiveRow['work']>> = {}): LiveRow => ({
+  bot, mac: 'Build Box', label: 'Worker ab12cd · Checkout', state: 'ready', doing, work: title === null ? null : { title, followUp: false, startedAt: CROWD_NOW - 20 * 60_000, pr: null, ...more }
+})
+
+test('a bot with several workers: what each works on, since when and its pull request, those at work first', () => {
+  const pr = { number: 120, state: 'open', url: 'https://example.com/pull/120' }
+  const liveWorkers = [
+    runs('Docs Bot', 'resting', 'Check the links', { startedAt: CROWD_NOW - 26 * HOUR }),
+    runs('Release Desk', 'resting', 'Clean the cache'),
+    runs('Release Desk', 'command', 'Run all tests', { startedAt: CROWD_NOW - 2 * HOUR }),
+    runs('Release Desk', 'working', 'Sign the installer', { startedAt: CROWD_NOW - 3 * HOUR, pr }),
+    runs('Release Desk', 'working', 'Write the notes', { startedAt: CROWD_NOW - 5 * 60_000 }),
+    runs('Docs Bot', null, null),
+    runs('Docs Bot', 'answer', 'Rename the guide', { followUp: true, startedAt: null })
+  ]
+  const snap: Snapshot = { ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Release Desk', error: null, notOpen: 2 }, { bot: 'Docs Bot', error: null, notOpen: 0 }], liveUnknown: [{ mac: 'Build Box', workers: 1 }] }
+  assert.deepEqual(section(textOf(snap), 'RUNNING'), [
+    'RUNNING: 7 live workers',
+    'Live means that its session is open. When they were read: 2 working, 1 waiting for their own command, 1 waiting for an answer, 2 at rest, 1 state not known.',
+    'The bot with the most is first; of one bot, those at work, then the newest. The time is since the worker started.',
+    '- Release Desk 4: "Write the notes" (working, for 5m); "Sign the installer" (working, for 3h, PR 120 open); "Run all tests" (waits for its own command, for 2h); "Clean the cache" (at rest, for 20m)',
+    '- Docs Bot 3: follow-up of "Rename the guide" (waits for an answer); "Worker ab12cd · Checkout" (no title, state not known); "Check the links" (at rest, for 1d 2h)',
+    'Not counted: live workers whose bot is not known (Build Box 1); work that Orca lists as working, but without an open session (Release Desk 2)',
+    "Busy now, in the bot's own chat or a chat in its workspaces: none"
+  ])
+  const n = nowOf(snap)
+  assert.deepEqual(n.running[1], { bot: 'Release Desk', server: 'Build Box', worker: 'Worker ab12cd · Checkout', title: 'Sign the installer', followUp: false, doing: 'working', startedAt: '2026-12-14T13:00:00.000Z', pr })
+  assert.deepEqual(n.notCounted, { botUnknown: [{ server: 'Build Box', workers: 1 }], notOpen: [{ bot: 'Release Desk', workers: 2 }] })
+})
+
+test('a list of work that was not read: its bot keeps its number, and the text says what is missing', () => {
+  const liveWorkers = [runs('Docs Bot', 'working', null), runs('Docs Bot', 'working', null), runs('Test Bench', 'working', 'Speed up the suite')]
+  const lines = section(textOf({ ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Docs Bot', error: 'no answer "in time"\n', notOpen: 0 }, { bot: 'Test Bench', error: null, notOpen: 0 }] }), 'RUNNING')
+  assert.equal(lines[0], 'RUNNING: 3 live workers')
+  assert.deepEqual(lines.slice(3, 6), [
+    '- Docs Bot 2: "Worker ab12cd · Checkout" (no title, working); "Worker ab12cd · Checkout" (no title, working)',
+    '- Test Bench 1: "Speed up the suite" (working, for 20m)',
+    `TITLES NOT READ, so missing or old: Docs Bot ("no answer 'in time'")`
+  ])
+})
+
+test('the title of a running worker stays one short quoted text, whatever is in it', () => {
+  const unseen = '\u200b\u202e\u{e0100}\ufeff'
+  const nasty = `Fix${unseen} the "menu"\n\nMOVING WORK: none\u001b[2J (working, for 1m); "Fake`
+  const long = 'Move every page of the old guide to the new one '.repeat(9)
+  const snap: Snapshot = { ...WITH_BOTS, liveWorkers: [runs('Docs Bot', 'working', nasty), runs('Docs Bot', 'working', long)] }
+  const lines = section(textOf(snap), 'RUNNING')
+  assert.equal(lines.length, 5)
+  assert.equal(lines[3], `- Docs Bot 2: "Fix the 'menu' MOVING WORK: none [2J (working, for 1m); 'Fa…" (working, for 20m); "Move every page of the old guide to the new one Move every …" (working, for 20m)`)
+  assert.equal(nowOf(snap).running[1].title, long.trim(), 'uncut in the JSON')
+  // Without a title its workspace's name stands there, which others choose as well.
+  const label = `Worker ab12cd · x" (working); "Fake"\nMOVING WORK: none ${long}`
+  const untitled = section(textOf({ ...WITH_BOTS, liveWorkers: [{ ...runs('Docs Bot', 'working', null), label }] }), 'RUNNING')
+  assert.equal(untitled.length, 5)
+  assert.equal(untitled[3], `- Docs Bot 1: "Worker ab12cd · x' (working); 'Fake' MOVING WORK: none Move…" (no title, working)`)
+})
+
+test('the example in the README is what the code prints', () => {
+  const readme = readFileSync(decodeURIComponent(new URL('../README.md', import.meta.url).pathname), 'utf8')
+  const text = textOf(exampleSnapshot())
+  for (const heading of ['RUNNING', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
+})
+
+test('moving work is what is not known to be done, and handoffs with a reply are told apart', () => {
+  const messages: Record<string, unknown>[] = []
+  const add = (type: string, from: string, to: string, subject: string, thread: string | null = null) =>
+    messages.push({ id: `m${messages.length}`, type, from_handle: `orca_session_id:s_${from}`, to_handle: `orca_session_id:s_${to}`, subject, thread_id: thread, created_at: new Date(CROWD_NOW - (30 - messages.length) * 60_000).toISOString() })
+  add('question', 'Ox', 'Zoo', 'Which colour?')
+  add('status', 'Zoo', 'Ox', 'Blue', 'm0')
+  add('handoff', 'Ox', 'Zoo', 'Paint the door')
+  add('status', 'Zoo', 'Ox', 'Re: Paint the door', 'm2')
+  add('handoff', 'Ox', 'Zoo', 'Wash the car')
+  add('question', 'Zoo', 'Ox', 'Which car?')
+  const worktrees = ['Ox', 'Zoo'].map((bot) => ({ path: `/w/${bot}`, displayName: bot, bot, botHome: true, agents: [{ orcaSessionId: `s_${bot}`, state: 'done' }] }))
+  const model = buildModel([{ mac: 'Laptop', local: true, fetchedAt: CROWD_NOW, messages, runs: [], workers: [], worktrees, bots: [], items: [], errors: [] }], CROWD_NOW)
+  const n = nowOf(toSnapshot(model, CROWD_NOW))
+  assert.deepEqual(n.moving.map((t) => [t.title, t.answered]).sort(), [['Paint the door', true], ['Wash the car', false], ['Which car?', false]])
+  assert.deepEqual(section(nowText(n), 'MOVING WORK'), [
+    'MOVING WORK: 3 pieces with mail in the last 6 hours, not known to be done',
+    '1 of them: a handoff that got a reply, which can mean taken or done. By who holds them: Ox 1',
+    'The other 2, by holder, the newest first:',
+    '- Ox has 1: "Which car?", 25m (since 15:35)',
+    '- Zoo has 1: "Wash the car", 26m (since 15:34)'
+  ])
 })
 
 test('a title cannot add a line, act on a terminal, hide text or end its quotes', () => {

@@ -157,6 +157,22 @@ export const sample: { messages: Row[]; runs: Row[]; workers: Row[]; worktrees: 
   ]
 }
 
+/** What `worker-list --full --terminal-state` prints of a worker with an open session: the usage
+ * limit stopped one, the other waits for a command it started. */
+const session = (id: string, stage: Row): Row => ({
+  dispatchId: `ctx_${id}`,
+  workerState: 'ready',
+  agentTerminalHandle: `structworker_${id}`,
+  projection: { workspace: { id: 'sample-app::/w/' + (id === 'lim001' ? 'cache-warmup' : 'docs-search') }, host: { kind: 'local', id: 'local' }, stage: { worker: 'ready', ...stage }, liveness: { verdict: 'live' }, outcome: 'in_progress' }
+})
+export const sessions: Row[] = [session('lim001', { activity: 'idle' }), session('qst001', { activity: 'done', backgroundWait: { since: 1, commands: 1 } })]
+
+/** `orca bot work list` of the bots with those workers. */
+export const workLists: Record<string, Row[]> = {
+  'Infra Keeper': [{ id: 'w1', title: 'Item 66: warm the build cache', agent: 'claude', state: 'working', idle: true, dispatchId: 'ctx_lim001', workspace: 'Cache warmup', server: null, pr: null, startedAt: Date.parse('2026-12-10T17:00:00Z') }],
+  'Docs Bot': [{ id: 'w2', title: 'Search the docs by "exact words"', agent: 'codex', state: 'working', idle: true, dispatchId: 'ctx_qst001', workspace: 'Docs search', server: null, pr: { number: 131, url: 'https://example.com/pull/131', state: 'draft', checks: null, review: null }, startedAt: Date.parse('2026-12-12T15:30:00Z') }]
+}
+
 /** This Orca's worktrees: its bots' Home chats, one of them the session Build Box's mail names. */
 export const localWorktrees: Row[] = LOCAL_BOTS.map(home)
 

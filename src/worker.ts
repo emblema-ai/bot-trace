@@ -4,7 +4,7 @@
 // turn this Orca, every server or single servers off. Each pass reads only what it needs:
 //   full    first, then every 10 minutes: everything, the mail from the whole 3000-message inbox
 //   slow    every minute while the panel is open, and on Refresh: the newest 200 messages, Needs
-//           you items, runs, workers, bots and worktrees
+//           you items, runs, workers and what the live ones work on, bots and worktrees
 //   fast    when an agent changes status while the panel is open, at most every 10 s: the newest
 //           200 messages of each Orca, merged by id into the mail held
 //   counts  every minute while the panel is closed: the newest mail, and every 3 minutes the
@@ -29,6 +29,7 @@ import {
   itemLink,
   listServers,
   macOpener,
+  readWork,
   serverSettings,
   type HostCache,
   type HostSpec,
@@ -39,7 +40,7 @@ import {
   type UrlOpener
 } from './cli'
 import { metricsReader } from './metrics-reader'
-import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
+import { THIS_ORCA, buildModel, inferLocalMac, type HostData, type LiveWorkspace, type Model, type WorkLists } from './model'
 import { nowOf } from './now'
 import { ownFolder, writeNow } from './now-file'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
@@ -193,6 +194,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   const counted = counting(runner)
   const cache: HostCache = new Map()
   let model: Model | null = null
+  /** What the live workers work on, read together with the workers. */
+  let work: WorkLists = new Map()
+  let workErrors = ''
   let snapshot: Snapshot | null = null
   let error: string | null = runner ? null : 'Bot Trace cannot find the orca CLI on this machine.'
   /** The Orcas the last pass read, and whether to list the servers and read the settings again. */
@@ -297,6 +301,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return hosts
   }
 
+  /** For the bots with a live worker only. An Orca that did not answer in this pass is not asked, as
+   * the pass would wait for it again. What fails is logged when it changes; the text says it. */
+  async function readWorkLists(run: Runner, from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number): Promise<void> {
+    const macs = new Map(from.botHomes.map((b) => [b.name, b.mac]))
+    const home = (bot: string): HostSpec | string => {
+      const i = data.findIndex((d) => d.mac === macs.get(bot))
+      if (i < 0) return 'the Orca it lives on is not known'
+      return data[i].readAt?.workers === at ? reading[i] : (data[i].errors[0] ?? 'its workers were not read')
+    }
+    work = await readWork(run, from.liveWorkers, home, work)
+    const failed = [...work].flatMap(([bot, { error: why }]) => (why === null ? [] : [`${bot}: ${why}`])).join('; ')
+    if (failed && failed !== workErrors) orca.log(`could not read what the workers work on: ${failed}`)
+    workErrors = failed
+  }
+
   async function runPass(pass: Pass, plan: ReadPlan, at: number): Promise<void> {
     if (!counted) return
     stats.passes[pass] = (stats.passes[pass] ?? 0) + 1
@@ -327,7 +346,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       return
     }
     model = buildModel(data, at, await liveWorkspaces())
-    snapshot = toSnapshot(model, at)
+    if (plan.directory) await readWorkLists(counted, model, reading, data, at)
+    snapshot = toSnapshot(model, at, work)
     error = null
     const signature = JSON.stringify({ ...snapshot, generatedAt: 0 })
     const changed = signature !== lastSignature

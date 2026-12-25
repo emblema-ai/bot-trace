@@ -162,7 +162,7 @@ test('the live number is the live workers the graph draws, under every filter', 
   // The fixtures have one live worker of Docs Bot and one of Infra Keeper. Seven of one bot are five
   // dots and "+2".
   const list = fixtureList()
-  const more = (bot: string, mac: string, n: number) => Array.from({ length: n }, (_, i) => ({ bot, mac, label: `Extra ${i}`, state: 'ready' }))
+  const more = (bot: string, mac: string, n: number) => Array.from({ length: n }, (_, i) => ({ bot, mac, label: `Extra ${i}`, state: 'ready', doing: null, work: null }))
   const snapshot: Snapshot = { ...list.snapshot!, liveWorkers: [...list.snapshot!.liveWorkers, ...more('Docs Bot', BOX, 6), ...more('Design Desk', LOCAL_NAME, 2)] }
   /** The number on the chip, its tooltip, and what the graph has: every dot and every "+N". */
   const live = (ui: Partial<UiState>) => {
@@ -567,7 +567,7 @@ test('Explain has the marks of the layout that shows, and no others', () => {
 
 test('a trace that names items gets an Open item button for each', () => {
   const snap = withLocalItem()
-  const row: TraceRow = { id: 'tr_demo', label: 'Item 17: Pick the icon set', state: 'waiting', holderLabel: 'You', heldSince: FIXTURE_NOW - 60_000, lastAt: FIXTURE_NOW - 60_000, macs: [LOCAL_NAME], bots: ['Design Desk'], stuck: [], count: 2, items: [`${LOCAL_NAME}:17`, `${BOX}:41`] }
+  const row: TraceRow = { id: 'tr_demo', label: 'Item 17: Pick the icon set', state: 'waiting', answered: false, holderLabel: 'You', heldSince: FIXTURE_NOW - 60_000, lastAt: FIXTURE_NOW - 60_000, macs: [LOCAL_NAME], bots: ['Design Desk'], stuck: [], count: 2, items: [`${LOCAL_NAME}:17`, `${BOX}:41`] }
   const html = renderTraceRows([row], FIXTURE_NOW, openContext(snap))
   assert.match(html, /<li class="trace-row link" data-trace="tr_demo"[^>]*>.*data-action="open-item" data-key="Laptop:17"[^>]*>Open item #17<svg/s)
   assert.match(html, /data-action="open-item" data-key="Build Box:41"[^>]*>Open item #41<svg/)

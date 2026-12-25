@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
-import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, sample, serverBots, serverItems } from '../test/fixtures/sample'
+import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, sample, serverBots, serverItems, sessions, workLists } from '../test/fixtures/sample'
 import { hostsToRead, itemLink, serverSettings, type Runner } from './cli'
 import { BOT_ID, THIS_ORCA } from './model'
 import type { Now } from './now'
@@ -61,13 +61,17 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
       const items = box ? serverItems.filter((i) => i.bot === bot) : fake.localItems && !spare ? localItems.filter((i) => i.bot === bot) : []
       return JSON.stringify({ ok: true, result: { botName: bot, items } })
     }
+    if (key === 'bot work') {
+      const items = box ? workLists[args[args.indexOf('--bot') + 1]] : undefined
+      return JSON.stringify(items ? { ok: true, result: { items } } : { ok: false, error: { code: 'not_found', message: 'No such bot' } })
+    }
     const result =
       key === 'orchestration inbox'
         ? { messages: box ? sample.messages : [] }
         : key === 'orchestration run-list'
           ? { runs: box ? sample.runs : [] }
           : key === 'orchestration worker-list'
-            ? { workers: box ? sample.workers : [] }
+            ? { workers: !box ? [] : !args.includes('--terminal-state') ? sample.workers : args.includes('active') ? sessions : [] }
             : key === 'worktree ps'
               ? { worktrees: box ? sample.worktrees : spare ? [] : localWorktrees }
               : key === 'bot list'
@@ -90,7 +94,7 @@ async function start(calls: Call[], fail?: (args: Call) => boolean, host = mockH
   return worker
 }
 
-const READS = ['environment list', 'orchestration inbox', 'orchestration run-list', 'orchestration worker-list', 'worktree ps', 'bot list', 'bot item']
+const READS = ['environment list', 'orchestration inbox', 'orchestration run-list', 'orchestration worker-list', 'worktree ps', 'bot list', 'bot item', 'bot work']
 const ITEM_ARGS = ['bot', 'item', 'list', '--status', 'needs-you', '--json', '--limit', '100', '--bot']
 const itemReads = (calls: Call[]) => calls.filter((a) => a[0] === 'bot' && a[1] === 'item')
 const environmentOf = (a: Call) => (a.includes('--environment') ? a[a.indexOf('--environment') + 1] : null)
@@ -111,11 +115,13 @@ test('lists the paired servers, reads this Orca and each one with read commands 
   assert.deepEqual(calls[0], ['environment', 'list', '--json'])
   // The server is named by its id, never by its name.
   assert.ok(calls.every((a) => [null, SERVER.id].includes(environmentOf(a))))
-  // Five reads per Orca, then one item read per bot: this Orca's 3 bots and Build Box's 8, each
-  // where it lives (this Orca's list also names Build Box's bots; those are skipped here).
+  // Five reads per Orca and two of its open sessions, the work of the two bots with a live worker,
+  // and one item read per bot: this Orca's 3 bots and Build Box's 8, each where it lives (this
+  // Orca's list also names Build Box's bots; those are skipped here).
   const items = itemReads(calls)
   assert.equal(items.length, 11)
-  assert.equal(calls.length, 22)
+  assert.equal(calls.length, 28)
+  assert.deepEqual(calls.filter((a) => a[1] === 'work').map((a) => a.slice(3)).sort(), [['--json', '--bot', 'Docs Bot', '--environment', SERVER.id], ['--json', '--bot', 'Infra Keeper', '--environment', SERVER.id]])
   for (const a of items) assert.deepEqual(a.slice(0, ITEM_ARGS.length), ITEM_ARGS)
   const localReads = items.filter((a) => !a.includes('--environment')).map((a) => a[ITEM_ARGS.length])
   assert.deepEqual(localReads.sort(), ['Design Desk', 'Inbox Sorter', 'Triage Bot'])
@@ -306,7 +312,7 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   }
   // Open: the panel asks for the list and says every 30 s that it shows; an agent event every 2 s.
   await w.request('trace.list')
-  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 11 })
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 11 })
   calls.length = 0
   for (let t = 2_000; t < 600_000; t += 2_000) {
     clock = NOW + t
@@ -315,8 +321,9 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
     await settle()
   }
   // 9 slow passes (each minute) and 50 fast ones (five a minute), no whole inbox: per minute
-  // 2 + 2·5 newest-mail reads, 11 item reads, 2 each of worktrees, runs, workers and bots.
-  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 18, 'run-list': 18, 'worker-list': 18, 'bot list': 18, 'bot item list': 99 })
+  // 2 + 2·5 newest-mail reads, 11 item reads, 2 each of worktrees, runs and bots, 6 of workers (the
+  // list, and those with an open session twice), and the work of the 2 bots with a live worker.
+  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 18, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99 })
 
   // Closed: events are not read; once a minute the newest mail, every 3 minutes the items.
   await w.request('panel.seen', { visible: false })
@@ -328,7 +335,7 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   }
   // The full read at 10 minutes (the servers listed again), then a counts pass each minute after:
   // items at 13, 16 and 19.
-  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'inbox 200': 18, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 44 })
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'inbox 200': 18, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 44 })
   const bar = w.host.callsOf('statusBar.update').at(-1) as { text: string }
   assert.equal(bar.text, 'Bots: 10 items need you')
   // The stored stats count the same calls.
@@ -345,7 +352,7 @@ test('Refresh lists the servers and reads the newest mail, items, runs, workers 
   calls.length = 0
   clock = NOW + 5_000
   await w.request('trace.refresh')
-  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 200': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 2, 'bot list': 2, 'bot item list': 11 })
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 200': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 11 })
   const text = await w.command('refresh')
   assert.match(String(text), /^Bot Trace: 10 items in Needs you \(Docs Bot 3, Release Desk 2, /)
   assert.equal(itemReads(calls).length, 22)
@@ -427,7 +434,7 @@ test('Open item refuses anything that is not an item in Needs you now, and opens
   const missing = await w.request('item.open', {} as { key: string })
   assert.deepEqual(missing, { ok: false, key: '', error: 'That item is not in Needs you now.' })
   assert.deepEqual(urls, [])
-  assert.equal(calls.filter((a) => a[0] === 'bot' && a[1] !== 'list' && a[1] !== 'item').length, 0)
+  assert.equal(calls.filter((a) => a[0] === 'bot' && a[1] !== 'list' && a[1] !== 'item' && a[1] !== 'work').length, 0)
   assert.deepEqual(w.refusals, [])
 })
 
@@ -575,6 +582,54 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
     // An Orca without bots has no items: read, not missing.
     assert.ok(lines().includes(`- ${SPARE.name}: mail 18:10, items 18:10, workers 18:10`))
     assert.ok(lines().includes('NEEDS THE OWNER: 10 items, oldest first'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('now.txt says what the live workers work on; a list that cannot be read keeps their number and its last titles, and says so', async () => {
+  const { root, host, folder } = orcaData('emblema-ai.bot-trace')
+  const running = () => readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8').split('\n\n').find((p) => p.startsWith('RUNNING'))!.split('\n')
+  const infra = '- Infra Keeper 1: "Item 66: warm the build cache" (at rest, for 2d 1h)'
+  const docs = `- Docs Bot 1: "Search the docs by 'exact words'" (waits for its own command, for 2h 30m, PR 131 draft)`
+  try {
+    let down: string[] = ['Infra Keeper']
+    let off = false
+    const calls: Call[] = []
+    const w = await start(calls, (a) => (off && environmentOf(a) === SERVER.id) || (a[1] === 'work' && down.includes(a[a.indexOf('--bot') + 1])), host, { userData: root })
+    const { snapshot } = await w.request('trace.list')
+    assert.equal(snapshot?.liveWorkers.length, 2)
+    const notRead = 'TITLES NOT READ, so missing or old: Infra Keeper ("orca orchestration inbox failed: Could not reach Build Box")'
+    assert.equal(running()[0], 'RUNNING: 2 live workers')
+    assert.deepEqual(running().slice(3, 6), [docs, '- Infra Keeper 1: "Worker lim001 · Cache warmup" (no title, at rest)', notRead])
+    assert.equal(w.logs.filter((l) => l.startsWith('could not read what the workers work on: Infra Keeper')).length, 1)
+    // The next read of the workers has it; then the other list fails, and keeps its title.
+    await w.request('panel.seen', { visible: false })
+    down = []
+    clock = NOW + 10 * 60_000
+    await main.runDuePass()
+    assert.ok(running().includes(infra), running().join('\n'))
+    assert.ok(!running().some((l) => l.startsWith('TITLES NOT READ')))
+    down = ['Docs Bot']
+    clock = NOW + 20 * 60_000
+    await main.runDuePass()
+    assert.equal(running()[0], 'RUNNING: 2 live workers')
+    assert.ok(running().some((l) => l.startsWith('- Docs Bot 1: "Search the docs by ')))
+    assert.ok(running().some((l) => l.startsWith('TITLES NOT READ, so missing or old: Docs Bot (')))
+    // With the panel closed the lists are read with the workers only: at the start and every 10 minutes.
+    for (let minute = 21; minute < 30; minute++) {
+      clock = NOW + minute * 60_000
+      await main.runDuePass()
+    }
+    assert.equal(calls.filter((a) => a[1] === 'work').length, 6)
+    // Build Box goes away: its lists are not asked for, as that would only wait once more.
+    off = true
+    clock = NOW + 30 * 60_000
+    await main.runDuePass()
+    assert.equal(calls.filter((a) => a[1] === 'work').length, 6)
+    assert.equal(running()[0], 'RUNNING: 2 live workers')
+    assert.ok(running().some((l) => l.startsWith('- Infra Keeper 1: "Item 66: warm the build cache" (')))
+    assert.ok(running().some((l) => l.startsWith('TITLES NOT READ') && l.includes('Docs Bot (') && l.includes('Infra Keeper (')), running().join('\n'))
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

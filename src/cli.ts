@@ -5,7 +5,7 @@
 // The two commands that send something are in src/send.ts, for Analyze it.
 import { execFile } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
-import { BOT_ID, THIS_ORCA, type HostData } from './model'
+import { BOT_ID, ENDED, THIS_ORCA, type HostData, type LiveWorker, type WorkLists } from './model'
 
 /** Runs the CLI with these arguments and resolves with what it printed. */
 export type Runner = (args: readonly string[]) => Promise<string>
@@ -24,12 +24,17 @@ export const READ_COMMANDS = {
   inbox: ['orchestration', 'inbox', '--json', '--full', '--limit', '3000'],
   runs: ['orchestration', 'run-list', '--json', '--full', '--limit', '100'],
   workers: ['orchestration', 'worker-list', '--json', '--limit', '100'],
+  /** Followed by `--terminal-state active` or `retained`: the workers that may have an open session,
+   * however long they run, and what each does now. */
+  sessions: ['orchestration', 'worker-list', '--full', '--json', '--limit', '100'],
   worktrees: ['worktree', 'ps', '--json'],
   bots: ['bot', 'list', '--json'],
   /** The newest messages only, merged into the mail held: what a fast pass reads. */
   newest: ['orchestration', 'inbox', '--json', '--full', '--limit', '200'],
   /** Followed by `--bot <name>`: one bot's items in Needs you. */
-  items: ['bot', 'item', 'list', '--status', 'needs-you', '--json', '--limit', '100']
+  items: ['bot', 'item', 'list', '--status', 'needs-you', '--json', '--limit', '100'],
+  /** Followed by `--bot <name>`: the title, start and pull request of each worker of one bot. */
+  work: ['bot', 'work', 'list', '--json']
 } as const satisfies Record<string, readonly string[]>
 
 export type ReadCommand = keyof typeof READ_COMMANDS
@@ -39,8 +44,8 @@ export const INBOX_LIMIT = 3000
 
 /** How many pages of runs and workers to read (100 each, newest first). */
 const MAX_PAGES = 3
-/** `bot item list` runs once per bot: at most this many at a time on one Orca. */
-export const ITEM_READS_AT_ONCE = 4
+/** `bot item list` and `bot work list` run once per bot: at most this many at a time on one Orca. */
+export const BOT_READS_AT_ONCE = 4
 
 function executable(path: string): boolean {
   try {
@@ -164,7 +169,7 @@ async function read(
   return parse(await run([...READ_COMMANDS[command], ...where]), command)
 }
 
-async function readPages(run: Runner, command: 'runs' | 'workers', key: string, where: readonly string[]) {
+async function readPages(run: Runner, command: 'runs' | 'workers' | 'sessions', key: string, where: readonly string[]) {
   const rows: Record<string, unknown>[] = []
   let cursor: string | null = null
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -186,13 +191,14 @@ export type HostCache = Map<
     worktrees?: HostData['worktrees']
     runs?: HostData['runs']
     workers?: HostData['workers']
+    sessions?: HostData['workers']
     bots?: HostData['bots']
     items?: HostData['items']
     /** When each part was last read without an error. */
     readAt?: Partial<Record<Part, number>>
   }
 >
-type Part = 'messages' | 'worktrees' | 'runs' | 'workers' | 'bots' | 'items'
+type Part = 'messages' | 'worktrees' | 'runs' | 'workers' | 'sessions' | 'bots' | 'items'
 
 /** What one pass reads: the whole inbox or only its newest messages, the directory (runs,
  * workers, bots, worktrees), the Needs you items. A part never read yet is read anyway. */
@@ -243,9 +249,68 @@ async function eachLimited<T, R>(list: readonly T[], limit: number, work: (item:
   return out
 }
 
+/** Text of a row; null when it has none there. */
+const textAt = (row: unknown, ...path: string[]): string | null => {
+  let value: unknown = row
+  for (const key of path) value = Obj(value) ? value[key] : null
+  return typeof value === 'string' && value ? value : null
+}
+
+/** The workers that may have an open session. `--full` prints another shape: this is the short one,
+ * with `activity`, what the worker does now (`command`: it waits for a command it started). */
+async function readSessions(run: Runner, where: readonly string[]) {
+  const lists = await Promise.all(['active', 'retained'].map((state) => readPages(run, 'sessions', 'workers', [...where, '--terminal-state', state])))
+  return lists.flat().map((w) => ({
+    dispatchId: textAt(w, 'dispatchId'),
+    state: textAt(w, 'workerState'),
+    liveness: textAt(w, 'projection', 'liveness', 'verdict'),
+    terminal: textAt(w, 'agentTerminalHandle'),
+    workspace: textAt(w, 'projection', 'workspace', 'id'),
+    host: textAt(w, 'projection', 'host', 'id'),
+    activity: Obj(w.projection) && Obj(w.projection.stage) && Obj(w.projection.stage.backgroundWait) ? 'command' : textAt(w, 'projection', 'stage', 'activity')
+  }))
+}
+
+/** The worker list has only the newest 300: a worker that runs for days drops out of it, so the ones
+ * with an open session are added. Of those in both, only what they do now is taken over. */
+function withSessions(workers: HostData['workers'], sessions: HostData['workers']): HostData['workers'] {
+  const open = new Map(sessions.map((s) => [s.dispatchId, s]))
+  const listed = new Set(workers.map((w) => w.dispatchId))
+  const missing = [...open.values()].filter((s) => !listed.has(s.dispatchId) && s.liveness === 'live' && !ENDED.test(String(s.state)))
+  return [...workers.map((w) => (open.has(w.dispatchId) ? { ...w, activity: open.get(w.dispatchId)?.activity } : w)), ...missing]
+}
+
+/**
+ * What the live workers work on, from `bot work list` of each bot that has one, on the Orca it lives
+ * on; `home` gives that Orca, or why it is not asked. A list that is not read keeps its last rows and
+ * says why.
+ */
+export async function readWork(run: Runner, live: readonly Pick<LiveWorker, 'bot'>[], home: (bot: string) => HostSpec | string, held: WorkLists): Promise<WorkLists> {
+  const byHome = new Map<HostSpec | string, string[]>()
+  for (const bot of new Set(live.map((w) => w.bot))) {
+    const host = home(bot)
+    byHome.set(host, [...(byHome.get(host) ?? []), bot])
+  }
+  const next: WorkLists = new Map()
+  await Promise.all(
+    [...byHome].map(([host, bots]) =>
+      eachLimited(bots, BOT_READS_AT_ONCE, async (bot) => {
+        try {
+          if (typeof host === 'string') throw new Error(host)
+          const where = host.environment ? ['--environment', host.environment] : []
+          next.set(bot, { rows: list(parse(await run([...READ_COMMANDS.work, '--bot', bot, ...where]), 'bot work list'), 'items'), error: null })
+        } catch (error) {
+          next.set(bot, { rows: held.get(bot)?.rows ?? [], error: error instanceof Error ? error.message : 'bot work list failed' })
+        }
+      })
+    )
+  )
+  return next
+}
+
 /** Every bot's items in Needs you, each tagged with the bot it was read for. */
 async function readItems(run: Runner, bots: readonly string[], where: readonly string[], errors: string[]) {
-  const lists = await eachLimited(bots, ITEM_READS_AT_ONCE, async (bot) => {
+  const lists = await eachLimited(bots, BOT_READS_AT_ONCE, async (bot) => {
     try {
       const result = parse(await run([...READ_COMMANDS.items, '--bot', bot, ...where]), `bot item list (${bot})`)
       return list(result, 'items').map((item) => ({ ...item, bot }))
@@ -285,13 +350,14 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   const directory = plan.directory || !held.runs || !held.workers || !held.bots || !held.worktrees
   const botsRead = directory || !held.bots ? attempt('bots', 'bot list', async () => list(await read(run, 'bots', where), 'bots')) : Promise.resolve(held.bots)
   const itemErrors: string[] = []
-  const [messages, worktrees, runs, workers, bots, items] = await Promise.all([
+  const [messages, worktrees, runs, workers, sessions, bots, items] = await Promise.all([
     whole
       ? attempt('messages', 'inbox', async () => list(await read(run, 'inbox', where), 'messages'))
       : attempt('messages', 'inbox', async () => mergeMessages(held.messages ?? [], list(await read(run, 'newest', where), 'messages'))),
     directory ? attempt('worktrees', 'worktree ps', async () => list(await read(run, 'worktrees', where), 'worktrees')) : (held.worktrees ?? []),
     directory ? attempt('runs', 'run-list', () => readPages(run, 'runs', 'runs', where)) : (held.runs ?? []),
     directory ? attempt('workers', 'worker-list', () => readPages(run, 'workers', 'workers', where)) : (held.workers ?? []),
+    directory ? attempt('sessions', 'worker-list', () => readSessions(run, where)) : (held.sessions ?? []),
     botsRead,
     plan.items || !held.items
       ? botsRead.then(async (rows) => {
@@ -311,7 +377,7 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
     return times.includes(null) ? null : Math.min(...(times as number[]))
   }
   const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'bots') }
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, messages, runs, workers, worktrees, bots, items, errors }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, messages, runs, workers: withSessions(workers, sessions), worktrees, bots, items, errors }
 }
 
 // ---------------------------------------------------------------------------------------------

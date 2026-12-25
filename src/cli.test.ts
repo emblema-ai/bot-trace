@@ -1,6 +1,8 @@
-// Merging the newest messages into the mail Bot Trace holds for an Orca, and failed commands.
+// Merging the newest messages into the mail Bot Trace holds for an Orca, the workers with an open
+// session and what they work on, and failed commands.
 import { assert, test } from 'orca/testing'
-import { INBOX_LIMIT, execRunner, failureOf, mergeMessages } from './cli'
+import { BOT_READS_AT_ONCE, INBOX_LIMIT, collectHost, execRunner, failureOf, mergeMessages, readWork, type HostCache, type Runner } from './cli'
+import type { WorkLists } from './model'
 
 const msg = (id: string, at: string, sequence = 0, subject = id) => ({ id, created_at: at, sequence, subject })
 
@@ -49,4 +51,68 @@ test('a failed command never repeats what it printed, which may be mail', async 
   assert.equal(failureOf({ code: 'ENOENT' }, '', ''), 'it did not run (ENOENT)')
   // With --json the CLI prints its own error, and that is the best reason there is.
   assert.equal(failureOf({ code: 1 }, '{"ok":false,"error":{"code":"unknown_bot","message":"No bot is called\\nHelper."}}', ''), 'No bot is called Helper.')
+})
+
+const ok = (result: Record<string, unknown>) => JSON.stringify({ ok: true, result })
+
+test('a worker that runs for days counts although the worker list no longer has it, and its state now goes along', async () => {
+  const full = (id: string, workerState: string, stage: Record<string, unknown> | null, verdict = 'live') => ({
+    dispatchId: id, workerState, agentTerminalHandle: `term_${id}`,
+    projection: { workspace: { id: `app::/w/${id}` }, host: { kind: 'local', id: 'local' }, ...(stage ? { stage } : {}), liveness: { verdict } }
+  })
+  const listed = [{ dispatchId: 'new', state: 'ready', liveness: 'live', terminal: 'term_new', workspace: 'app::/w/new', host: 'local' }]
+  const lists: Record<string, unknown[]> = {
+    active: [full('new', 'ready', { activity: 'working' }), full('old', 'ready', { activity: 'done', backgroundWait: { since: 1, commands: 1 } })],
+    // An ended worker, a closed session, and rows with parts missing: none of them is live.
+    retained: [full('rest', 'ready', null), full('over', 'succeeded', { activity: 'done' }), full('shut', 'ready', { activity: 'done' }, 'exited'), { dispatchId: 'bare', workerState: 'ready', projection: null }]
+  }
+  let down = false
+  const run: Runner = async (args) => {
+    if (args[1] !== 'worker-list') return ok({ messages: [], runs: [], worktrees: [], bots: [] })
+    if (!args.includes('--terminal-state')) return ok({ workers: listed })
+    if (down) throw new Error('no answer in time')
+    return ok({ workers: lists[args[args.indexOf('--terminal-state') + 1]] })
+  }
+  const cache: HostCache = new Map()
+  const read = () => collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'all', directory: true, items: true })
+  const { workers, errors } = await read()
+  assert.deepEqual(errors, [])
+  assert.deepEqual(workers.map((w) => [w.dispatchId, w.liveness, w.activity]), [['new', 'live', 'working'], ['old', 'live', 'command'], ['rest', 'live', null]])
+  assert.deepEqual(workers[1], { dispatchId: 'old', state: 'ready', liveness: 'live', terminal: 'term_old', workspace: 'app::/w/old', host: 'local', activity: 'command' })
+  // The list alone fails: what was held stays, and the Orca is not called fully read.
+  down = true
+  const later = await read()
+  assert.equal(later.workers.length, 3)
+  assert.equal(later.errors.length, 1)
+  assert.match(later.errors[0], /no answer in time/)
+})
+
+test('the work of each bot with a live worker is read once, on its own Orca, a few at a time; one that fails hides no other', async () => {
+  const bots = Array.from({ length: 11 }, (_, i) => `Bot ${i}`)
+  const live = [...bots, ...bots, 'Nowhere'].map((bot) => ({ bot }))
+  const box = { mac: 'Build Box', environment: 'env-box' }
+  const laptop = { mac: 'Laptop', environment: null }
+  const calls: string[] = []
+  let [now, peak] = [0, 0]
+  const run: Runner = async (args) => {
+    calls.push(args.join(' '))
+    peak = Math.max(peak, ++now)
+    await new Promise((resolve) => setTimeout(resolve, 1))
+    now--
+    const bot = args[args.indexOf('--bot') + 1]
+    if (bot === 'Bot 3') throw new Error('no answer in time')
+    return bot === 'Bot 4' ? 'half an ans' : ok({ items: [{ dispatchId: bot, title: `New of ${bot}` }] })
+  }
+  const held: WorkLists = new Map([['Bot 3', { rows: [{ dispatchId: 'Bot 3', title: 'From before' }], error: null }], ['Gone', { rows: [], error: null }]])
+  const work = await readWork(run, live, (bot) => (bot === 'Nowhere' ? 'Spare Box did not answer' : bot === 'Bot 10' ? laptop : box), held)
+  assert.equal(calls.length, 11)
+  assert.ok(calls.includes('bot work list --json --bot Bot 0 --environment env-box'))
+  assert.ok(calls.includes('bot work list --json --bot Bot 10'))
+  assert.equal(peak, BOT_READS_AT_ONCE + 1, 'four on one Orca, and the one of the other')
+  assert.deepEqual([...work.keys()].sort(), [...bots, 'Nowhere'].sort(), 'a bot without a live worker is dropped')
+  assert.deepEqual(work.get('Bot 3'), { rows: [{ dispatchId: 'Bot 3', title: 'From before' }], error: 'no answer in time' })
+  assert.equal(work.get('Bot 4')?.rows.length, 0)
+  assert.ok(work.get('Bot 4')?.error)
+  assert.equal(work.get('Nowhere')?.error, 'Spare Box did not answer')
+  for (const bot of ['Bot 0', 'Bot 5', 'Bot 10']) assert.deepEqual(work.get(bot), { rows: [{ dispatchId: bot, title: `New of ${bot}` }], error: null })
 })

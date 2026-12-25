@@ -37,6 +37,7 @@ export type HostData = {
   readAt?: ReadTimes
   messages: Obj[]
   runs: Obj[]
+  /** `activity`, on those with an open session: what the worker does now. */
   workers: Obj[]
   worktrees: Obj[]
   bots: Obj[]
@@ -147,6 +148,8 @@ export type TraceSummary = {
   id: string
   label: string
   state: TraceState
+  /** All that is left of it are handoffs that got a reply: accepted or done, Orca does not say which. */
+  answered: boolean
   holder: string | null
   holderLabel: string
   heldSince: number
@@ -180,6 +183,23 @@ export type TraceDetail = TraceSummary & {
   runs: { mac: string; id: string; objective: string }[]
 }
 
+/** A worker whose session is still open, whether it works or not. */
+export type LiveWorker = {
+  bot: string
+  mac: string
+  label: string
+  state: string
+  dispatch: string
+  /** `command`: it waits for a command it started. `answer`: for someone's answer. Null: not known. */
+  doing: 'working' | 'command' | 'answer' | 'resting' | null
+  /** The dispatches that ran in its session or workspace before it, newest first. */
+  earlier: string[]
+}
+
+/** What `orca bot work list` printed for each bot with a live worker; `error`: why its last read
+ * failed, and the rows are the ones from before. */
+export type WorkLists = Map<string, { rows: Obj[]; error: string | null }>
+
 export type Model = {
   generatedAt: number
   traces: TraceSummary[]
@@ -188,8 +208,9 @@ export type Model = {
   items: NeedsYouItem[]
   /** Bots on each Orca, from `orca bot list`. */
   botHomes: { name: string; mac: string; id: string | null }[]
-  /** Workers whose terminal is still live, by bot. */
-  liveWorkers: { bot: string; mac: string; label: string; state: string }[]
+  liveWorkers: LiveWorker[]
+  /** How many more workers are live on an Orca, of a bot that is not known: they count nowhere. */
+  liveUnknown: { mac: string; workers: number }[]
   /** Bots with a chat at work right now, their own or one in a workspace of theirs. */
   workingBots: string[]
   /** Handoffs and questions from one bot to another, newest last (7 days). */
@@ -748,12 +769,13 @@ type Open = { kind: StuckKind; msg: Msg; lane: Lane; to: Lane }
 
 type Analysis = {
   state: TraceState
+  answered: boolean
   holder: Lane | null
   heldSince: number
   open: Open[]
 }
 
-const ENDED = /^(succeeded|failed|stopped|cancelled|canceled|abandoned)$/
+export const ENDED = /^(succeeded|failed|stopped|cancelled|canceled|abandoned)$/
 
 /**
  * A worker's escalation is settled by any later mail that shows it moved on: a message from or to
@@ -769,6 +791,58 @@ function settles(m: Msg, from: Lane, to: Lane, open: Open): boolean {
   if (m.dispatch && m.dispatch === open.msg.dispatch) return true
   if (m.thread === open.msg.id) return true
   return open.to.kind !== 'run' && from.id === open.to.id
+}
+
+/** Mail of these types asks for nothing: a note, a worker's report, or a stop that counts as stuck. */
+const ASKS_NOTHING = new Set(['status', 'worker_done', 'escalation'])
+
+/**
+ * What a piece of work still waits for, as far as Orca says. `finished`: nothing. Every question has
+ * a reply, and every worker reported success. `answered`: only handoffs to a bot that got a reply,
+ * which may say "I take it" as well as "done": Orca does not tell the two apart. Whatever else is not
+ * known to be over counts as `open`.
+ */
+type Rest = 'finished' | 'answered' | 'open'
+
+function restOf(trace: Msg[], dir: Directory): Rest {
+  const held = new Map(trace.map((m) => [m.id, m]))
+  /** By message: who asked, and whom. */
+  const asked = new Map<string, { from: Lane; worker: string | null; handoff: boolean; replied: boolean }>()
+  /** By dispatch: whether the last thing known of the worker is that it succeeded. */
+  const workers = new Map<string, boolean>()
+  let unknown = false
+  const settle = (worker: string) => {
+    for (const [id, a] of asked) if (a.worker === worker) asked.delete(id)
+  }
+  for (const m of trace) {
+    const from = dir.lane(m.from, m.mac)
+    const to = dir.lane(m.to, m.mac)
+    const lane = from.kind === 'worker' ? from : to.kind === 'worker' ? to : null
+    const worker = lane && (m.dispatch ?? lane.id.replace(/^worker:/, ''))
+    if (worker && !workers.has(worker)) workers.set(worker, false)
+    if (worker && m.type === 'worker_done') {
+      workers.set(worker, m.outcome === 'succeeded')
+      if (m.outcome === 'succeeded') settle(worker)
+    } else if (!ASKS_NOTHING.has(m.type)) asked.set(m.id, { from, worker, handoff: m.type === 'handoff', replied: false })
+    // The owner changed an item: what the bot does with that shows nowhere in the mail.
+    else if (from.kind === 'system') unknown = true
+    else if (m.thread && m.type === 'status') {
+      const ask = asked.get(m.thread)
+      if (!held.has(m.thread)) unknown = true
+      else if (ask && ask.from.id !== from.id && !m.notice) {
+        if (ask.handoff) ask.replied = true
+        else asked.delete(m.thread)
+      }
+    }
+  }
+  // The worker list knows of a success too, but not which mail came after it.
+  for (const [worker, succeeded] of workers) {
+    if (succeeded) continue
+    if (dir.workerState(worker) !== 'succeeded' || trace.some((m) => m.dispatch === worker && m.type === 'worker_done')) unknown = true
+    else settle(worker)
+  }
+  if (unknown || [...asked.values()].some((a) => a.worker || !a.handoff || !a.replied)) return 'open'
+  return asked.size > 0 ? 'answered' : 'finished'
 }
 
 function analyze(trace: Msg[], dir: Directory, now: number, needsYou: boolean): Analysis {
@@ -806,12 +880,14 @@ function analyze(trace: Msg[], dir: Directory, now: number, needsYou: boolean): 
       open.delete(key)
   }
   const lastAt = trace[trace.length - 1]?.at ?? now
+  const rest = restOf(trace, dir)
   let state: TraceState = 'moving'
   if (open.size > 0) state = 'stuck'
   else if (needsYou) state = 'waiting'
+  else if (rest === 'finished') state = 'done'
   else if (last && last.type === 'worker_done' && last.outcome !== 'failed' && now - last.at > DONE_AFTER) state = 'done'
   else if (now - lastAt > QUIET_AFTER) state = 'quiet'
-  return { state, holder, heldSince, open: [...open.values()] }
+  return { state, answered: rest === 'answered', holder, heldSince, open: [...open.values()] }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1067,6 +1143,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       id,
       label: traceLabel(trace, dir, refs),
       state: analysis.state,
+      answered: analysis.answered,
       holder: analysis.holder?.id ?? null,
       holderLabel: analysis.holder?.label ?? '—',
       heldSince: analysis.heldSince,
@@ -1149,7 +1226,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     stuck,
     items,
     botHomes: homesOf(hosts, botMac),
-    liveWorkers: liveWorkersOf(hosts, dir),
+    ...liveWorkersOf(hosts, dir),
     workingBots: workingBotsOf(hosts),
     links,
     counts,
@@ -1247,21 +1324,41 @@ function stuckSpells(trace: Msg[], dir: Directory): StuckSpell[] {
   return out
 }
 
-/** Workers whose terminal is still running, by the bot they work for. */
-function liveWorkersOf(hosts: HostData[], dir: Directory): Model['liveWorkers'] {
-  const out = new Map<string, Model['liveWorkers'][number]>()
-  for (const host of hosts)
+/** Orca's words for what an agent does, as its own list of work reads them. */
+function doingOf(activity: string | null): LiveWorker['doing'] {
+  if (activity === 'working' || activity === 'command') return activity
+  if (activity === 'done' || activity === 'idle' || activity === 'monitoring') return 'resting'
+  return activity === 'blocked' || activity === 'waiting' || activity === 'permission' ? 'answer' : null
+}
+
+/**
+ * Workers whose session is still open, by the bot they work for. A follow-up on another Orca has no
+ * mail and no bot of its own: it works for the bot of the workers that ran in the same session or
+ * workspace before it, when they all had the same one.
+ */
+function liveWorkersOf(hosts: HostData[], dir: Directory): Pick<Model, 'liveWorkers' | 'liveUnknown'> {
+  const out = new Map<string, LiveWorker>()
+  const unknown = new Map<string, Set<string>>()
+  for (const host of hosts) {
+    const placesOf = (w: Obj) => [str(w.terminal), str(w.workspace)].filter((p): p is string => p !== null)
+    const served = new Map<string, string[]>()
+    for (const w of host.workers) for (const p of placesOf(w)) served.set(p, [...(served.get(p) ?? []), String(w.dispatchId)])
     for (const w of host.workers) {
       const dispatchId = str(w.dispatchId)
       const state = str(w.state) ?? '?'
       if (!dispatchId || out.has(dispatchId) || ENDED.test(state)) continue
       if (str(w.liveness) !== 'live') continue
       const lane = dir.lane(`dispatch:${dispatchId}`, host.mac)
-      if (!lane.bot) continue
+      const earlier = [...new Set(placesOf(w).flatMap((p) => served.get(p) ?? []))].filter((d) => d !== dispatchId)
+      const before = new Set(earlier.map((d) => dir.lane(`dispatch:${d}`, host.mac).bot).filter((b): b is string => b !== null))
+      const bot = lane.bot ?? (before.size === 1 ? [...before][0] : null)
       const workerHost = str(w.host)
-      out.set(dispatchId, { bot: lane.bot, mac: !workerHost || workerHost === 'local' ? host.mac : workerHost, label: lane.label, state })
+      const mac = !workerHost || workerHost === 'local' ? host.mac : workerHost
+      if (bot) out.set(dispatchId, { bot, mac, label: lane.label, state, dispatch: dispatchId, doing: doingOf(str(w.activity)), earlier })
+      else unknown.set(mac, (unknown.get(mac) ?? new Set()).add(dispatchId))
     }
-  return [...out.values()]
+  }
+  return { liveWorkers: [...out.values()], liveUnknown: [...unknown].map(([mac, ids]) => ({ mac, workers: ids.size })) }
 }
 
 /** Bots with an agent that Orca reports as working, in any workspace of theirs. */

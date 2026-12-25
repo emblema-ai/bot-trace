@@ -202,7 +202,7 @@ function markChips(graph: Graph, moving: number): string {
     `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
     `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
     `<span ${cls('live', live)}${attr('title', named(m.live.map((b) => `${b.name} ×${b.workers}`), 'No bot has a live worker', `${plural(live, 'live worker')} in ${plural(m.live.length, 'bot')}`))}><i class="key-live"></i>${times('live', live)}</span>` +
-    `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck nor waiting on you">${times('moving', moving)}</span>` +
+    `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck, waiting on you nor done">${times('moving', moving)}</span>` +
     '</div>'
   )
 }

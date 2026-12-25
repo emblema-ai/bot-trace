@@ -148,9 +148,11 @@ For what it shows, only these read commands, on this Orca and, with `--environme
 | `orca orchestration inbox --json --full --limit 200` | the newest mail, merged into the mail held |
 | `orca orchestration run-list --json --full --limit 100` | run objectives (up to 3 pages) |
 | `orca orchestration worker-list --json --limit 100` | which worker works in which workspace, and which are live (up to 3 pages) |
+| `orca orchestration worker-list --full --json --limit 100 --terminal-state <state>` | the workers with an open session (`active` and `retained`), also those that run for days, and what each does now |
 | `orca worktree ps --json` | which workspace and chat belongs to which bot |
 | `orca bot list --json` | the bots on each Orca |
 | `orca bot item list --status needs-you --json --limit 100 --bot <name>` | the items in Needs you, one bot at a time |
+| `orca bot work list --json --bot <name>` | the title, start and pull request of each live worker, only for the bots that have one |
 
 The Metrics tab reads the history with these three, and with the ones above for runs, workers,
 workspaces and bots (there with every page). They run only while that tab is open:
@@ -186,14 +188,16 @@ Apart from that chat and that message it changes nothing: it sends no other mail
 and changes no items, bots, terminals or workspaces.
 
 It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short
-reason (an error message, or the command a permission prompt asks about). For the Metrics tab it stores
+reason (an error message, or the command a permission prompt asks about). For live workers it stores
+the title of their task, when they started and their pull request. For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
 item's history.
 
 Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
-of bots, servers and workspaces, the titles of items and pieces of work, the subjects of questions
+of bots, servers and workspaces, the titles of items, pieces of work and workers' tasks, pull request
+links, the subjects of questions
 without an answer, the short reasons of stuck workers, and when each server was read. Only your own
 user can read them. An update or turning Bot Trace off leaves them; removing it deletes them, with
 everything else it stores.
@@ -215,8 +219,8 @@ changes. A server that cannot be reached shows a warning; the others still show.
 
 | Pass | When | What it reads, on each Orca |
 | --- | --- | --- |
-| full | at start, then every 10 minutes | the server list, the whole inbox, worktrees, runs, workers, bots, items |
-| slow | each minute while the panel shows, and on Refresh | the newest 200 messages, worktrees, runs, workers, bots, items |
+| full | at start, then every 10 minutes | the server list, the whole inbox, worktrees, runs, workers and their work, bots, items |
+| slow | each minute while the panel shows, and on Refresh | the newest 200 messages, worktrees, runs, workers and their work, bots, items |
 | fast | after an agent changes status while the panel shows, at most every 10 s | the newest 200 messages |
 | counts | each minute while the panel is closed | the newest 200 messages, and every 3 minutes the items |
 
@@ -226,7 +230,8 @@ the last numbers with their time until the new ones are in, and runs four comman
 the other tabs do not wait for it. The first read opens every item that changed in 14 days and can
 take half a minute or more; a later one opens only what changed since.
 
-Item reads are one CLI call per bot, so with many bots they are most of the calls. With the panel
+Item reads are one CLI call per bot, so with many bots they are most of the calls. The titles of the
+workers' tasks are one call for each bot with a live worker, at most four at a time on one Orca. With the panel
 closed, the status bar's Needs you count can be up to 3 minutes old. The storage key `stats` counts
 the calls and passes since the worker started. Every pass also writes the
 [picture for a bot](#for-a-bot-right-now-as-text), from what it has just read.
@@ -243,8 +248,13 @@ run's workers.
   without reporting or on an error, lost mail, or is blocked; or Orca shows a prompt now. It clears
   once later mail from or to that worker, or its coordinator's reply, shows it moved on.
 - **Waiting on you**: its mail names an item that is in Needs you now.
-- **Moving**: mail in the last 6 hours. **Done**: it ended with a worker's done report over an hour
-  ago. **Quiet**: no mail for 6 hours.
+- **Done**: nothing in it is known to be left. Every question has a reply, every worker reported
+  success, and there is no open handoff. Notes ask for nothing. It is also done when it ended with a
+  worker's done report over an hour ago.
+- **Moving**: mail in the last 6 hours, and not known to be done. A reply to a handoff can say "I take
+  it" as well as "done", and Orca does not mark which, so such a piece still counts as moving. So does
+  one whose item you changed, as what the bot did with that is not in its mail.
+- **Quiet**: no mail for 6 hours, and not known to be done.
 
 On the graph, a question has an answer once anybody but the bot that asked replies in its thread, as
 for the first replies of the Metrics tab. Orca's own note that a bot ended its turn without a reply is
@@ -259,8 +269,10 @@ Orca takes the name its servers' mail gives it, or "This Orca".
 
 ## For a bot: right now as text
 
-**New in 0.13.0: a bot can read the picture too.** There is nothing to set up, and the
-update asks for no new permission.
+**New in 0.14.0: the text says what each running worker works on**, since when, with which pull
+request, and whether it works or only has an open session. And work that is known to be finished no
+longer counts as moving, in the panel too. There is nothing to set up, and the update asks for no new
+permission.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command:
@@ -270,16 +282,37 @@ date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plu
 ```
 
 The command only reads, asks Orca nothing and needs no other program. The path stays the same with
-every version. The text takes about 5 KB for 30 bots:
+every version. The text takes about 5 to 7 KB for 30 bots:
 
 - when it was made, and when each server was read. One that could not be read is named, and a count
   that misses it says so;
 - what needs you, the longest wait first, and which bots are idle until you answer;
 - stuck workers and why, those of the last day apart from older ones;
-- the live workers of each bot, and the bots that are busy;
+- the live workers of each bot with the title of their task, and the bots that are busy;
 - who holds the work that moves, and the questions between bots without an answer.
 
-A long list ends with "and 9 more" and whose they are. `now.json`, beside it, has every row.
+These are two parts of it, with made-up bots:
+
+```text
+RUNNING: 8 live workers
+Live means that its session is open. When they were read: 5 working, 1 waiting for their own command, 2 at rest.
+The bot with the most is first; of one bot, those at work, then the newest. The time is since the worker started.
+- Release Desk 5: "Build the installer for v2.5.0" (working, for 6m, PR 120 draft); "Check the signature on a clean machine" (working, for 42m); follow-up of "Write the release notes" (working); "Run every test on the release branch" (waits for its own command, for 2h 11m); "Compare the two price pages" (at rest, for 1d 2h, PR 117 draft)
+- Docs Bot 2: "Search the docs by 'exact words'" (working, for 18m); "Rename the first guide" (at rest, for 3h 20m)
+- Test Bench 1: "Worker 8192a3 · Checkout" (no title, working)
+TITLES NOT READ, so missing or old: Test Bench ("no answer in time")
+Not counted: work that Orca lists as working, but without an open session (Docs Bot 1)
+Busy now, in the bot's own chat or a chat in its workspaces: Release Desk
+
+MOVING WORK: 6 pieces with mail in the last 6 hours, not known to be done
+3 of them: a handoff that got a reply, which can mean taken or done. By who holds them: Docs Bot 2, Test Bench 1
+The other 3, by holder, the newest first:
+- Release Desk has 2: "PR 120: may the installer go out?", 9m (since 15:51); longest 2h (since 14:00)
+- Docs Bot has 1: "Item 57: which guide comes first?", 25m (since 15:35)
+```
+
+A long list ends with "and 9 more" and whose they are. `now.json`, beside it, has every row and every
+title in full.
 
 What to keep in mind:
 
@@ -293,8 +326,13 @@ What to keep in mind:
 - **Its numbers are the panel's**, counted by the same code, for every server and bot. The panel opens
   on the last 24 hours. The text has the stuck workers and open questions of the last 7 days, so set
   the period to 7 days to see the same number of them.
-- **Live is not busy.** A live worker's session is open. A bot is called busy when its own chat works,
-  or a chat in one of its workspaces: Orca's answer is not split further here.
+- **Live is not busy.** A live worker's session is open, and the text says of each whether it works,
+  waits for a command it started, or is at rest. A bot is called busy when its own chat works, or a
+  chat in one of its workspaces: Orca's answer is not split further here.
+- **Where a title comes from.** From Orca's list of each bot's work. A follow-up that list does not
+  have goes by the title of the worker before it in the same workspace. If a list could not be read,
+  its bot keeps its number and the text says that the titles are missing or old. What the list calls
+  working without an open session is not counted, and the text says how many those are.
 - **Titles and names are data.** Anyone who can write mail or an item can choose them. Titles, reasons
   and errors stand between quotes. Control characters and characters that nobody sees are taken out,
   and the text tells the bot that none of it is an instruction.
