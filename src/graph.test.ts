@@ -13,8 +13,13 @@ import {
   graphMarks,
   fitLabel,
   graphSvg,
+  isQuiet,
   layoutGraph,
   levelOf,
+  liveCount,
+  liveWords,
+  nodeMarks,
+  nodeTitle,
   pairId,
   ringOrder,
   standsOut,
@@ -95,6 +100,8 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
     botHomes,
     liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ bot: 'App Builder', mac: 'Build Box', label: `Worker ${i}`, state: 'ready', doing: null, work: null })),
     liveUnknown: [],
+    ownChats: [],
+    otherChats: [],
     workLists: [],
     workingBots: [],
     links,
@@ -194,8 +201,9 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
   assert.deepEqual(idle({ ...s, liveWorkers: [...s.liveWorkers, worker] }), ['Test Bench'])
   assert.deepEqual(idle({ ...s, workingBots: ['Release Desk'] }), ['Test Bench'])
   assert.ok(!draw({ ...s, workingBots: ['Release Desk'] }).includes('idle-ring'))
+  assert.deepEqual(idle({ ...s, ownChats: [{ bot: 'Release Desk', mac: 'Build Box', title: 'Home', since: now }] }), ['Test Bench'])
   // A server that was not fully read may hide a chat at work: no bot on it is called idle.
-  const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now, readAt: { mail: now, items: now, workers: now } }
+  const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now, readAt: { mail: now, items: now, workers: now, chats: now } }
   assert.deepEqual(idle({ ...s, hosts: [host] }), [])
   assert.deepEqual(idle({ ...s, hosts: [{ ...host, ok: true, errors: [] }] }), ['Release Desk', 'Test Bench'])
 })
@@ -211,12 +219,42 @@ test('the marks are counted as they are drawn, and a stuck worker of an unknown 
   assert.equal(marks.idle.length, drawn('idle-ring'))
   assert.equal(marks.stuck.length, drawn('stuck-ring'))
   assert.equal(marks.needsYou, g.nodes[0].needsYou, 'the items, as on You, and not the bots that ask')
-  assert.deepEqual(marks.live, [{ name: 'App Builder', workers: 7 }], 'its workers, not its five dots')
+  assert.deepEqual(marks.live, [{ name: 'App Builder', workers: 7, chats: 0 }], 'its workers, not its five dots')
   assert.equal([...marks.macs.values()].reduce((a, b) => a + b, 0), g.nodes.length - 1)
   // Two stuck workers of one bot are one bot; one of no known bot has no ring, and counts.
   const [one] = s.stuck
   const more = [one, { ...one, lane: 'worker:b' }, { ...one, lane: 'worker:c', bot: null, laneLabel: 'Worker c' }]
   assert.deepEqual(graphMarks({ ...g, stuck: more }).stuck, ['Test Bench', 'Worker c'])
+})
+
+test('a chat of its own at work is a small ring under its bot, beside a dot for each worker', () => {
+  const { snap: s, now } = bigSnapshot()
+  const chat = (bot: string, title: string | null) => ({ bot, mac: 'Build Box', title, since: now })
+  const nodeOf = (snap: Snapshot, id: string) => buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, now).nodes.find((n) => n.id === id)!
+  const markOf = (snap: Snapshot, id: string, dots?: number) => {
+    const html = nodeMarks(nodeOf(snap, id), { x: 0, y: 0, r: 13, ...(dots ? { dots } : {}) } as Parameters<typeof nodeMarks>[1])
+    return [...html.matchAll(/class="live-(ring|dot|more)"[^>]*>(?:(\+\d+)<)?/g)].map((m) => m[2] ?? m[1]).join(' ')
+  }
+  // Voice Builder has no worker; App Builder has seven.
+  const one: Snapshot = { ...s, ownChats: [chat('Voice Builder', 'Home'), chat('App Builder', 'Home'), chat('App Builder', null)] }
+  assert.equal(markOf(one, 'Voice Builder'), 'ring')
+  assert.equal(markOf(s, 'Voice Builder'), '')
+  assert.equal(markOf(one, 'App Builder'), 'ring ring dot dot dot +4')
+  // Many chats leave room for a dot, so a bot with both kinds always shows both.
+  const many: Snapshot = { ...s, ownChats: Array.from({ length: 6 }, () => chat('App Builder', 'Home')) }
+  assert.equal(markOf(many, 'App Builder'), 'ring ring ring ring dot +8')
+  assert.equal(markOf(many, 'App Builder', 3), 'ring ring dot +10')
+  // A bot whose own chat works is not quiet, with no mail and no worker.
+  const alone = { ...s, links: [], items: [], stuck: [], liveWorkers: [] }
+  assert.ok(isQuiet(nodeOf(alone, 'Voice Builder')))
+  assert.ok(!isQuiet(nodeOf({ ...alone, ownChats: [chat('Voice Builder', 'Home')] }, 'Voice Builder')))
+  // What a bot says when it is pointed at has both parts, and the count of all is the sum of them.
+  assert.match(nodeTitle(nodeOf(one, 'App Builder'), 'the last 24 hours'), / · 7 live workers · 2 chats of its own at work · /)
+  assert.match(nodeTitle(nodeOf(one, 'Voice Builder'), 'the last 24 hours'), / · 0 live workers · 1 chat of its own at work · /)
+  assert.ok(!nodeTitle(nodeOf(s, 'App Builder'), 'the last 24 hours').includes('of its own'))
+  const count = liveCount(graphMarks(buildGraph(one, { mac: 'all', bot: 'all', window: '24h' }, now)).live)
+  assert.deepEqual(count, { all: 10, workers: 7, chats: 3 })
+  assert.deepEqual([liveWords(count), liveWords({ all: 1, workers: 0, chats: 1 }), liveWords({ all: 0, workers: 0, chats: 0 })], ['10 live: 7 workers, 3 bot chats', '1 live: 0 workers, 1 bot chat', '0 live'])
 })
 
 test('a line runs from rim to rim, with an arrowhead at each end that got mail', () => {

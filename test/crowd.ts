@@ -21,7 +21,7 @@ export type CrowdOptions = {
   items?: number
   /** Pairs of bots with mail; as many as there are bots when left out. */
   pairs?: number
-  /** Every bot has every mark: seven live workers, items and a ring. For the least room. */
+  /** Every bot has every mark: two chats at work, seven live workers, items and a ring. For the least room. */
   full?: boolean
 }
 
@@ -59,6 +59,9 @@ export function crowd({ bots, items = 0, pairs = bots, full = false }: CrowdOpti
     botHomes: names.map((name, i) => ({ name, mac: home(name), id: `bot-${i}` })),
     liveWorkers: names.flatMap((bot, i) => Array.from({ length: full ? 7 : i % 6 === 0 ? 1 + (i % 8) : 0 }, (_, k) => ({ bot, mac: home(bot), label: `Worker ${k + 1}`, state: 'ready', doing: null, work: null }))),
     liveUnknown: [],
+    // Some bots have only a chat at work, some also workers.
+    ownChats: names.flatMap((bot, i) => ['Home', 'Weekly summary'].slice(0, full ? 2 : i % 5 === 2 || i === 6 ? 1 : 0).map((title, k) => ({ bot, mac: home(bot), title, since: CROWD_NOW - (2 + i + k) * 60_000 }))),
+    otherChats: [],
     workLists: [],
     workingBots: [],
     links,

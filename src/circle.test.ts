@@ -33,7 +33,7 @@ function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => vo
   }
 }
 
-/** The room of a bot's marks; its live dots take no more than they are high. */
+/** The room of a bot's marks; its live marks take no more than they are high. */
 function roomOf(n: GraphNode, p: Placed): Box[] {
   const boxes = markBoxes(n, p)
   if (n.live.length > 0) boxes[boxes.length - 1].top = p.y + p.r + 3
@@ -61,11 +61,14 @@ test('no label lies on another label, on a bot or on You, and all is inside the 
   })
 })
 
-test('the dots, rings, badges and live dots of two bots never lie on each other', () => {
+/** How far a ring reaches past its radius: half of its line, and some air for the big ones. */
+const RIM: Record<string, number> = { 'stuck-ring': 1.5, 'idle-ring': 1.5, 'live-ring': 0.7 }
+
+test('the dots, rings, badges and live marks of two bots never lie on each other', () => {
   each((g, layout, where) => {
     const bots = [...graphSvg(g, layout).matchAll(/data-node="([^"]*)"[^]*?<\/g>/g)].map(([html, id]) => ({
       id,
-      round: [...html.matchAll(/<circle class="([\w-]+)" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/g)].filter((m) => m[1] !== 'node-hit').map((m) => ({ x: Number(m[2]), y: Number(m[3]), r: Number(m[4]) + (m[1].endsWith('ring') ? 1.5 : 0) })),
+      round: [...html.matchAll(/<circle class="([\w-]+)" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/g)].filter((m) => m[1] !== 'node-hit').map((m) => ({ x: Number(m[2]), y: Number(m[3]), r: Number(m[4]) + (RIM[m[1]] ?? 0) })),
       more: [...html.matchAll(/<text class="live-more" x="([-\d.]+)" y="([-\d.]+)">([^<]*)/g)].map((m) => ({ left: Number(m[1]), right: Number(m[1]) + 5 * m[3].length, top: Number(m[2]) - 6.5, bottom: Number(m[2]) }))
     }))
     bots.forEach((a, i) => {

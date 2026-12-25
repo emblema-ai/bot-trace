@@ -4,6 +4,7 @@ import { CROWD_NOW, crowd, type CrowdOptions } from '../test/crowd'
 import { localHost, serverHost } from '../test/fixture-model'
 import { LOCAL_NAME, SERVER, localBots, localItems, sample } from '../test/fixtures/sample'
 import {
+  CHATS_FOR,
   THIS_ORCA,
   buildModel,
   dedupe,
@@ -367,6 +368,92 @@ test('a bot works when Orca reports a chat of its workspaces as working, worker 
   assert.deepEqual(buildModel([box({ worktrees })], NOW).workingBots, ['Release Desk'])
 })
 
+/** A chat as `orca worktree ps` lists it. */
+const chat = (id: string, state: string, more: Record<string, unknown> = {}) => ({ orcaSessionId: id, state, stateStartedAt: NOW - 60_000, activity: { title: 'Home', titleSource: 'agent' }, ...more })
+const homeOf = (bot: string, agents: Record<string, unknown>[], more: Record<string, unknown> = {}) => ({ path: `/w/${bot}`, displayName: bot, bot, botHome: true, hostId: 'local', agents, ...more })
+/** A live worker: `session` is the chat it is. */
+const job = (id: string, session: string | null, workspace: string, more: Record<string, unknown> = {}) => ({ dispatchId: `ctx_${id}`, terminal: null, workspace: `a::${workspace}`, state: 'ready', liveness: 'live', host: 'local', session, ...more })
+const liveOf = ({ ownChats, liveWorkers, otherChats, workingBots }: Model) => ({
+  chats: ownChats.map((c) => `${c.bot} on ${c.mac}: ${c.title}`),
+  workers: liveWorkers.map((w) => `${w.bot}: ${w.session}`),
+  others: otherChats.map((c) => `${c.bot} ${c.chats}`),
+  working: workingBots
+})
+const quietBox = (part: Partial<HostData>) => box({ messages: [], runs: [], workers: [], worktrees: [], ...part })
+
+test('a chat in the home folder of a bot is live while it works: with no worker, and beside its workers', () => {
+  const menu = { path: '/w/menu', displayName: 'Menu', bot: 'Ox', hostId: 'local', agents: [chat('s_w1', 'working', { childOf: { dispatchId: 'ctx_w1' } })] }
+  const model = buildModel([quietBox({
+    worktrees: [
+      homeOf('Zoo', [chat('s_zoo', 'working', { stateStartedAt: NOW - 300_000 })]),
+      // Its Home chat rests while another chat of its own works, and it has a worker too.
+      homeOf('Ox', [chat('s_ox', 'done'), chat('s_ox2', 'working', { activity: { title: 'Plan the menu' } }), chat('s_ox3', 'working', { activity: { title: null } })]),
+      menu
+    ],
+    workers: [job('w1', 's_w1', '/w/menu')]
+  })], NOW)
+  assert.deepEqual(liveOf(model), { chats: [`Zoo on ${BOX}: Home`, `Ox on ${BOX}: Plan the menu`, `Ox on ${BOX}: null`], workers: ['Ox: s_w1'], others: [], working: ['Ox', 'Zoo'] })
+  assert.equal(model.ownChats[0].since, NOW - 300_000)
+  // The snapshot has them, without the ids of the sessions.
+  const snap = toSnapshot(model, NOW)
+  assert.deepEqual(snap.ownChats, model.ownChats)
+  assert.ok(!JSON.stringify(snap).includes('s_ox') && !JSON.stringify(snap).includes('s_w1'))
+})
+
+test('a chat that is only open, or waits for a permission or an answer, is not live', () => {
+  // The four states Orca has for a chat, and one that this version does not know.
+  for (const state of ['done', 'blocked', 'waiting', 'dancing', '']) {
+    const model = buildModel([quietBox({ worktrees: [homeOf('Ox', [chat('s_ox', state)])] })], NOW)
+    assert.deepEqual(liveOf(model), { chats: [], workers: [], others: [], working: [] }, state)
+  }
+  assert.equal(buildModel([quietBox({ worktrees: [homeOf('Ox', [chat('s_ox', 'working')])] })], NOW).ownChats.length, 1)
+})
+
+test('one chat in the lists of two Orcas counts once, and the list of the Orca it is on decides', () => {
+  // This Orca lists the workspaces of a paired one too, under that one's id.
+  const seenHere = (state: string) => homeOf('Ox', [chat('s_ox', state)], { hostId: 'runtime:env-build' })
+  const here = (state: string, more: Partial<HostData> = {}): HostData => ({ ...localHost(), messages: [], runs: [], workers: [], bots: [], items: [], worktrees: [seenHere(state), homeOf('Zoo', [chat('s_zoo', 'working')])], ...more })
+  const there = (state: string, more: Partial<HostData> = {}) => quietBox({ ids: ['env-build'], worktrees: [homeOf('Ox', [chat('s_ox', state)])], ...more })
+  const chats = (...hosts: HostData[]) => liveOf(buildModel(hosts, NOW)).chats.sort()
+  const zoo = `Zoo on ${LOCAL_NAME}: Home`
+  assert.deepEqual(chats(here('working'), there('working')), [`Ox on ${BOX}: Home`, zoo])
+  assert.deepEqual(chats(there('working'), here('working')), [`Ox on ${BOX}: Home`, zoo], 'in whatever order they are read')
+  // The two lists were not read at the same second: its own Orca knows better.
+  assert.deepEqual(chats(here('working'), there('done')), [zoo])
+  assert.deepEqual(chats(here('done'), there('working')), [`Ox on ${BOX}: Home`, zoo])
+  // That Orca does not answer: what this one says of it is all there is.
+  assert.deepEqual(chats(here('working'), there('done', { readAt: { mail: null, items: null, workers: null, chats: null } })), [`Ox on ${BOX}: Home`, zoo])
+  // The same worker in two lists is one worker.
+  const twice = buildModel([quietBox({ worktrees: [homeOf('Ox', [])], workers: [job('w1', 's_w1', '/w/Ox'), job('w1', 's_w1', '/w/Ox'), job('w0', 's_w1', '/w/Ox')] })], NOW)
+  assert.deepEqual(twice.liveWorkers.map((w) => w.dispatch), ['ctx_w1'])
+})
+
+test('a live worker that also shows up as a chat counts once, as a worker, wherever it runs', () => {
+  const worktrees = [
+    // One worker runs in the home folder of its bot, one is the Home chat of another bot, which got work.
+    homeOf('Ox', [chat('s_ox', 'done'), chat('s_w1', 'working')]),
+    homeOf('Zoo', [chat('s_zoo', 'working')]),
+    { path: '/w/menu', displayName: 'Menu', bot: 'Ox', hostId: 'local', agents: [chat('s_w2', 'working'), chat('s_new', 'working')] }
+  ]
+  const workers = [job('w1', 's_w1', '/w/Ox'), job('w2', 's_w2', '/w/menu'), job('w3', 's_zoo', '/w/Zoo')]
+  const model = buildModel([quietBox({ worktrees, workers })], NOW)
+  // The last chat in the workspace is no known worker yet: it is said, and counted nowhere.
+  assert.deepEqual(liveOf(model), { chats: [], workers: ['Ox: s_w1', 'Ox: s_w2', 'Zoo: s_zoo'], others: ['Ox 1'], working: ['Ox', 'Zoo'] })
+  // Their names and titles are the same here: only the session tells them apart.
+  const own = buildModel([quietBox({ worktrees, workers: [] })], NOW)
+  assert.deepEqual(liveOf(own), { chats: [`Ox on ${BOX}: Home`, `Zoo on ${BOX}: Home`], workers: [], others: ['Ox 2'], working: ['Ox', 'Zoo'] })
+  // A worker that ended leaves its chat to the bot, when that still works.
+  const ended = buildModel([quietBox({ worktrees, workers: workers.map((w) => ({ ...w, state: 'succeeded' })) })], NOW)
+  assert.equal(ended.ownChats.length, 2)
+})
+
+test('of a server that was not read for some minutes no chat counts, and its workers still do', () => {
+  const part = { worktrees: [homeOf('Ox', [chat('s_ox', 'working')])], workers: [job('w1', 's_w1', '/w/Ox')] }
+  const read = (chats: number | null) => liveOf(buildModel([quietBox({ ...part, errors: ['Could not reach Build Box'], readAt: { mail: NOW, items: NOW, workers: chats, chats } })], NOW))
+  assert.deepEqual(read(NOW - CHATS_FOR), { chats: [`Ox on ${BOX}: Home`], workers: ['Ox: s_w1'], others: [], working: ['Ox'] })
+  for (const old of [NOW - CHATS_FOR - 1, null]) assert.deepEqual(read(old), { chats: [], workers: ['Ox: s_w1'], others: [], working: [] })
+})
+
 test('a stuck entry says why in full, names the worker and its bot, and since when', () => {
   const model = escalated(usageLimit)
   assert.equal(model.stuck.length, 1)
@@ -379,7 +466,7 @@ test('a stuck entry says why in full, names the worker and its bot, and since wh
   assert.equal(s.laneLabel, 'Worker s1 · Deploy Preview')
   assert.equal(s.bot, 'Release Desk')
   assert.equal(s.since, Date.parse('2026-12-12T10:00:00Z'))
-  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', doing: null, earlier: [] }])
+  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, earlier: [] }])
 
   const permission = escalated({
     subject: 'Worker is waiting for permission',

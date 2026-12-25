@@ -47,6 +47,8 @@ export type Snapshot = {
   /** The bots whose list of work was asked for: why it could not be read, and how many workers it
    * calls working that have no open session. */
   workLists: { bot: string; error: string | null; notOpen: number }[]
+  ownChats: Model['ownChats']
+  otherChats: Model['otherChats']
   workingBots: Model['workingBots']
   /** Handoffs and questions between bots in the last 7 days. */
   links: BotLink[]
@@ -75,7 +77,7 @@ function workOf(row: Raw, followUp: boolean): Work | null {
 function withWork(live: readonly LiveWorker[], lists: WorkLists): Pick<Snapshot, 'liveWorkers' | 'workLists'> {
   const open = new Set(live.map((w) => w.dispatch))
   return {
-    liveWorkers: live.map(({ dispatch, earlier, ...w }) => {
+    liveWorkers: live.map(({ dispatch, session, earlier, ...w }) => {
       const rows = new Map((lists.get(w.bot)?.rows ?? []).map((row) => [row.dispatchId, row]))
       const own = rows.get(dispatch)
       const before = earlier.map((d) => rows.get(d)).find((row) => row !== undefined)
@@ -115,6 +117,8 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
     botHomes: model.botHomes,
     ...withWork(model.liveWorkers, work),
     liveUnknown: model.liveUnknown,
+    ownChats: model.ownChats,
+    otherChats: model.otherChats,
     workingBots: model.workingBots,
     links: model.links.filter((l) => l.at >= since),
     counts: model.counts,
@@ -135,7 +139,7 @@ const textOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : n
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const readTimes = (v: unknown): ReadTimes => {
   const t = isObj(v) ? v : {}
-  return { mail: numOrNull(t.mail), items: numOrNull(t.items), workers: numOrNull(t.workers) }
+  return { mail: numOrNull(t.mail), items: numOrNull(t.items), workers: numOrNull(t.workers), chats: numOrNull(t.chats) }
 }
 const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
 const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
@@ -232,6 +236,11 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), doing: DOING.find((d) => d === w.doing) ?? null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
     liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), workers: num(u.workers) })),
     workLists: rows(raw.workLists).map((l) => ({ bot: text(l.bot), error: textOrNull(l.error), notOpen: num(l.notOpen) })),
+    // 0.14.0 and older did not store them.
+    ownChats: rows(raw.ownChats)
+      .filter((c) => typeof c.bot === 'string')
+      .map((c) => ({ bot: c.bot as string, mac: text(c.mac), title: textOrNull(c.title), since: numOrNull(c.since) })),
+    otherChats: rows(raw.otherChats).map((c) => ({ bot: text(c.bot), chats: num(c.chats) })),
     workingBots: texts(raw.workingBots),
     links,
     counts: { '24h': window('24h'), '7d': window('7d') },

@@ -160,6 +160,11 @@ test('an old-shaped snapshot draws instead of throwing; anything else counts as 
   const live = normalizeSnapshot({ generatedAt: now, liveWorkers: [{ bot: 'Docs Bot', mac: 'Laptop', label: 'Worker a', state: 'ready' }, { bot: 'Docs Bot', doing: 'dancing', work }, { bot: 'Docs Bot', doing: 'working', work: { title: 7 } }] })
   assert.deepEqual(live?.liveWorkers.map((w) => [w.doing, w.work]), [[null, null], [null, { ...work, followUp: false, pr: { number: 7, state: null, url: null } }], ['working', null]])
   assert.deepEqual([live?.liveUnknown, live?.workLists], [[], []])
+  // 0.14.0 stored no chats at work and not when they were read, and a row without its bot is dropped.
+  assert.deepEqual([live?.ownChats, live?.otherChats, snap.hosts[0].readAt.chats], [[], [], null])
+  const working = normalizeSnapshot({ generatedAt: now, ownChats: [{ bot: 'Docs Bot', mac: 'Laptop', title: 'Home', since: now }, { bot: 'Docs Bot', title: 7, since: 'now' }, { title: 'Home' }], otherChats: [{ bot: 'Docs Bot', chats: 2 }] })
+  assert.deepEqual(working?.ownChats, [{ bot: 'Docs Bot', mac: 'Laptop', title: 'Home', since: now }, { bot: 'Docs Bot', mac: '', title: null, since: null }])
+  assert.deepEqual(working?.otherChats, [{ bot: 'Docs Bot', chats: 2 }])
   // A chat id that could pass for a flag, or has spaces, is no chat: Open chat never gets it.
   const chats = normalizeSnapshot({ generatedAt: now, items: ['--focus', '-x', 'a b', 'chat:-x', 'chat:sess-docs-1'].map((id, n) => ({ number: n + 1, bot: 'Docs Bot', mac: 'Laptop', here: true, chat: { id } })) })
   assert.deepEqual(chats?.items.map((i) => i.chat?.id ?? null), [null, null, null, null, 'chat:sess-docs-1'])

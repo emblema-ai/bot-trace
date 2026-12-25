@@ -25,8 +25,9 @@ export const READ_COMMANDS = {
   runs: ['orchestration', 'run-list', '--json', '--full', '--limit', '100'],
   workers: ['orchestration', 'worker-list', '--json', '--limit', '100'],
   /** Followed by `--terminal-state active` or `retained`: the workers that may have an open session,
-   * however long they run, and what each does now. */
+   * however long they run, which chat each is, and what it does now. */
   sessions: ['orchestration', 'worker-list', '--full', '--json', '--limit', '100'],
+  /** Every workspace with its chats, and what each chat does now. */
   worktrees: ['worktree', 'ps', '--json'],
   bots: ['bot', 'list', '--json'],
   /** The newest messages only, merged into the mail held: what a fast pass reads. */
@@ -200,8 +201,9 @@ export type HostCache = Map<
 >
 type Part = 'messages' | 'worktrees' | 'runs' | 'workers' | 'sessions' | 'bots' | 'items'
 
-/** What one pass reads: the whole inbox or only its newest messages, the directory (runs,
- * workers, bots, worktrees), the Needs you items. A part never read yet is read anyway. */
+/** What one pass reads: the whole inbox or only its newest messages, the directory (runs, workers,
+ * bots), the Needs you items. Every pass reads the worktrees, for the chats that work right now. A
+ * part never read yet is read anyway. */
 export type ReadPlan = { inbox: 'all' | 'newest'; directory: boolean; items: boolean }
 
 const Obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -256,8 +258,16 @@ const textAt = (row: unknown, ...path: string[]): string | null => {
   return typeof value === 'string' && value ? value : null
 }
 
+/** The id of the chat a worker is, as the worktrees list it: Orca started that chat for the worker, or
+ * the work went to a chat that was there. Null for one in a plain terminal. */
+function sessionOf(worker: unknown): string | null {
+  const started = /^structured:(.+)$/.exec(textAt(worker, 'resource', 'endpointIncarnation') ?? '')
+  return (started ?? /^orca_session_id:(.+)$/.exec(textAt(worker, 'agentTerminalHandle') ?? ''))?.[1] ?? null
+}
+
 /** The workers that may have an open session. `--full` prints another shape: this is the short one,
- * with `activity`, what the worker does now (`command`: it waits for a command it started). */
+ * with `session`, the chat it is, and `activity`, what it does now (`command`: it waits for a command
+ * it started). */
 async function readSessions(run: Runner, where: readonly string[]) {
   const lists = await Promise.all(['active', 'retained'].map((state) => readPages(run, 'sessions', 'workers', [...where, '--terminal-state', state])))
   return lists.flat().map((w) => ({
@@ -267,17 +277,24 @@ async function readSessions(run: Runner, where: readonly string[]) {
     terminal: textAt(w, 'agentTerminalHandle'),
     workspace: textAt(w, 'projection', 'workspace', 'id'),
     host: textAt(w, 'projection', 'host', 'id'),
+    session: sessionOf(w),
     activity: Obj(w.projection) && Obj(w.projection.stage) && Obj(w.projection.stage.backgroundWait) ? 'command' : textAt(w, 'projection', 'stage', 'activity')
   }))
 }
 
 /** The worker list has only the newest 300: a worker that runs for days drops out of it, so the ones
- * with an open session are added. Of those in both, only what they do now is taken over. */
+ * with an open session are added. Of those in both, only their chat and what it does are taken over. */
 function withSessions(workers: HostData['workers'], sessions: HostData['workers']): HostData['workers'] {
   const open = new Map(sessions.map((s) => [s.dispatchId, s]))
   const listed = new Set(workers.map((w) => w.dispatchId))
   const missing = [...open.values()].filter((s) => !listed.has(s.dispatchId) && s.liveness === 'live' && !ENDED.test(String(s.state)))
-  return [...workers.map((w) => (open.has(w.dispatchId) ? { ...w, activity: open.get(w.dispatchId)?.activity } : w)), ...missing]
+  return [
+    ...workers.map((w) => {
+      const s = open.get(w.dispatchId)
+      return s ? { ...w, session: s.session, activity: s.activity } : w
+    }),
+    ...missing
+  ]
 }
 
 /**
@@ -347,14 +364,14 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
     }
   }
   const whole = plan.inbox === 'all' || !held.messages
-  const directory = plan.directory || !held.runs || !held.workers || !held.bots || !held.worktrees
+  const directory = plan.directory || !held.runs || !held.workers || !held.bots
   const botsRead = directory || !held.bots ? attempt('bots', 'bot list', async () => list(await read(run, 'bots', where), 'bots')) : Promise.resolve(held.bots)
   const itemErrors: string[] = []
   const [messages, worktrees, runs, workers, sessions, bots, items] = await Promise.all([
     whole
       ? attempt('messages', 'inbox', async () => list(await read(run, 'inbox', where), 'messages'))
       : attempt('messages', 'inbox', async () => mergeMessages(held.messages ?? [], list(await read(run, 'newest', where), 'messages'))),
-    directory ? attempt('worktrees', 'worktree ps', async () => list(await read(run, 'worktrees', where), 'worktrees')) : (held.worktrees ?? []),
+    attempt('worktrees', 'worktree ps', async () => list(await read(run, 'worktrees', where), 'worktrees')),
     directory ? attempt('runs', 'run-list', () => readPages(run, 'runs', 'runs', where)) : (held.runs ?? []),
     directory ? attempt('workers', 'worker-list', () => readPages(run, 'workers', 'workers', where)) : (held.workers ?? []),
     directory ? attempt('sessions', 'worker-list', () => readSessions(run, where)) : (held.sessions ?? []),
@@ -376,7 +393,7 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
     const times = parts.map((p) => readAt[p] ?? null)
     return times.includes(null) ? null : Math.min(...(times as number[]))
   }
-  const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'bots') }
+  const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'bots'), chats: oldest('worktrees') }
   return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, messages, runs, workers: withSessions(workers, sessions), worktrees, bots, items, errors }
 }
 

@@ -19,8 +19,8 @@ export type GraphNode = {
   needsYou: number
   /** Stuck workers of this bot. */
   stuck: number
-  /** Live workers of this bot, by label. */
-  live: string[]
+  /** What of this bot is live, a mark each: its own chats at work, then its workers. */
+  live: { kind: 'chat' | 'worker'; label: string }[]
   /** Has items in Needs you while neither a worker nor a chat of it runs: it waits for the user. */
   idle: boolean
   /** Handoffs and questions in and out in the period. */
@@ -28,6 +28,9 @@ export type GraphNode = {
   /** Lives on another Orca than the one picked: shown because it mailed a bot on that Orca. */
   outside: boolean
 }
+
+/** What a chat of a bot's own is called. */
+export const chatName = (title: string | null) => (title === 'Home' ? 'Home chat' : title === null ? 'Chat without a title' : `Chat "${title}"`)
 
 /** How bright a line is: by its last message, whatever period is shown, so bright always means now. */
 export type Level = 'bright' | 'medium' | 'faint'
@@ -138,7 +141,7 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
 
   // An Orca that was not fully read may hide a chat at work: its bots are never called idle.
   const unread = new Set(snap.hosts.filter((h) => !h.ok).map((h) => h.mac))
-  const running = new Set([...snap.workingBots, ...snap.liveWorkers.map((w) => w.bot)])
+  const running = new Set([...snap.workingBots, ...[...snap.ownChats, ...snap.liveWorkers].map((l) => l.bot)])
   const nodes: GraphNode[] = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => ({
     id,
     label: id,
@@ -146,7 +149,10 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
     mac: home.get(id) ?? items.find((i) => i.bot === id)?.mac ?? null,
     needsYou: waiting.get(id)?.length ?? 0,
     stuck: stuck.filter((s) => s.bot === id).length,
-    live: snap.liveWorkers.filter((w) => w.bot === id).map((w) => w.label),
+    live: [
+      ...snap.ownChats.filter((c) => c.bot === id).map((c) => ({ kind: 'chat' as const, label: chatName(c.title) })),
+      ...snap.liveWorkers.filter((w) => w.bot === id).map((w) => ({ kind: 'worker' as const, label: w.label }))
+    ],
     idle: waiting.has(id) && !running.has(id) && !unread.has(home.get(id) ?? ''),
     traffic: traffic.get(id) ?? 0,
     outside: !onMac(id)
@@ -157,10 +163,21 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
 
 /**
  * The bots that carry each mark, by name, and how many are drawn in each Orca's colour. `live` has
- * the number of dots of each bot too, as a bot has one for each live worker. `needsYou` is the
- * number on You: all the items, as a bot can have many.
+ * the number of marks of each bot too, as a bot has a dot for each live worker and a small ring for
+ * each chat of its own at work. `needsYou` is the number on You: all the items, as a bot can have many.
  */
-export type Marks = { needsYou: number; idle: string[]; stuck: string[]; live: { name: string; workers: number }[]; macs: Map<string, number> }
+export type Marks = { needsYou: number; idle: string[]; stuck: string[]; live: { name: string; workers: number; chats: number }[]; macs: Map<string, number> }
+
+const liveOf = (n: GraphNode, kind: GraphNode['live'][number]['kind']) => n.live.filter((l) => l.kind === kind).length
+
+/** What is live, in one number and its two parts: the panel and the text for a bot both say this. */
+export function liveCount(live: Marks['live']): { all: number; workers: number; chats: number } {
+  const [workers, chats] = [live.reduce((n, b) => n + b.workers, 0), live.reduce((n, b) => n + b.chats, 0)]
+  return { all: workers + chats, workers, chats }
+}
+
+/** "6 live: 2 workers, 4 bot chats". */
+export const liveWords = (n: ReturnType<typeof liveCount>) => `${n.all} live${n.all > 0 ? `: ${plural(n.workers, 'worker')}, ${plural(n.chats, 'bot chat')}` : ''}`
 
 /**
  * What the marks on the graph add up to, so the counts always agree with the picture. A bot with a
@@ -176,7 +193,7 @@ export function graphMarks(g: Graph): Marks {
     needsYou: g.items.length,
     idle: names((n) => n.idle && n.stuck === 0),
     stuck: [...new Set(g.stuck.map((s) => s.bot ?? s.laneLabel))],
-    live: bots.filter((n) => n.live.length > 0).map((n) => ({ name: n.label, workers: n.live.length })),
+    live: bots.filter((n) => n.live.length > 0).map((n) => ({ name: n.label, workers: liveOf(n, 'worker'), chats: liveOf(n, 'chat') })),
     macs
   }
 }
@@ -378,7 +395,8 @@ export function nodeTitle(n: GraphNode, period: string): string {
     n.mac ?? 'server unknown',
     `${plural(n.needsYou, 'item')} in Needs you`,
     plural(n.stuck, 'stuck worker'),
-    plural(n.live.length, 'live worker'),
+    plural(liveOf(n, 'worker'), 'live worker'),
+    ...(liveOf(n, 'chat') > 0 ? [`${plural(liveOf(n, 'chat'), 'chat')} of its own at work`] : []),
     ...(n.idle ? ['idle until you answer'] : []),
     `${n.traffic} ${n.traffic === 1 ? 'handoff or question' : 'handoffs or questions'} in ${period}`
   ]
@@ -444,7 +462,7 @@ export function edgeGroup(pen: Pen, e: GraphEdge, inner: string, { as = '', twin
   )
 }
 
-/** Nothing to say of it now: no mail in the period, nothing that waits, and no worker. */
+/** Nothing to say of it now: no mail in the period, nothing that waits, and nothing live. */
 export const isQuiet = (n: GraphNode) => n.kind === 'bot' && n.traffic === 0 && n.needsYou === 0 && n.stuck === 0 && n.live.length === 0
 
 /** What stands for a bot, or for You, in any layout: `data-node` has the id, escaped. */
@@ -473,17 +491,28 @@ export function nodeDot(n: GraphNode, p: Dot): string {
   return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + `<circle class="node-dot" ${at} r="${p.r}"/>`
 }
 
-/** How many live workers show as a dot each; the rest is a number. */
+/** How many of what is live show as a mark each; the rest is a number. */
 export const MAX_DOTS = 5
 
-/** A bot's live workers, a small dot each under its own dot, and its items in Needs you on it. */
+/** The live marks that are drawn: of both kinds, where a bot has both and there is room for two. */
+function shownLive(n: GraphNode, most: number): GraphNode['live'] {
+  const shown = n.live.slice(0, most)
+  const worker = n.live.find((l) => l.kind === 'worker')
+  if (worker && most > 1 && shown.every((l) => l.kind === 'chat')) shown.splice(most - 1, 1, worker)
+  return shown
+}
+
+/**
+ * What of a bot is live, in a row under its own dot: a small ring for each chat of its own at work and
+ * a small dot for each worker. And its items in Needs you, on it.
+ */
 export function nodeMarks(n: GraphNode, p: Dot): string {
   const parts: string[] = []
   if (n.live.length > 0) {
-    const shown = Math.min(p.dots ?? MAX_DOTS, n.live.length)
-    const x0 = p.x + (p.lean ?? 0) - ((shown - 1) * 7) / 2
-    for (let i = 0; i < shown; i++) parts.push(`<circle class="live-dot" cx="${n1(x0 + i * 7)}" cy="${n1(p.y + p.r + 6)}" r="2.6"/>`)
-    if (n.live.length > shown) parts.push(`<text class="live-more" x="${n1(x0 + shown * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown}</text>`)
+    const shown = shownLive(n, p.dots ?? MAX_DOTS)
+    const x0 = p.x + (p.lean ?? 0) - ((shown.length - 1) * 7) / 2
+    shown.forEach(({ kind }, i) => parts.push(`<circle class="live-${kind === 'chat' ? 'ring' : 'dot'}" cx="${n1(x0 + i * 7)}" cy="${n1(p.y + p.r + 6)}" r="${kind === 'chat' ? 2.3 : 2.6}"/>`))
+    if (n.live.length > shown.length) parts.push(`<text class="live-more" x="${n1(x0 + shown.length * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown.length}</text>`)
   }
   if (n.needsYou > 0) {
     const bx = n1(p.x + p.r * 0.72)

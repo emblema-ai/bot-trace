@@ -114,7 +114,7 @@ test('the legend is one line above the graph until it is opened', () => {
   assert.match(line, /^<span><i class="key-dot mac-0"><\/i>Laptop <b><u>×<\/u>3<\/b><\/span><span><i class="key-dot mac-1"><\/i>Build Box <b><u>×<\/u>8<\/b><\/span><span class="bar"/)
   assert.match(line, /aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="mac-0" style="flex-grow:3"><\/i><i class="mac-1" style="flex-grow:8"><\/i><\/span><span class="more">Explain /)
   // The graph's marks are on the chips, once each.
-  for (const mark of ['key-badge blank', 'key-ring idle', 'key-ring', 'key-live']) assert.equal(count(html.slice(0, html.indexOf('data-legend')), `<i class="${mark}"></i>`), 1, mark)
+  for (const mark of ['key-badge blank', 'key-ring idle', 'key-ring', 'key-live', 'key-live chat']) assert.equal(count(html.slice(0, html.indexOf('data-legend')), `<i class="${mark}"></i>`), 1, mark)
   assert.match(view({ explain: true }), /<details class="legend" data-legend open>/)
   // Opened, it explains every mark and every state.
   assert.match(html, /Handoffs and questions between two bots in the last 7 days\. Thicker means more, and an arrowhead points at each bot that got one/)
@@ -124,7 +124,8 @@ test('the legend is one line above the graph until it is opened', () => {
   assert.match(html, /teal is Laptop, blue is Build Box/)
   assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
   assert.match(html, /<span class="key-live"><\/span><\/dt><dd>One dot is one live worker\. Live means its session is open, not that it is busy<\/dd>/)
-  assert.match(html, /The numbers after × count the bots on the graph, but needs you counts items, live counts workers and moving counts pieces of work\./)
+  assert.match(html, /<span class="key-live chat"><\/span><\/dt><dd>One small ring is one chat of the bot&#39;s own that works right now: its Home chat or another one\. A chat that is only open, or waits for an answer, has none<\/dd>/)
+  assert.match(html, /The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work\./)
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
   // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
   const snap = fixtureList().snapshot!
@@ -158,28 +159,29 @@ test('the counts over the graph follow the filters; a zero stays, dimmed', () =>
   assert.ok(!ball.includes('class="chips marks"'))
 })
 
-test('the live number is the live workers the graph draws, under every filter', () => {
-  // The fixtures have one live worker of Docs Bot and one of Infra Keeper. Seven of one bot are five
-  // dots and "+2".
+test('the live number is the live workers and the chats at work the graph draws, under every filter', () => {
+  // The fixtures have one live worker of Docs Bot and one of Infra Keeper. Seven of one bot and its chat
+  // are a ring, four dots and "+3". Support Desk has only a chat.
   const list = fixtureList()
   const more = (bot: string, mac: string, n: number) => Array.from({ length: n }, (_, i) => ({ bot, mac, label: `Extra ${i}`, state: 'ready', doing: null, work: null }))
-  const snapshot: Snapshot = { ...list.snapshot!, liveWorkers: [...list.snapshot!.liveWorkers, ...more('Docs Bot', BOX, 6), ...more('Design Desk', LOCAL_NAME, 2)] }
-  /** The number on the chip, its tooltip, and what the graph has: every dot and every "+N". */
+  const snapshot: Snapshot = { ...list.snapshot!, liveWorkers: [...list.snapshot!.liveWorkers, ...more('Docs Bot', BOX, 6), ...more('Design Desk', LOCAL_NAME, 2)], ownChats: ['Docs Bot', 'Support Desk'].map((bot) => ({ bot, mac: BOX, title: 'Home', since: FIXTURE_NOW - 60_000 })) }
+  /** The number on the chip, its tooltip, and what the graph has: every ring, every dot and every "+N". */
   const live = (ui: Partial<UiState>) => {
     const html = view(ui, { answer: { ...list, snapshot } })
-    const chip = /<span class="chip m-live( zero)?" title="([^"]*)"><i class="key-live"><\/i>live <b><u>×<\/u>(\d+)<\/b><\/span>/.exec(html)!
+    const chip = /<span class="chip m-live( zero)?" title="([^"]*)"><i class="key-live"><\/i><i class="key-live chat"><\/i>live <b><u>×<\/u>(\d+)<\/b><\/span>/.exec(html)!
     const svg = /<svg[^>]* class="bt-graph[^]*?<\/svg>/.exec(html)![0]
     const rest = [...svg.matchAll(/class="live-more"[^>]*>\+(\d+)</g)].map((m) => Number(m[1]))
-    const dots = count(svg, 'class="live-dot"')
-    assert.equal(Number(chip[3]), dots + rest.reduce((a, b) => a + b, 0), JSON.stringify(ui))
+    const [rings, dots] = [count(svg, 'class="live-ring"'), count(svg, 'class="live-dot"')]
+    assert.equal(Number(chip[3]), rings + dots + rest.reduce((a, b) => a + b, 0), JSON.stringify(ui))
     assert.equal(chip[1] === ' zero', chip[3] === '0')
-    return { number: Number(chip[3]), dots, rest, title: chip[2] }
+    return { number: Number(chip[3]), rings, dots, rest, title: chip[2] }
   }
-  assert.deepEqual(live({}), { number: 10, dots: 8, rest: [2], title: '10 live workers in 3 bots: Design Desk ×2, Docs Bot ×7, Infra Keeper ×1' })
+  assert.deepEqual(live({}), { number: 12, rings: 2, dots: 7, rest: [3], title: '12 live: 10 workers, 2 bot chats. In 4 bots: Design Desk ×2, Docs Bot ×8, Infra Keeper ×1, Support Desk ×1' })
   // Infra Keeper lives on Build Box, and is drawn because Design Desk handed it work.
-  assert.deepEqual(live({ mac: LOCAL_NAME }), { number: 3, dots: 3, rest: [], title: '3 live workers in 2 bots: Design Desk ×2, Infra Keeper ×1' })
-  assert.deepEqual(live({ mac: BOX, bot: 'Docs Bot' }), { number: 7, dots: 5, rest: [2], title: '7 live workers in 1 bot: Docs Bot ×7' })
-  assert.deepEqual(live({ bot: 'Support Desk' }), { number: 0, dots: 0, rest: [], title: 'No bot has a live worker' })
+  assert.deepEqual(live({ mac: LOCAL_NAME }), { number: 3, rings: 0, dots: 3, rest: [], title: '3 live: 3 workers, 0 bot chats. In 2 bots: Design Desk ×2, Infra Keeper ×1' })
+  assert.deepEqual(live({ mac: BOX, bot: 'Docs Bot' }), { number: 8, rings: 1, dots: 4, rest: [3], title: '8 live: 7 workers, 1 bot chat. In 1 bot: Docs Bot ×8' })
+  assert.deepEqual(live({ bot: 'Support Desk' }), { number: 1, rings: 1, dots: 0, rest: [], title: '1 live: 0 workers, 1 bot chat. In 1 bot: Support Desk ×1' })
+  assert.deepEqual(live({ bot: 'Triage Bot' }), { number: 0, rings: 0, dots: 0, rest: [], title: 'No bot has a live worker or a chat at work' })
   for (const mac of ['all', ...snapshot.macs]) for (const bot of ['all', ...snapshot.bots]) for (const window of ['24h', '7d'] as const) live({ mac, bot, window })
 })
 
@@ -252,6 +254,12 @@ test('clicking a bot lists its items, stuck workers, live workers and traces', (
   assert.ok(html.includes('#90</span>'))
   assert.match(html, /<h3>Stuck workers \(1\)<\/h3>/)
   assert.match(html, /<h3>Live workers \(1\)<\/h3><ul class="list plain"><li>Worker lim001 · Cache warmup<\/li><\/ul>/)
+  // Its own chats have a list only while one works: it says which one and for how long.
+  assert.ok(!html.includes('Own chats at work'))
+  const list = fixtureList()
+  const chats = [{ title: 'Home', since: FIXTURE_NOW - 240_000 }, { title: 'Is <b> bold?', since: null }].map((c) => ({ bot: 'Infra Keeper', mac: BOX, ...c }))
+  const busy = view({ selection: { kind: 'node', id: 'Infra Keeper' } }, { answer: { ...list, snapshot: { ...list.snapshot!, ownChats: chats } } })
+  assert.match(busy, /<h3>Own chats at work \(2\)<\/h3><ul class="list plain"><li>Home chat · for 4m<\/li><li>Chat &quot;Is &lt;b&gt; bold\?&quot;<\/li><\/ul><h3>Live workers \(1\)<\/h3>/)
   assert.match(html, /<h3>Traces in the last 7 days \(\d+\)<\/h3>/)
   assert.match(html, /class="node mac-1 near selected" data-node="Infra Keeper"/)
   // The lists under the graph give way to the selection.
@@ -561,7 +569,7 @@ test('Explain has the marks of the layout that shows, and no others', () => {
     const page = view({ layout, explain: true }, { answer: { snapshot: snap, refreshing: false, error: null }, now: CROWD_NOW })
     const [, key, picture] = /<div class="legend-body">([^]*?)<\/details>[^]*?(<svg [^>]*class="bt-graph[^]*?<\/svg>)/.exec(page)!
     for (const [mark, drawn] of marks) assert.equal(key.includes(mark), drawn.test(picture), `${mark} in ${layout}`)
-    for (const mark of ['key-badge', 'key-ring', 'key-live', 'key-ring idle', 'key-dot mac-0']) assert.ok(key.includes(`class="${mark}"`), `${mark} in ${layout}`)
+    for (const mark of ['key-badge', 'key-ring', 'key-live', 'key-live chat', 'key-ring idle', 'key-dot mac-0']) assert.ok(key.includes(`class="${mark}"`), `${mark} in ${layout}`)
   }
 })
 

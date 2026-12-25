@@ -1,7 +1,7 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, edgeId, findEdge, graphMarks, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
+import { buildGraph, chatName, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
 import { DEFAULT_LAYOUT, LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutName } from './layouts'
@@ -189,19 +189,19 @@ const itemsFrom = (items: readonly NeedsYouItem[]) => `${plural(items.length, 'i
 /**
  * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs you
  * counts the items, as the number on You does: a bot can have many. Idle and stuck count the bots
- * that carry the ring. Live counts the dots, one for each worker. Moving counts pieces of work,
- * which have no mark.
+ * that carry the ring. Live counts the small marks under the bots: a dot for each worker, a ring for
+ * each chat of a bot's own at work. Moving counts pieces of work, which have no mark.
  */
 function markChips(graph: Graph, moving: number): string {
   const m: Marks = graphMarks(graph)
-  const live = m.live.reduce((n, b) => n + b.workers, 0)
+  const live = liveCount(m.live)
   const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
   return (
     '<div class="chips marks">' +
     `<button ${cls('waiting', m.needsYou)} data-jump="waiting"${attr('title', itemsFrom(graph.items))}><i class="key-badge blank"></i>${times('needs you', m.needsYou)}</button>` +
     `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
     `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
-    `<span ${cls('live', live)}${attr('title', named(m.live.map((b) => `${b.name} ×${b.workers}`), 'No bot has a live worker', `${plural(live, 'live worker')} in ${plural(m.live.length, 'bot')}`))}><i class="key-live"></i>${times('live', live)}</span>` +
+    `<span ${cls('live', live.all)}${attr('title', named(m.live.map((b) => `${b.name} ×${b.workers + b.chats}`), 'No bot has a live worker or a chat at work', `${liveWords(live)}. In ${plural(m.live.length, 'bot')}`))}><i class="key-live"></i><i class="key-live chat"></i>${times('live', live.all)}</span>` +
     `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck, waiting on you nor done">${times('moving', moving)}</span>` +
     '</div>'
   )
@@ -276,6 +276,7 @@ function graphKey(snap: Snapshot, period: string, layout: LayoutName): string {
     ['<span class="key-badge">3</span>', 'How many items wait on you'],
     ['<span class="key-ring"></span>', 'A worker of this bot is stuck'],
     ['<span class="key-live"></span>', 'One dot is one live worker. Live means its session is open, not that it is busy'],
+    ['<span class="key-live chat"></span>', "One small ring is one chat of the bot's own that works right now: its Home chat or another one. A chat that is only open, or waits for an answer, has none"],
     ['<span class="key-ring idle"></span>', 'Idle: it needs you and nothing of it is running. Answer these bots first'],
     ...(macs.length > 0
       ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The bot's server: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${shortMacs([m.mac])}`).join(', ')}`] as [string, string]]
@@ -297,7 +298,7 @@ export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; 
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
     (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? DEFAULT_LAYOUT)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and moving counts pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
+    (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
     '</div></details>'
   )
 }
@@ -641,14 +642,17 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   const stuck = graph.stuck.filter((s) => s.bot === bot)
   const traces = filterTraces(snap.traces, { ...f, bot }, now)
   const chat = headChat(bot)
-  const live = node.live.length > 0 ? `<ul class="list plain">${node.live.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>` : '<p class="muted">No live worker.</p>'
+  const chats = snap.ownChats.filter((c) => c.bot === bot)
+  const workers = node.live.filter((l) => l.kind === 'worker')
+  const plainList = (lines: readonly string[]) => `<ul class="list plain">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
   return (
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
     chatNote(chat) +
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
-    `<h3>Live workers (${node.live.length})</h3>${live}` +
+    (chats.length > 0 ? `<h3>Own chats at work (${chats.length})</h3>${plainList(chats.map((c) => `${chatName(c.title)}${c.since === null ? '' : ` · for ${span(now - c.since)}`}`))}` : '') +
+    `<h3>Live workers (${workers.length})</h3>${workers.length > 0 ? plainList(workers.map((w) => w.label)) : '<p class="muted">No live worker.</p>'}` +
     `<h3>${esc(`Traces in ${PERIOD_LABEL[ui.window]} (${traces.length})`)}</h3>${renderTraceRows(traces, now)}` +
     '</section>'
   )
@@ -832,7 +836,7 @@ export type { OpenState }
 export const PANEL_CSS = `
 :root { color-scheme: light dark; }
 body { margin: 0; font: 13px/1.45 var(--orca-font-sans, system-ui, sans-serif); color: var(--orca-foreground); background: var(--orca-background); }
-.bt { padding: 10px 12px 28px; --bt-amber: color-mix(in srgb, #d97706 78%, var(--orca-foreground)); --bt-red: color-mix(in srgb, #ef4444 78%, var(--orca-foreground)); --bt-line: color-mix(in srgb, var(--orca-foreground) 13%, transparent); --bt-raise: color-mix(in srgb, var(--orca-foreground) 4%, var(--orca-background)); }
+.bt { padding: 10px 12px 28px; --bt-amber: color-mix(in srgb, #d97706 78%, var(--orca-foreground)); --bt-red: color-mix(in srgb, #ef4444 78%, var(--orca-foreground)); --bt-green: color-mix(in srgb, #22c55e 80%, var(--orca-foreground)); --bt-line: color-mix(in srgb, var(--orca-foreground) 13%, transparent); --bt-raise: color-mix(in srgb, var(--orca-foreground) 4%, var(--orca-background)); }
 .bt button:focus-visible, .bt select:focus-visible, .bt summary:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .icon.down { transition: transform .15s; }
@@ -980,6 +984,7 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .key-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #ef4444; vertical-align: -1px; }
 .key-ring.idle { border-color: #f59e0b; }
 .key-live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; vertical-align: 1px; }
+.key-live.chat { width: 3.2px; height: 3.2px; border: 1.4px solid var(--bt-green); background: none; }
 .key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: -1px; }
 .key-dot.mac-0, .bar .mac-0, .bt-graph .mac-0 .node-dot { background: #14b8a6; fill: #14b8a6; }
 .key-dot.mac-1, .bar .mac-1, .bt-graph .mac-1 .node-dot { background: #3b82f6; fill: #3b82f6; }
@@ -1001,6 +1006,7 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .bt-graph .badge { fill: #f59e0b; stroke: var(--orca-background); stroke-width: 1.5; }
 .bt-graph .badge-count { fill: #1f1300; font-size: 10px; font-weight: 700; text-anchor: middle; pointer-events: none; }
 .bt-graph .live-dot { fill: #22c55e; }
+.bt-graph .live-ring { fill: var(--orca-background); stroke: var(--bt-green); stroke-width: 1.4; }
 .bt-graph .live-more { fill: #22c55e; font-size: 9px; }
 .bt-graph .outside { opacity: .55; }
 .bt-graph .quiet { opacity: .45; }

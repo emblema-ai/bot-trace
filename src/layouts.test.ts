@@ -1,7 +1,7 @@
 // What holds for every layout of the Graph tab, however it looks.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd } from '../test/crowd'
-import { buildGraph, graphMarks, type Graph } from './graph'
+import { buildGraph, graphMarks, liveCount, type Graph } from './graph'
 import { LAYOUTS, drawLayout, isLayout, type LayoutInput, type LayoutName } from './layouts'
 import { newRing } from './ring'
 import type { Snapshot } from './snapshot'
@@ -36,7 +36,7 @@ test('every layout shows every bot, every line and You once, at any width', () =
       }
 })
 
-test('in every layout a bot keeps its server colour, its live dots, its badge and its ring', () => {
+test('in every layout a bot keeps its server colour, its live marks, its badge and its ring', () => {
   for (const full of [false, true]) {
     const snap = crowd({ bots: 24, items: 12, pairs: 30, full })
     const g = graphOf(snap)
@@ -48,16 +48,49 @@ test('in every layout a bot keeps its server colour, its live dots, its badge an
         const { cls, html } = drawn.get(n.id)!
         const where = `${n.id} in ${name}`
         assert.ok(cls.split(' ').includes(`mac-${snap.macs.indexOf(n.mac!)}`), where)
-        // A dot for each live worker, up to five, or three where there is no room, and the rest as a number.
-        const dots = count(html, 'class="live-dot"')
+        // A ring for each chat of its own at work and a dot for each live worker, up to five, or three
+        // where there is no room, and the rest as a number. A bot with both kinds shows both.
+        const [rings, dots] = [count(html, 'class="live-ring"'), count(html, 'class="live-dot"')]
         const more = Number(/class="live-more"[^>]*>\+(\d+)</.exec(html)?.[1] ?? 0)
-        assert.equal(dots + more, n.live.length, where)
-        assert.ok(dots <= 5 && dots >= Math.min(3, n.live.length), where)
+        assert.equal(rings + dots + more, n.live.length, where)
+        assert.ok(rings + dots <= 5 && rings + dots >= Math.min(3, n.live.length), where)
+        for (const [kind, drawn] of [['chat', rings], ['worker', dots]] as const) assert.equal(drawn > 0, n.live.some((l) => l.kind === kind), `${kind}: ${where}`)
         assert.equal(/class="badge-count"[^>]*>(\d+)</.exec(html)?.[1] ?? '0', String(n.needsYou), where)
         assert.equal(html.includes('class="stuck-ring"'), n.stuck > 0, where)
         assert.equal(html.includes('class="idle-ring"'), n.idle && n.stuck === 0, where)
       }
-      assert.ok(marks.needsYou > 0 && marks.stuck.length > 0 && marks.live.length > 0)
+      assert.ok(marks.needsYou > 0 && marks.stuck.length > 0)
+      assert.ok(marks.live.some((b) => b.chats > 0) && marks.live.some((b) => b.workers > 0))
+    }
+  }
+})
+
+test('the live number is the marks that are drawn, in every layout, for every mix of workers and chats', () => {
+  const base: Snapshot = { ...crowd({ bots: 7, items: 0, pairs: 0 }), stuck: [], liveWorkers: [], ownChats: [] }
+  const [a, b] = base.botHomes
+  const chat = (home: typeof a) => ({ bot: home.name, mac: home.mac, title: 'Home', since: NOW })
+  const job = (home: typeof a) => ({ bot: home.name, mac: home.mac, label: 'Worker 1', state: 'ready', doing: null, work: null })
+  const cases: [string, Partial<Snapshot>, [number, number, number]][] = [
+    ['nothing', {}, [0, 0, 0]],
+    ['one chat and no worker', { ownChats: [chat(a)] }, [1, 0, 0]],
+    ['a chat and two workers of one bot', { ownChats: [chat(a)], liveWorkers: [job(a), job(a)] }, [1, 2, 0]],
+    ['a chat of one bot and a worker of another', { ownChats: [chat(a)], liveWorkers: [job(b)] }, [1, 1, 0]],
+    ['workers only', { liveWorkers: [job(a), job(b)] }, [0, 2, 0]],
+    ['more than fit', { ownChats: [chat(a), chat(a)], liveWorkers: Array.from({ length: 9 }, () => job(a)) }, [2, 3, 6]]
+  ]
+  for (const [what, part, [rings, dots, rest]] of cases) {
+    const snap = { ...base, ...part }
+    const number = liveCount(graphMarks(graphOf(snap)).live).all
+    assert.equal(number, rings + dots + rest, what)
+    for (const name of NAMES) {
+      const svg = draw(name, snap)
+      const where = `${what} in ${name}`
+      const drawn = [count(svg, 'class="live-ring"'), count(svg, 'class="live-dot"')]
+      const more = [...svg.matchAll(/class="live-more"[^>]*>\+(\d+)</g)].reduce((n, m) => n + Number(m[1]), 0)
+      assert.equal(drawn[0] + drawn[1] + more, number, where)
+      if (rest === 0) assert.deepEqual(drawn, [rings, dots], where)
+      // A bot whose own chat works is never drawn as a quiet one.
+      if (rings > 0) assert.ok(!/\b(quiet|dim)\b/.test(groups(svg).get(a.name)!.cls), where)
     }
   }
 })

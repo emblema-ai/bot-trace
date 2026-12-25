@@ -37,7 +37,7 @@ export type HostData = {
   readAt?: ReadTimes
   messages: Obj[]
   runs: Obj[]
-  /** `activity`, on those with an open session: what the worker does now. */
+  /** On those with an open session: `session`, the chat it is, and `activity`, what it does now. */
   workers: Obj[]
   worktrees: Obj[]
   bots: Obj[]
@@ -49,9 +49,13 @@ export type HostData = {
 /**
  * When each part of what is known of an Orca was last read without an error; null: never. A pass
  * reads only some parts, and a part that could not be read keeps its last answer, so they differ.
- * `workers` stands for the workers, runs, workspaces with their chats, and bots: the oldest of them.
+ * `workers` stands for the workers, runs, workspaces and bots: the oldest of them. `chats`: for what
+ * the chats in the workspaces do.
  */
-export type ReadTimes = { mail: number | null; items: number | null; workers: number | null }
+export type ReadTimes = { mail: number | null; items: number | null; workers: number | null; chats: number | null }
+
+/** What a chat did longer ago than this says nothing about now: many work for a few minutes only. */
+export const CHATS_FOR = 5 * 60_000
 
 /** Live workspace status from the host API's `workspace.list` (`includeStatus`). */
 export type LiveWorkspace = { name: string; path: string; hostId: string | null; state: string; since?: number | null }
@@ -190,10 +194,22 @@ export type LiveWorker = {
   label: string
   state: string
   dispatch: string
+  /** The chat it is, by the id the workspaces list it with. Null: not known. */
+  session: string | null
   /** `command`: it waits for a command it started. `answer`: for someone's answer. Null: not known. */
   doing: 'working' | 'command' | 'answer' | 'resting' | null
   /** The dispatches that ran in its session or workspace before it, newest first. */
   earlier: string[]
+}
+
+/** A chat in a bot's own folder that works right now, and is no live worker: its Home chat, or another one. */
+export type OwnChat = {
+  bot: string
+  mac: string
+  /** "Home", or what the chat is about. Null: Orca does not say. */
+  title: string | null
+  /** When it began to work. */
+  since: number | null
 }
 
 /** What `orca bot work list` printed for each bot with a live worker; `error`: why its last read
@@ -211,7 +227,11 @@ export type Model = {
   liveWorkers: LiveWorker[]
   /** How many more workers are live on an Orca, of a bot that is not known: they count nowhere. */
   liveUnknown: { mac: string; workers: number }[]
-  /** Bots with a chat at work right now, their own or one in a workspace of theirs. */
+  /** The bots' own chats at work: with the live workers they are what is live. The longest first. */
+  ownChats: OwnChat[]
+  /** By bot, how many chats work in a workspace of it that are neither its own nor a live worker. */
+  otherChats: { bot: string; chats: number }[]
+  /** Bots with any chat at work right now: their own, a worker's, or another one in a workspace of theirs. */
   workingBots: string[]
   /** Handoffs and questions from one bot to another, newest last (7 days). */
   links: BotLink[]
@@ -1212,9 +1232,11 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       live: true
     })
   }
-  for (const item of items) {
-    botNames.add(item.bot)
-    if (!botMac.has(item.bot)) botMac.set(item.bot, item.mac)
+  const live = liveWorkersOf(hosts, dir)
+  const chats = chatsAtWork(hosts, now, live.liveWorkers)
+  for (const { bot, mac } of [...items, ...chats.ownChats]) {
+    botNames.add(bot)
+    if (!botMac.has(bot)) botMac.set(bot, mac)
   }
   traces.sort(compareTraces)
   stuck.sort((a, b) => a.since - b.since)
@@ -1226,8 +1248,8 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     stuck,
     items,
     botHomes: homesOf(hosts, botMac),
-    ...liveWorkersOf(hosts, dir),
-    workingBots: workingBotsOf(hosts),
+    ...live,
+    ...chats,
     links,
     counts,
     macs: hosts.map((h) => h.mac),
@@ -1239,7 +1261,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       messages: h.messages.length,
       errors: h.errors,
       fetchedAt: h.fetchedAt,
-      readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt }
+      readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt, chats: h.fetchedAt }
     }))
   }
 }
@@ -1334,11 +1356,12 @@ function doingOf(activity: string | null): LiveWorker['doing'] {
 /**
  * Workers whose session is still open, by the bot they work for. A follow-up on another Orca has no
  * mail and no bot of its own: it works for the bot of the workers that ran in the same session or
- * workspace before it, when they all had the same one.
+ * workspace before it, when they all had the same one. A session counts once, for its newest work.
  */
 function liveWorkersOf(hosts: HostData[], dir: Directory): Pick<Model, 'liveWorkers' | 'liveUnknown'> {
   const out = new Map<string, LiveWorker>()
   const unknown = new Map<string, Set<string>>()
+  const sessions = new Set<string>()
   for (const host of hosts) {
     const placesOf = (w: Obj) => [str(w.terminal), str(w.workspace)].filter((p): p is string => p !== null)
     const served = new Map<string, string[]>()
@@ -1348,29 +1371,57 @@ function liveWorkersOf(hosts: HostData[], dir: Directory): Pick<Model, 'liveWork
       const state = str(w.state) ?? '?'
       if (!dispatchId || out.has(dispatchId) || ENDED.test(state)) continue
       if (str(w.liveness) !== 'live') continue
+      const session = str(w.session)
+      if (session !== null && sessions.has(session)) continue
+      if (session !== null) sessions.add(session)
       const lane = dir.lane(`dispatch:${dispatchId}`, host.mac)
       const earlier = [...new Set(placesOf(w).flatMap((p) => served.get(p) ?? []))].filter((d) => d !== dispatchId)
       const before = new Set(earlier.map((d) => dir.lane(`dispatch:${d}`, host.mac).bot).filter((b): b is string => b !== null))
       const bot = lane.bot ?? (before.size === 1 ? [...before][0] : null)
       const workerHost = str(w.host)
       const mac = !workerHost || workerHost === 'local' ? host.mac : workerHost
-      if (bot) out.set(dispatchId, { bot, mac, label: lane.label, state, dispatch: dispatchId, doing: doingOf(str(w.activity)), earlier })
+      if (bot) out.set(dispatchId, { bot, mac, label: lane.label, state, dispatch: dispatchId, session, doing: doingOf(str(w.activity)), earlier })
       else unknown.set(mac, (unknown.get(mac) ?? new Set()).add(dispatchId))
     }
   }
   return { liveWorkers: [...out.values()], liveUnknown: [...unknown].map(([mac, ids]) => ({ mac, workers: ids.size })) }
 }
 
-/** Bots with an agent that Orca reports as working, in any workspace of theirs. */
-function workingBotsOf(hosts: HostData[]): string[] {
-  const out = new Set<string>()
-  for (const host of hosts)
-    for (const w of host.worktrees) {
-      const bot = str(w.bot)
-      const agents = Array.isArray(w.agents) ? (w.agents as Obj[]) : []
-      if (bot && agents.some((a) => str(a.state) === 'working')) out.add(bot)
+/**
+ * The chats that work right now, each session once. A worker's chat counts as that worker, wherever it
+ * runs. An Orca can list the workspaces of a paired one too: then the list of the Orca the chat is on
+ * decides, and the other one only while that list is not known. A chat that waits for an answer or a
+ * permission (`waiting`, `blocked`) does not work, and neither does one that is only open (`done`).
+ */
+function chatsAtWork(hosts: HostData[], now: number, workers: readonly LiveWorker[]): Pick<Model, 'ownChats' | 'otherChats' | 'workingBots'> {
+  const isHere = (hostId: string | null) => hostId === null || hostId === 'local' || hostId.startsWith('ssh:')
+  const rows = hosts
+    .filter((h) => now - (h.readAt ? (h.readAt.chats ?? -Infinity) : h.fetchedAt) <= CHATS_FOR)
+    .flatMap((h) => h.worktrees.map((w) => ({ w, here: isHere(str(w.hostId)), mac: isHere(str(w.hostId)) ? h.mac : hostLabel(str(w.hostId), hosts) })))
+  const live = new Set(workers.map((w) => w.session))
+  const seen = new Set<string>()
+  const working = new Set<string>()
+  const own: OwnChat[] = []
+  const others = new Map<string, number>()
+  for (const { w, here, mac } of [...rows.filter((r) => r.here), ...rows.filter((r) => !r.here)]) {
+    const bot = str(w.bot)
+    for (const a of Array.isArray(w.agents) ? (w.agents as Obj[]) : []) {
+      const session = str(a.orcaSessionId)
+      if (session === null ? !here : seen.has(session)) continue
+      if (session !== null) seen.add(session)
+      if (!bot || str(a.state) !== 'working') continue
+      working.add(bot)
+      if (session !== null && live.has(session)) continue
+      const title = str(obj(a.activity).title)
+      if (w.botHome === true) own.push({ bot, mac, title: title && clip(title), since: Number(a.stateStartedAt) || null })
+      else others.set(bot, (others.get(bot) ?? 0) + 1)
     }
-  return [...out].sort()
+  }
+  return {
+    ownChats: own.sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || a.bot.localeCompare(b.bot)),
+    otherChats: [...others].map(([bot, chats]) => ({ bot, chats })).sort((a, b) => a.bot.localeCompare(b.bot)),
+    workingBots: [...working].sort()
+  }
 }
 
 export const STUCK_LABEL: Record<StuckKind, string> = {

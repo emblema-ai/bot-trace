@@ -4,11 +4,13 @@
 // turn this Orca, every server or single servers off. Each pass reads only what it needs:
 //   full    first, then every 10 minutes: everything, the mail from the whole 3000-message inbox
 //   slow    every minute while the panel is open, and on Refresh: the newest 200 messages, Needs
-//           you items, runs, workers and what the live ones work on, bots and worktrees
+//           you items, runs, workers and what the live ones work on, bots
 //   fast    when an agent changes status while the panel is open, at most every 10 s: the newest
 //           200 messages of each Orca, merged by id into the mail held
 //   counts  every minute while the panel is closed: the newest mail, and every 3 minutes the
-//           Needs you items, enough for the status bar
+//           Needs you items, for the status bar and the text for a bot
+// Every pass also reads the workspaces with their chats, one cheap command for each Orca: many a chat
+// works for a minute or two only, and counts as live just then.
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
@@ -572,7 +574,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     // No settings to hear: the servers are listed again on each full pass anyway.
   }
 
-  // An agent changed status: its mail is read soon, while the panel is open to show it.
+  // An agent changed status: its mail and what the chats do are read soon, while the panel is open to
+  // show it.
   orca.events.on('agent.status.changed', () => {
     if (!panelOpen()) return
     schedule = { ...schedule, lastEventAt: now() }

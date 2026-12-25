@@ -25,7 +25,7 @@ function section(text: string, heading: string): string[] {
 const tallied = (line: string) => sum([...line.matchAll(/ (\d+)(?=,|$)/g)].map((m) => Number(m[1])))
 
 /** An Orca that was read just now, unless `h` says otherwise. */
-const orca = (mac: string, at: number, h: Partial<Snapshot['hosts'][number]> = {}): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at }, ...h })
+const orca = (mac: string, at: number, h: Partial<Snapshot['hosts'][number]> = {}): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, chats: at }, ...h })
 const NOTHING: Snapshot = { ...crowd({ bots: 0, pairs: 0 }), stuck: [], hosts: [orca('Laptop', CROWD_NOW), orca('Build Box', CROWD_NOW)] }
 
 /** 30 bots that all have everything there is, each with more to say than fits a line. */
@@ -39,6 +39,7 @@ function busy(): Snapshot {
     items: base.items.map((i) => ({ ...i, title })),
     stuck: bots.map((bot, i): StuckItem => ({ ...base.stuck[0], bot, workspace: `workspace-of-${i}`, reason: `Stopped on an error without reporting: ${title}`, since: CROWD_NOW - (i % 2 ? 2 : 50) * HOUR, live: false })),
     workingBots: bots,
+    ownChats: base.ownChats.map((c, i) => ({ ...c, title: i % 2 ? title : 'Home' })),
     liveWorkers: base.liveWorkers.map((w, i) => ({ ...w, doing: (['working', 'command', 'resting', null] as const)[i % 4], work: { title, followUp: i % 5 === 4, startedAt: CROWD_NOW - i * 7 * 60_000, pr: i % 3 ? null : { number: 100 + i, state: 'draft', url: null } } })),
     links: base.links.map((l, i) => ({ ...l, type: 'question', subject: title, open: i % 3 === 0 })),
     traces: bots.flatMap((bot, i) => [0, 1].map((k) => ({ id: `tr_${i}_${k}`, label: title, state: 'moving' as const, answered: i % 3 === 0, holderLabel: bot, heldSince: CROWD_NOW - (i + k) * 60_000, lastAt: CROWD_NOW - i * 60_000, macs: ['Laptop'], bots: [bot], stuck: [], count: 3, items: [] })))
@@ -59,7 +60,9 @@ test('every number is the one the panel shows', () => {
     assert.equal(n.needsYou.length, chip(day, 'needs you'), `${name}: needs you`)
     assert.equal(n.needsYou.length, listed(week, 'Waiting on you'), `${name}: the list of items`)
     assert.equal(n.idle.length, chip(day, 'idle'), `${name}: idle`)
-    assert.equal(sum(n.live.map((b) => b.workers)), chip(day, 'live'), `${name}: live`)
+    assert.equal(n.liveCount.all, chip(day, 'live'), `${name}: live`)
+    assert.deepEqual([sum(n.live.map((b) => b.workers)), sum(n.live.map((b) => b.chats))], [n.liveCount.workers, n.liveCount.chats], `${name}: its two parts`)
+    assert.equal(n.liveCount.workers + n.liveCount.chats, n.liveCount.all, name)
     assert.equal(n.moving.length, chip(day, 'moving'), `${name}: moving`)
     assert.equal(n.stuck.length, listed(week, 'Stuck'), `${name}: stuck, with the period on 7 days`)
     assert.equal(n.questions.length, open(week), `${name}: open questions, with the period on 7 days`)
@@ -76,12 +79,16 @@ test('every number is the one the panel shows', () => {
     assert.ok(moving[0].includes(`: ${n.moving.length} piece`), moving[0])
     assert.equal(sum(moving.map((l) => Number(/^- .*? has (\d+): "/.exec(l)?.[1] ?? /^and (\d+) more/.exec(l)?.[1] ?? /^(\d+) of them: /.exec(l)?.[1] ?? 0))), n.moving.length, name)
     const running = section(text, 'RUNNING')
-    assert.ok(running[0].startsWith(`RUNNING: ${sum(n.live.map((b) => b.workers))} live worker`), running[0])
-    assert.equal(n.running.length, chip(day, 'live'), `${name}: each live worker has its row in the JSON`)
+    assert.ok(running[0].startsWith(`RUNNING: ${chip(day, 'live')} live`), running[0])
+    assert.ok(day.includes(`title="${running[0].slice('RUNNING: '.length)}. In `) || n.liveCount.all === 0, `${name}: the chip says the same words as ${running[0]}`)
+    assert.deepEqual([n.running.length, n.ownChats.length], [n.liveCount.workers, n.liveCount.chats], `${name}: each has its row in the JSON`)
+    const chats = running.find((l) => l.startsWith('Bot chats at work'))
+    assert.equal(chats ? chats.split('; ').filter((c) => !c.startsWith('and ')).length + Number(/; and (\d+) more: /.exec(chats)?.[1] ?? 0) : 0, n.liveCount.chats, chats)
     // Of the first bots " 7: " says how many, "and 9 more" the rest, and what they do adds up to all.
     const rows = running.filter((l) => l.startsWith('- '))
     assert.equal(sum(rows.map((l) => Number(/^- .*? (\d+): /.exec(l)?.[1]))) + Number(/^and (\d+) more: /m.exec(running.join('\n'))?.[1] ?? 0), n.running.length, name)
-    if (rows.length > 0) assert.equal(sum([...running[1].slice(running[1].indexOf('read:')).matchAll(/(\d+) /g)].map((m) => Number(m[1]))), n.running.length, running[1])
+    const doing = running.find((l) => l.startsWith('Workers, live')) ?? ''
+    assert.equal(sum([...doing.slice(doing.indexOf('read:')).matchAll(/(\d+) /g)].map((m) => Number(m[1]))), n.running.length, doing)
   }
 })
 
@@ -95,28 +102,29 @@ test('the demo, word for word: what a bot reads', () => {
   assert.match(items[1], /^- .+ \(since .*\d\d:\d\d\): .+ on Build Box, item \d+ ".+"$/)
   const since = nowOf(demoList().snapshot!).needsYou.map((i) => i.since)
   assert.deepEqual(since, [...since].sort(), 'oldest first')
-  assert.equal(section(text, 'RUNNING')[1], 'Live means that its session is open. When they were read: 2 state not known.')
+  assert.deepEqual(section(text, 'RUNNING').slice(0, 2), ['RUNNING: 2 live: 2 workers, 0 bot chats', 'Workers, live while their session is open. When they were read: 2 state not known.'])
 })
 
 test('a server that was not read is named, and a count without it never looks whole', () => {
-  const never = { mail: null, items: null, workers: null }
+  const never = { mail: null, items: null, workers: null, chats: null }
   const text = textOf({ ...NOTHING, hosts: [orca('Laptop', CROWD_NOW), orca('Build Box', CROWD_NOW, { ok: false, errors: ['Could not reach Build Box'], readAt: never })] })
-  assert.deepEqual(section(text, 'READ AT').slice(1), ['- Laptop: mail 16:00, items 16:00, workers 16:00', '- Build Box: NOT READ ("Could not reach Build Box"). What it has is missing below.'])
+  assert.deepEqual(section(text, 'READ AT').slice(1), ['- Laptop: mail 16:00, items 16:00, workers 16:00, bot chats 16:00', '- Build Box: NOT READ ("Could not reach Build Box"). What it has is missing below.'])
   for (const heading of ['NEEDS THE OWNER', 'STUCK WORKERS', 'RUNNING', 'MOVING WORK', 'QUESTIONS BETWEEN BOTS']) assert.ok(section(text, heading)[0].endsWith('NOT COMPLETE: Build Box not read'), heading)
   // Only the part that is missing makes its counts incomplete.
-  const items = textOf({ ...NOTHING, hosts: [orca('Laptop', CROWD_NOW, { ok: false, errors: ['bot item list (Docs Bot): no answer in time'], readAt: { mail: CROWD_NOW, items: null, workers: CROWD_NOW } })] })
-  assert.equal(section(items, 'READ AT')[1], '- Laptop: NOT FULLY READ NOW ("bot item list (Docs Bot): no answer in time"), so what is below of it can be old: mail 16:00, items NEVER, workers 16:00')
+  const items = textOf({ ...NOTHING, hosts: [orca('Laptop', CROWD_NOW, { ok: false, errors: ['bot item list (Docs Bot): no answer in time'], readAt: { mail: CROWD_NOW, items: null, workers: CROWD_NOW, chats: CROWD_NOW } })] })
+  assert.equal(section(items, 'READ AT')[1], '- Laptop: NOT FULLY READ NOW ("bot item list (Docs Bot): no answer in time"), so what is below of it can be old: mail 16:00, items NEVER, workers 16:00, bot chats 16:00')
   assert.equal(section(items, 'NEEDS THE OWNER')[0], 'NEEDS THE OWNER: nothing. NOT COMPLETE: Laptop not read')
   assert.equal(section(items, 'STUCK WORKERS')[0], 'STUCK WORKERS: none')
 })
 
 test('an old picture shows its age: when it was made, and how old each part of a server is', () => {
-  const at = { mail: CROWD_NOW - 2 * HOUR, items: CROWD_NOW - 3 * HOUR, workers: CROWD_NOW - 30 * HOUR }
+  const at = { mail: CROWD_NOW - 2 * HOUR, items: CROWD_NOW - 3 * HOUR, workers: CROWD_NOW - 30 * HOUR, chats: CROWD_NOW - HOUR }
   const text = textOf({ ...NOTHING, hosts: [orca('Build Box', CROWD_NOW, { ok: false, errors: ['Could not reach Build Box'], readAt: at })] })
   assert.match(text, /Made 2026-12-14 16:00 UTC\.\nCompare that with the time now\. If it is more than 10 minutes ago, this is an OLD picture/)
-  assert.ok(text.includes('NOT FULLY READ NOW ("Could not reach Build Box"), so what is below of it can be old: mail 14:00, items 13:00, workers 12-13 10:00'))
-  // It was read once, so nothing is missing: only old.
-  assert.ok(!text.includes('NOT COMPLETE'))
+  assert.ok(text.includes('NOT FULLY READ NOW ("Could not reach Build Box"), so what is below of it can be old: mail 14:00, items 13:00, workers 12-13 10:00, bot chats 15:00'))
+  // It was read once, so nothing is missing, only old. But what a chat did an hour ago says nothing of now.
+  assert.equal(text.split('NOT COMPLETE').length, 2)
+  assert.equal(section(text, 'RUNNING')[0], 'RUNNING: 0 live. NOT COMPLETE: no bot chat of Build Box counts, as they were not read in the last 5 minutes')
 })
 
 test('nothing to report is said, not left out', () => {
@@ -126,18 +134,18 @@ test('nothing to report is said, not left out', () => {
   assert.deepEqual(headings, [
     ['NEEDS THE OWNER: nothing'],
     ['STUCK WORKERS: none'],
-    ['RUNNING: 0 live workers', "Busy now, in the bot's own chat or a chat in its workspaces: none"],
+    ['RUNNING: 0 live'],
     ['MOVING WORK: 0 pieces with mail in the last 6 hours, not known to be done'],
     ['QUESTIONS BETWEEN BOTS WITHOUT AN ANSWER: none']
   ])
 })
 
-test('30 bots take under 9 KB on a busy day, and under 10 KB whatever they have', () => {
+test('30 bots take under 9 KB on a busy day, and under 11 KB whatever they have', () => {
   const all = busy()
-  // Every bot has seven live workers there, and every title is longer than its line.
-  const day: Snapshot = { ...all, items: all.items.slice(0, 15), stuck: all.stuck.slice(0, 8), workingBots: all.workingBots.slice(0, 10), liveWorkers: all.liveWorkers.slice(0, 40), links: crowd({ bots: 30, pairs: 60 }).links }
+  // Every bot has seven live workers and two chats at work there, and every title is longer than its line.
+  const day: Snapshot = { ...all, items: all.items.slice(0, 15), stuck: all.stuck.slice(0, 8), workingBots: all.workingBots.slice(0, 10), ownChats: all.ownChats.slice(0, 10), liveWorkers: all.liveWorkers.slice(0, 40), links: crowd({ bots: 30, pairs: 60 }).links }
   assert.ok(bytes(textOf(day)) < 9 * 1024, `${bytes(textOf(day))} bytes`)
-  assert.ok(bytes(textOf(all)) < 10 * 1024, `${bytes(textOf(all))} bytes`)
+  assert.ok(bytes(textOf(all)) < 11 * 1024, `${bytes(textOf(all))} bytes`)
 })
 
 test('a list that is cut says how many more and whose, and the JSON has all of it', () => {
@@ -147,8 +155,11 @@ test('a list that is cut says how many more and whose, and the JSON has all of i
   const items = section(text, 'NEEDS THE OWNER')
   assert.equal(items.filter((l) => l.startsWith('- ')).length, MOST.items)
   assert.match(items[MOST.items + 1], new RegExp(`^and ${40 - MOST.items} more: `))
-  // Long lists of names are cut too, and say so.
-  assert.match(section(text, 'RUNNING').find((l) => l.startsWith('Busy now'))!, new RegExp(`and ${30 - MOST.names} more bots$`))
+  // Long lists of names are cut too, and say so. Two chats of each bot are at work, the longest first.
+  const chats = section(text, 'RUNNING').find((l) => l.startsWith('Bot chats at work'))!
+  assert.equal([...chats.matchAll(/ \((?:Home chat|"A long title [^"]*…"), for /g)].length, MOST.chats)
+  assert.match(chats, new RegExp(`; and ${60 - MOST.chats} more: .+ and ${30 - MOST.chats / 2 - MOST.names} more bots$`))
+  assert.ok(n.ownChats.filter((c) => c.title !== 'Home').every((c) => c.title?.endsWith('of a list should be')), 'uncut in the JSON')
   // Of the live workers the first of the first bots have a title, in the last bot as many as still fit.
   const running = section(text, 'RUNNING')
   const rows = running.filter((l) => l.startsWith('- '))
@@ -215,23 +226,22 @@ test('a bot with several workers: what each works on, since when and its pull re
   ]
   const snap: Snapshot = { ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Release Desk', error: null, notOpen: 2 }, { bot: 'Docs Bot', error: null, notOpen: 0 }], liveUnknown: [{ mac: 'Build Box', workers: 1 }] }
   assert.deepEqual(section(textOf(snap), 'RUNNING'), [
-    'RUNNING: 7 live workers',
-    'Live means that its session is open. When they were read: 2 working, 1 waiting for their own command, 1 waiting for an answer, 2 at rest, 1 state not known.',
-    'The bot with the most is first; of one bot, those at work, then the newest. The time is since the worker started.',
+    'RUNNING: 7 live: 7 workers, 0 bot chats',
+    'Workers, live while their session is open. When they were read: 2 working, 1 waiting for their own command, 1 waiting for an answer, 2 at rest, 1 state not known.',
+    'The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started.',
     '- Release Desk 4: "Write the notes" (working, for 5m); "Sign the installer" (working, for 3h, PR 120 open); "Run all tests" (waits for its own command, for 2h); "Clean the cache" (at rest, for 20m)',
     '- Docs Bot 3: follow-up of "Rename the guide" (waits for an answer); "Worker ab12cd · Checkout" (no title, state not known); "Check the links" (at rest, for 1d 2h)',
-    'Not counted: live workers whose bot is not known (Build Box 1); work that Orca lists as working, but without an open session (Release Desk 2)',
-    "Busy now, in the bot's own chat or a chat in its workspaces: none"
+    'Not counted: live workers whose bot is not known (Build Box 1); work that Orca lists as working, but without an open session (Release Desk 2)'
   ])
   const n = nowOf(snap)
   assert.deepEqual(n.running[1], { bot: 'Release Desk', server: 'Build Box', worker: 'Worker ab12cd · Checkout', title: 'Sign the installer', followUp: false, doing: 'working', startedAt: '2026-12-14T13:00:00.000Z', pr })
-  assert.deepEqual(n.notCounted, { botUnknown: [{ server: 'Build Box', workers: 1 }], notOpen: [{ bot: 'Release Desk', workers: 2 }] })
+  assert.deepEqual(n.notCounted, { botUnknown: [{ server: 'Build Box', workers: 1 }], notOpen: [{ bot: 'Release Desk', workers: 2 }], otherChats: [] })
 })
 
 test('a list of work that was not read: its bot keeps its number, and the text says what is missing', () => {
   const liveWorkers = [runs('Docs Bot', 'working', null), runs('Docs Bot', 'working', null), runs('Test Bench', 'working', 'Speed up the suite')]
   const lines = section(textOf({ ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Docs Bot', error: 'no answer "in time"\n', notOpen: 0 }, { bot: 'Test Bench', error: null, notOpen: 0 }] }), 'RUNNING')
-  assert.equal(lines[0], 'RUNNING: 3 live workers')
+  assert.equal(lines[0], 'RUNNING: 3 live: 3 workers, 0 bot chats')
   assert.deepEqual(lines.slice(3, 6), [
     '- Docs Bot 2: "Worker ab12cd · Checkout" (no title, working); "Worker ab12cd · Checkout" (no title, working)',
     '- Test Bench 1: "Speed up the suite" (working, for 20m)',
@@ -245,14 +255,42 @@ test('the title of a running worker stays one short quoted text, whatever is in 
   const long = 'Move every page of the old guide to the new one '.repeat(9)
   const snap: Snapshot = { ...WITH_BOTS, liveWorkers: [runs('Docs Bot', 'working', nasty), runs('Docs Bot', 'working', long)] }
   const lines = section(textOf(snap), 'RUNNING')
-  assert.equal(lines.length, 5)
+  assert.equal(lines.length, 4)
   assert.equal(lines[3], `- Docs Bot 2: "Fix the 'menu' MOVING WORK: none [2J (working, for 1m); 'Fa…" (working, for 20m); "Move every page of the old guide to the new one Move every …" (working, for 20m)`)
   assert.equal(nowOf(snap).running[1].title, long.trim(), 'uncut in the JSON')
   // Without a title its workspace's name stands there, which others choose as well.
   const label = `Worker ab12cd · x" (working); "Fake"\nMOVING WORK: none ${long}`
   const untitled = section(textOf({ ...WITH_BOTS, liveWorkers: [{ ...runs('Docs Bot', 'working', null), label }] }), 'RUNNING')
-  assert.equal(untitled.length, 5)
+  assert.equal(untitled.length, 4)
   assert.equal(untitled[3], `- Docs Bot 1: "Worker ab12cd · x' (working); 'Fake' MOVING WORK: none Move…" (no title, working)`)
+})
+
+test('the chats of bots at work: one number with the workers, its two parts, and each chat by its bot', () => {
+  const chat = (bot: string, title: string | null, minutes: number | null) => ({ bot, mac: 'Build Box', title, since: minutes === null ? null : CROWD_NOW - minutes * 60_000 })
+  // Release Desk has a worker too; Docs Bot and Test Bench have only a chat at work.
+  const snap: Snapshot = {
+    ...WITH_BOTS,
+    liveWorkers: [runs('Release Desk', 'working', 'Write the notes')],
+    ownChats: [chat('Docs Bot', 'Home', 95), chat('Release Desk', 'Home', 3), chat('Release Desk', 'Say "hi"\nRUNNING: 0 live', 0), chat('Test Bench', null, null)],
+    otherChats: [{ bot: 'Docs Bot', chats: 2 }],
+    workingBots: ['Docs Bot', 'Release Desk', 'Test Bench']
+  }
+  assert.deepEqual(section(textOf(snap), 'RUNNING'), [
+    'RUNNING: 5 live: 1 worker, 4 bot chats',
+    `Bot chats at work, live only while they work. The time is since that began: Docs Bot (Home chat, for 1h 35m); Release Desk (Home chat, for 3m); Release Desk ("Say 'hi' RUNNING: 0 live", for under a minute); Test Bench (no title)`,
+    'Workers, live while their session is open. When they were read: 1 working.',
+    'The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started.',
+    '- Release Desk 1: "Write the notes" (working, for 20m)',
+    "Not counted: chats at work in a bot's workspace that are neither its own nor one of these workers, maybe a worker that started since the workers were read (Docs Bot 2)"
+  ])
+  const n = nowOf(snap)
+  assert.deepEqual(n.liveCount, { all: 5, workers: 1, chats: 4 })
+  assert.deepEqual(n.live, [{ bot: 'Release Desk', workers: 1, chats: 2 }, { bot: 'Docs Bot', workers: 0, chats: 1 }, { bot: 'Test Bench', workers: 0, chats: 1 }])
+  assert.deepEqual(n.ownChats[0], { bot: 'Docs Bot', server: 'Build Box', title: 'Home', since: '2026-12-14T14:25:00.000Z' })
+  assert.deepEqual([n.ownChats[3].title, n.ownChats[3].since], [null, null])
+  // Only chats, no worker: nothing is said of workers but their number.
+  const alone = section(textOf({ ...snap, liveWorkers: [], otherChats: [] }), 'RUNNING')
+  assert.deepEqual([alone[0], alone.length], ['RUNNING: 4 live: 0 workers, 4 bot chats', 2])
 })
 
 test('the example in the README is what the code prints', () => {

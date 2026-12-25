@@ -40,6 +40,13 @@ type Fake = {
   openFails?: string
   /** The folder of Orca's data, where the worker looks for its own. */
   userData?: string
+  /** The bots of Build Box whose Home chat works, and since when. */
+  atWork?: Map<string, number>
+}
+
+function withChat(w: Record<string, unknown>, atWork: Fake['atWork']): Record<string, unknown> {
+  const since = w.botHome ? atWork?.get(String(w.bot)) : undefined
+  return since === undefined ? w : { ...w, agents: (w.agents as object[]).map((a) => ({ ...a, state: 'working', stateStartedAt: since, activity: { title: 'Home' } })) }
 }
 
 function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fake: Fake = {}): Runner {
@@ -73,7 +80,7 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
           : key === 'orchestration worker-list'
             ? { workers: !box ? [] : !args.includes('--terminal-state') ? sample.workers : args.includes('active') ? sessions : [] }
             : key === 'worktree ps'
-              ? { worktrees: box ? sample.worktrees : spare ? [] : localWorktrees }
+              ? { worktrees: box ? sample.worktrees.map((w) => withChat(w, fake.atWork)) : spare ? [] : localWorktrees }
               : key === 'bot list'
                 ? { bots: box ? serverBots : spare ? [] : localBots }
                 : null
@@ -321,11 +328,13 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
     await settle()
   }
   // 9 slow passes (each minute) and 50 fast ones (five a minute), no whole inbox: per minute
-  // 2 + 2·5 newest-mail reads, 11 item reads, 2 each of worktrees, runs and bots, 6 of workers (the
-  // list, and those with an open session twice), and the work of the 2 bots with a live worker.
-  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 18, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99 })
+  // 2 + 2·5 reads each of the newest mail and of the workspaces with their chats, 11 item reads, 2
+  // each of runs and bots, 6 of workers (the list, and those with an open session twice), and the work
+  // of the 2 bots with a live worker.
+  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 118, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99 })
 
-  // Closed: events are not read; once a minute the newest mail, every 3 minutes the items.
+  // Closed: events are not read; once a minute the newest mail and what the chats do, every 3 minutes
+  // the items.
   await w.request('panel.seen', { visible: false })
   calls.length = 0
   for (let t = 600_000; t < 1_200_000; t += 2_000) {
@@ -335,7 +344,7 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   }
   // The full read at 10 minutes (the servers listed again), then a counts pass each minute after:
   // items at 13, 16 and 19.
-  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'inbox 200': 18, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 44 })
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'inbox 200': 18, 'worktree ps': 20, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 44 })
   const bar = w.host.callsOf('statusBar.update').at(-1) as { text: string }
   assert.equal(bar.text, 'Bots: 10 items need you')
   // The stored stats count the same calls.
@@ -545,10 +554,10 @@ test('every pass writes now.txt and now.json beside its own storage, for this us
       assert.match(readFileSync(file, 'utf8'), /Made 2026-12-12 18:00 UTC[^]*NEEDS THE OWNER: 10 items, oldest first\n/)
       assert.equal((JSON.parse(readFileSync(join(folder(mine), NOW_JSON), 'utf8')) as Now).needsYou.length, 10)
       for (const name of [NOW_TEXT, NOW_JSON]) assert.equal(statSync(join(folder(mine), name)).mode & 0o777, 0o600, name)
-      // The panel is closed: the mail every minute, the items every 3 and the rest every 10, each with its own time.
+      // The panel is closed: the mail and the chats every minute, the items every 3 and the rest every 10, each with its own time.
       await w.request('panel.seen', { visible: false })
       const read = () => readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith(`- ${BOX}: `))
-      for (const [minute, times] of [[1, 'mail 18:01, items 18:00, workers 18:00'], [2, 'mail 18:02, items 18:00, workers 18:00'], [3, 'mail 18:03, items 18:03, workers 18:00'], [10, 'mail 18:10, items 18:10, workers 18:10']] as const) {
+      for (const [minute, times] of [[1, 'mail 18:01, items 18:00, workers 18:00, bot chats 18:01'], [2, 'mail 18:02, items 18:00, workers 18:00, bot chats 18:02'], [3, 'mail 18:03, items 18:03, workers 18:00, bot chats 18:03'], [10, 'mail 18:10, items 18:10, workers 18:10, bot chats 18:10']] as const) {
         clock = NOW + minute * 60_000
         await main.runDuePass()
         assert.equal(read(), `- ${BOX}: ${times}`)
@@ -578,9 +587,10 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
     clock = NOW + 10 * 60_000
     await main.runDuePass()
     assert.match(lines()[0], /Made 2026-12-12 18:10 UTC/)
-    assert.match(lines().find((l) => l.startsWith(`- ${BOX}`))!, /NOT FULLY READ NOW \(".*Could not reach Build Box"\), so what is below of it can be old: mail 18:00, items 18:00, workers 18:00$/)
+    assert.match(lines().find((l) => l.startsWith(`- ${BOX}`))!, /NOT FULLY READ NOW \(".*Could not reach Build Box"\), so what is below of it can be old: mail 18:00, items 18:00, workers 18:00, bot chats 18:00$/)
+    assert.ok(lines().includes(`RUNNING: 2 live: 2 workers, 0 bot chats. NOT COMPLETE: no bot chat of ${BOX} counts, as they were not read in the last 5 minutes`))
     // An Orca without bots has no items: read, not missing.
-    assert.ok(lines().includes(`- ${SPARE.name}: mail 18:10, items 18:10, workers 18:10`))
+    assert.ok(lines().includes(`- ${SPARE.name}: mail 18:10, items 18:10, workers 18:10, bot chats 18:10`))
     assert.ok(lines().includes('NEEDS THE OWNER: 10 items, oldest first'))
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -600,7 +610,7 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     const { snapshot } = await w.request('trace.list')
     assert.equal(snapshot?.liveWorkers.length, 2)
     const notRead = 'TITLES NOT READ, so missing or old: Infra Keeper ("orca orchestration inbox failed: Could not reach Build Box")'
-    assert.equal(running()[0], 'RUNNING: 2 live workers')
+    assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
     assert.deepEqual(running().slice(3, 6), [docs, '- Infra Keeper 1: "Worker lim001 · Cache warmup" (no title, at rest)', notRead])
     assert.equal(w.logs.filter((l) => l.startsWith('could not read what the workers work on: Infra Keeper')).length, 1)
     // The next read of the workers has it; then the other list fails, and keeps its title.
@@ -613,7 +623,7 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     down = ['Docs Bot']
     clock = NOW + 20 * 60_000
     await main.runDuePass()
-    assert.equal(running()[0], 'RUNNING: 2 live workers')
+    assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
     assert.ok(running().some((l) => l.startsWith('- Docs Bot 1: "Search the docs by ')))
     assert.ok(running().some((l) => l.startsWith('TITLES NOT READ, so missing or old: Docs Bot (')))
     // With the panel closed the lists are read with the workers only: at the start and every 10 minutes.
@@ -627,9 +637,53 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     clock = NOW + 30 * 60_000
     await main.runDuePass()
     assert.equal(calls.filter((a) => a[1] === 'work').length, 6)
-    assert.equal(running()[0], 'RUNNING: 2 live workers')
+    assert.ok(running()[0].startsWith('RUNNING: 2 live: 2 workers, 0 bot chats'))
     assert.ok(running().some((l) => l.startsWith('- Infra Keeper 1: "Item 66: warm the build cache" (')))
     assert.ok(running().some((l) => l.startsWith('TITLES NOT READ') && l.includes('Docs Bot (') && l.includes('Infra Keeper (')), running().join('\n'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a Home chat that begins to work is live within a minute with the panel closed, and seconds after an agent event with it open', async () => {
+  const { root, host, folder } = orcaData('emblema-ai.bot-trace')
+  const running = () => readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8').split('\n\n').find((p) => p.startsWith('RUNNING'))!.split('\n')
+  const json = () => JSON.parse(readFileSync(join(folder('emblema-ai.bot-trace'), NOW_JSON), 'utf8')) as Now
+  try {
+    const calls: Call[] = []
+    const atWork = new Map<string, number>()
+    const w = await start(calls, undefined, host, { userData: root, atWork })
+    assert.deepEqual((await w.request('trace.list')).snapshot?.ownChats, [])
+    assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
+    // Closed: the next minute's read has it, and one that stopped is gone with the read after.
+    await w.request('panel.seen', { visible: false })
+    atWork.set('Release Desk', NOW + 30_000)
+    clock = NOW + 60_000
+    calls.length = 0
+    await main.runDuePass()
+    assert.deepEqual(kinds(calls), { 'inbox 200': 2, 'worktree ps': 2 })
+    assert.equal(running()[0], 'RUNNING: 3 live: 2 workers, 1 bot chat')
+    assert.ok(running()[1].endsWith(': Release Desk (Home chat, for under a minute)'), running()[1])
+    atWork.clear()
+    clock = NOW + 120_000
+    await main.runDuePass()
+    assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
+    // Open: an agent that changes its state has the chats read once 10 s have passed since the last read.
+    await w.request('panel.seen', { visible: true })
+    await main.runDuePass()
+    calls.length = 0
+    clock = NOW + 125_000
+    atWork.set('Docs Bot', clock)
+    await w.emit('agent.status.changed', { ...EVENT, receivedAt: clock })
+    await main.runDuePass()
+    assert.deepEqual(kinds(calls), {})
+    clock = NOW + 130_000
+    await main.runDuePass()
+    assert.deepEqual(kinds(calls), { 'inbox 200': 2, 'worktree ps': 2 })
+    assert.deepEqual((await w.request('trace.list')).snapshot?.ownChats, [{ bot: 'Docs Bot', mac: BOX, title: 'Home', since: NOW + 125_000 }])
+    // Docs Bot has a worker too: both count, and the JSON has the same numbers.
+    assert.deepEqual(json().liveCount, { all: 3, workers: 2, chats: 1 })
+    assert.deepEqual(json().live.find((b) => b.bot === 'Docs Bot'), { bot: 'Docs Bot', workers: 1, chats: 1 })
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
