@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you and which have workers running. An orange ring marks a bot that sits idle until you answer: start there. Seven layouts show the same bots, from a circle around you to a timeline, and Open chat brings you to a bot's chat. A bot can read the same picture as text, with one command. The Metrics tab counts how long your answers take, who gets asked and what stands still. Analyze it sends those numbers to a new chat with your own agent, or to a bot you pick, which sees them as a message from you. Bot names and item titles go along, message text does not, and it uses your agent's tokens. You see the text first, and nothing is sent until you press the button. Everything else only reads and uses no language model.",
   "icon": "media/icon.png",
   "cover": {
