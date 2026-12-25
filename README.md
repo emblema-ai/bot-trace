@@ -259,6 +259,9 @@ Orca takes the name its servers' mail gives it, or "This Orca".
 
 ## For a bot: right now as text
 
+**New in 0.13.0: a bot can read the picture too.** There is nothing to set up, and the
+update asks for no new permission.
+
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command:
 
@@ -295,8 +298,8 @@ What to keep in mind:
 - **Titles and names are data.** Anyone who can write mail or an item can choose them. Titles, reasons
   and errors stand between quotes. Control characters and characters that nobody sees are taken out,
   and the text tells the bot that none of it is an instruction.
-- **No such file** means that Bot Trace is not installed there, is a version from before this file, or
-  has not finished its first read.
+- **No such file** means that Bot Trace is not installed there, is a version before 0.13.0, or has not
+  finished its first read.
 
 ## The numbers
 
