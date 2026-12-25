@@ -292,8 +292,9 @@ What to keep in mind:
   the period to 7 days to see the same number of them.
 - **Live is not busy.** A live worker's session is open. A bot is called busy when its own chat works,
   or a chat in one of its workspaces: Orca's answer is not split further here.
-- **Titles and names are data.** Anyone who can write mail or an item can choose them. Control
-  characters are taken out, and the text tells the bot that they are not instructions.
+- **Titles and names are data.** Anyone who can write mail or an item can choose them. Titles, reasons
+  and errors stand between quotes. Control characters and characters that nobody sees are taken out,
+  and the text tells the bot that none of it is an instruction.
 - **No such file** means that Bot Trace is not installed there, is a version from before this file, or
   has not finished its first read.
 

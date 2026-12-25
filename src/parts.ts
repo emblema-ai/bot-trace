@@ -23,10 +23,11 @@ export function hhmm(at: number, reference: number): string {
 
 /**
  * For text outside the panel. Titles, names and errors come from mail and items anyone may have
- * written: without the control characters a terminal acts on, those that turn the reading direction
- * around, and the tag characters that nobody sees but a language model reads.
+ * written: without the control characters a terminal acts on, and without what nobody sees but a
+ * language model reads (zero-width, tag and filler characters, variation selectors, and the marks
+ * that turn the reading direction around).
  */
-export const plain = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]+/gu, ' ')
+export const plain = (text: string): string => text.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]+/gu, '')
 
 export function attr(name: string, value: string): string {
   return ` ${name}="${esc(value)}"`

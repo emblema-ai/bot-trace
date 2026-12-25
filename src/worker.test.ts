@@ -571,7 +571,7 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
     clock = NOW + 10 * 60_000
     await main.runDuePass()
     assert.match(lines()[0], /Made 2026-12-12 18:10 UTC/)
-    assert.match(lines().find((l) => l.startsWith(`- ${BOX}`))!, /NOT FULLY READ NOW \(.*Could not reach Build Box\), so what is below of it can be old: mail 18:00, items 18:00, workers 18:00$/)
+    assert.match(lines().find((l) => l.startsWith(`- ${BOX}`))!, /NOT FULLY READ NOW \(".*Could not reach Build Box"\), so what is below of it can be old: mail 18:00, items 18:00, workers 18:00$/)
     // An Orca without bots has no items: read, not missing.
     assert.ok(lines().includes(`- ${SPARE.name}: mail 18:10, items 18:10, workers 18:10`))
     assert.ok(lines().includes('NEEDS THE OWNER: 10 items, oldest first'))

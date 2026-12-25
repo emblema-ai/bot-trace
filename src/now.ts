@@ -103,6 +103,7 @@ export function nowText(n: Now): string {
     const names = n.servers.filter((s) => s[part] === null).map((s) => s.name)
     return names.length > 0 ? `. NOT COMPLETE: ${most(names, 'server')} not read` : ''
   }
+  const why = (error: string | null) => (error === null ? 'no reason given' : quote(error, 120))
   const read = (part: string, at: string | null) => `${part} ${at === null ? 'NEVER' : clock(at)}`
 
   type Stuck = Now['stuck'][number]
@@ -112,7 +113,7 @@ export function nowText(n: Now): string {
   const stuckLine = (max: number) => (s: Stuck) =>
     `${age(s.since)}: ${stuckBot(s)} on ${s.server}, ${s.workspace === null ? clip(s.worker, 40) : `workspace ${clip(s.workspace, 40)}`}: ` +
     // The reason of a stopped worker only spells out its label; every other one begins with it in words.
-    (s.kind === 'stopped' ? STUCK_LABEL.stopped : clip(s.reason, max)) +
+    (s.kind === 'stopped' ? STUCK_LABEL.stopped : quote(s.reason, max)) +
     (s.limitLifts ? ` The limit lifts ${clock(s.limitLifts)}.` : '') +
     (s.promptShows ? ' Orca shows the prompt now.' : '')
 
@@ -137,9 +138,9 @@ export function nowText(n: Now): string {
     '',
     'READ AT (usual age: mail 1 minute, items 3, workers and chats 10)',
     ...n.servers.map((s) => {
-      if (s.mail === null && s.items === null && s.workers === null) return `- ${s.name}: NOT READ (${s.error ?? 'no reason given'}). What it has is missing below.`
+      if (s.mail === null && s.items === null && s.workers === null) return `- ${s.name}: NOT READ (${why(s.error)}). What it has is missing below.`
       const parts = [read('mail', s.mail), read('items', s.items), read('workers', s.workers)].join(', ')
-      return `- ${s.name}: ${s.error === null ? '' : `NOT FULLY READ NOW (${s.error}), so what is below of it can be old: `}${parts}`
+      return `- ${s.name}: ${s.error === null ? '' : `NOT FULLY READ NOW (${why(s.error)}), so what is below of it can be old: `}${parts}`
     }),
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,
