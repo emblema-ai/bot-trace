@@ -8,7 +8,7 @@ import { DEFAULT_LAYOUT, LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutN
 import { STUCK_LABEL, WINDOWS, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
-import { attr, chatButton, esc, foldButton, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
+import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
 import type { ListAnswer } from './protocol'
 import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
@@ -18,9 +18,9 @@ import {
   LEGEND,
   STATE_LABEL,
   filterItems,
+  filterMoving,
   filterStuck,
   filterTraces,
-  inWindow,
   itemsByBot,
   shortMacs,
   type Filters,
@@ -152,12 +152,6 @@ const MAX_ROWS = 60
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers
-
-/** "14:02" on the reference's day, "12-11 14:02" on any other; UTC, as Orca's mail is. */
-export function hhmm(at: number, reference: number): string {
-  const d = new Date(at).toISOString()
-  return d.slice(0, 10) === new Date(reference).toISOString().slice(0, 10) ? d.slice(11, 16) : `${d.slice(5, 10)} ${d.slice(11, 16)}`
-}
 
 export function filtersOf(ui: UiState): Filters {
   return { mac: ui.mac, bot: ui.bot, window: ui.window }
@@ -370,7 +364,7 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
     const items = filterItems(snap.items, f)
-    const moving = filterTraces(snap.traces, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now)).length
+    const moving = filterMoving(snap.traces, f, now).length
     out.push(
       graph
         ? markChips(graph, moving)

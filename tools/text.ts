@@ -1,12 +1,9 @@
 // The metrics report as a short text for a person. Every number is "this period (the one before)".
 import { STILL_STUCK_DAYS, type FirstReply, type Periods, type Report, type Times } from '../src/metrics'
+import { plain } from '../src/parts'
 
 /** How many pairs, bots and items the text names; the JSON has them all. */
 const TOP = 8
-
-/** Titles, names and errors come from mail and items anyone may have written: without the control
- * characters a terminal acts on, and those that turn the reading direction around. */
-export const plain = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]+/g, ' ')
 
 /** Minutes as a person says them: "45 s", "19.5 min", "4 h 1 min", "2 days 3 h". */
 export function span(minutes: number | null): string {

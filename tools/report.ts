@@ -1,10 +1,12 @@
 // The metrics report: `bun tools/report.ts --days 7 --json`. See tools/args.ts for the options.
 // Plain Node cannot run it, because Bot Trace's files import each other without an extension.
 import { execRunner, findOrcaCli } from '../src/cli'
+import { writePrivate } from '../src/files'
 import { readHistory } from '../src/history'
 import { buildReport, metricsData } from '../src/metrics'
-import { USAGE, parseArgs, repositoryOf, writePrivate } from './args'
-import { plain, renderText } from './text'
+import { plain } from '../src/parts'
+import { USAGE, parseArgs, repositoryOf } from './args'
+import { renderText } from './text'
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2))

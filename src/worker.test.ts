@@ -1,9 +1,14 @@
 // The worker over a stand-in CLI that answers from made-up fixtures: this Orca, and a paired
 // server called "Build Box" that `orca environment list` names.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, sample, serverBots, serverItems } from '../test/fixtures/sample'
 import { hostsToRead, itemLink, serverSettings, type Runner } from './cli'
 import { BOT_ID, THIS_ORCA } from './model'
+import type { Now } from './now'
+import { NOW_JSON, NOW_TEXT } from './now-file'
 import { normalizeSnapshot } from './snapshot'
 import { HEAD_KEY, STORAGE_VALUE_MAX, partKey, storedBytes } from './store'
 import * as main from './worker'
@@ -33,6 +38,8 @@ type Fake = {
   urls?: string[]
   /** macOS `open` fails with this message. */
   openFails?: string
+  /** The folder of Orca's data, where the worker looks for its own. */
+  userData?: string
 }
 
 function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fake: Fake = {}): Runner {
@@ -78,7 +85,7 @@ async function start(calls: Call[], fail?: (args: Call) => boolean, host = mockH
     if (fake.openFails) throw new Error(fake.openFails)
     fake.urls?.push(url)
   }
-  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl })
+  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData })
   worker = await mountWorker(main, { host })
   return worker
 }
@@ -493,4 +500,97 @@ test("the link names only a bot id and item number Orca's link takes", () => {
   const item = { key: `${BOX}:1`, mac: BOX, bot: 'Release Desk', number: 1, chat: { id: 'sess-release', title: 'Home' }, here: false, botId: 'a/b' }
   const snap = normalizeSnapshot({ generatedAt: NOW, items: [item] })
   assert.equal(snap?.items[0]?.botId, null)
+})
+
+// ---------------------------------------------------------------------------------------------
+// now.txt: the picture of right now for a bot
+
+/** Orca's data folder with two Bot Traces and another plugin in it. The storage of `mine` is on disk, as Orca keeps it. */
+function orcaData(mine: string | null): { root: string; host: ReturnType<typeof mockHost>; folder: (name: string) => string } {
+  const root = mkdtempSync(join(tmpdir(), 'bot-trace-'))
+  const folder = (name: string) => join(root, 'plugins-data', name)
+  for (const name of ['acme.other', 'emblema-ai.bot-trace', 'local.bot-trace']) {
+    mkdirSync(folder(name), { recursive: true })
+    writeFileSync(join(folder(name), 'storage.json'), JSON.stringify({ 'snapshot.v3': { generatedAt: NOW - 1 } }))
+  }
+  const stored: Record<string, unknown> = {}
+  const set = ({ key, value }: { key: string; value: unknown }) => {
+    stored[key] = value
+    if (mine) writeFileSync(join(folder(mine), 'storage.json'), JSON.stringify(stored, null, 2))
+    return { ok: true }
+  }
+  return { root, folder, host: mockHost({ results: { 'storage.set': set } }) }
+}
+
+test('every pass writes now.txt and now.json beside its own storage, for this user only, and runs no command for it', async () => {
+  const plain: Call[] = []
+  await (await start(plain)).request('trace.list')
+  await worker?.deactivate()
+  // The installed one and one loaded from a folder: each finds its own.
+  for (const mine of ['emblema-ai.bot-trace', 'local.bot-trace']) {
+    const { root, host, folder } = orcaData(mine)
+    try {
+      const calls: Call[] = []
+      const w = await start(calls, undefined, host, { userData: root })
+      await w.request('trace.list')
+      assert.equal(calls.length, plain.length, 'no command more')
+      const file = join(folder(mine), NOW_TEXT)
+      assert.match(readFileSync(file, 'utf8'), /Made 2026-12-12 18:00 UTC[^]*NEEDS THE OWNER: 10 items, oldest first\n/)
+      assert.equal((JSON.parse(readFileSync(join(folder(mine), NOW_JSON), 'utf8')) as Now).needsYou.length, 10)
+      for (const name of [NOW_TEXT, NOW_JSON]) assert.equal(statSync(join(folder(mine), name)).mode & 0o777, 0o600, name)
+      // The panel is closed: the mail every minute, the items every 3 and the rest every 10, each with its own time.
+      await w.request('panel.seen', { visible: false })
+      const read = () => readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith(`- ${BOX}: `))
+      for (const [minute, times] of [[1, 'mail 18:01, items 18:00, workers 18:00'], [2, 'mail 18:02, items 18:00, workers 18:00'], [3, 'mail 18:03, items 18:03, workers 18:00'], [10, 'mail 18:10, items 18:10, workers 18:10']] as const) {
+        clock = NOW + minute * 60_000
+        await main.runDuePass()
+        assert.equal(read(), `- ${BOX}: ${times}`)
+      }
+      assert.deepEqual(readdirSync(folder(mine)).sort(), [NOW_JSON, NOW_TEXT, 'storage.json'], 'nothing else is left behind')
+      for (const other of readdirSync(join(root, 'plugins-data')).filter((n) => n !== mine)) assert.deepEqual(readdirSync(folder(other)), ['storage.json'], other)
+      assert.ok(!w.logs.some((l) => l.includes(NOW_TEXT)), w.logs.join('\n'))
+      await w.deactivate()
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+})
+
+test('now.txt keeps the times of a server that no longer answers, and names one that never did', async () => {
+  const { root, host, folder } = orcaData('emblema-ai.bot-trace')
+  const lines = () => readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8').split('\n')
+  try {
+    let down: string[] = [SPARE.id]
+    const w = await start([], (args) => down.includes(environmentOf(args) ?? ''), host, { userData: root, servers: [SERVER, SPARE] })
+    await w.request('trace.list')
+    await w.request('panel.seen', { visible: false })
+    assert.ok(lines().some((l) => l.startsWith(`- ${SPARE.name}: NOT READ (`) && l.endsWith('What it has is missing below.')))
+    assert.ok(lines().includes(`NEEDS THE OWNER: 10 items, oldest first. NOT COMPLETE: ${SPARE.name} not read`))
+    // Build Box goes away: its items stay, with the time they are from, and are not called read now.
+    down = [SERVER.id]
+    clock = NOW + 10 * 60_000
+    await main.runDuePass()
+    assert.match(lines()[0], /Made 2026-12-12 18:10 UTC/)
+    assert.match(lines().find((l) => l.startsWith(`- ${BOX}`))!, /NOT FULLY READ NOW \(.*Could not reach Build Box\), so what is below of it can be old: mail 18:00, items 18:00, workers 18:00$/)
+    // An Orca without bots has no items: read, not missing.
+    assert.ok(lines().includes(`- ${SPARE.name}: mail 18:10, items 18:10, workers 18:10`))
+    assert.ok(lines().includes('NEEDS THE OWNER: 10 items, oldest first'))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a worker whose storage is not in that folder writes nothing, says so once, and works on', async () => {
+  const { root, host, folder } = orcaData(null)
+  try {
+    const w = await start([], undefined, host, { userData: root })
+    assert.equal((await w.request('trace.list')).error, null)
+    clock = NOW + 60_000
+    await main.runDuePass()
+    for (const name of readdirSync(join(root, 'plugins-data'))) assert.ok(!existsSync(join(folder(name), NOW_TEXT)), name)
+    assert.deepEqual(w.logs.filter((l) => l.includes(NOW_TEXT)), ["could not write now.txt: Orca's folder for this plugin was not found"])
+    assert.equal(w.posts.length, 2)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

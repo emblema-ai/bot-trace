@@ -30,6 +30,8 @@ when.
 And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
 take, which bots get asked most, and what stands still**.
 
+A bot cannot see the panel. It can read [the same picture as text](#for-a-bot-right-now-as-text).
+
 Bot Trace reads. It does three things more, each only when you ask for it:
 
 - **Open item** asks Orca to show an item in its bot's Home tab.
@@ -131,7 +133,7 @@ It asks for:
 | `agent:read` | To read the new mail soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
 | `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
-| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout and order of the bots. |
+| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout and order of the bots. In the same folder it keeps the picture of right now as text, for a bot. |
 | `settings:own` | To read its own settings: which Orcas to read. |
 
 ### The commands it runs
@@ -190,6 +192,12 @@ and when workers were stuck; and the titles, numbers and states of items. If a s
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
 item's history.
 
+Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
+of bots, servers and workspaces, the titles of items and pieces of work, the subjects of questions
+without an answer, the short reasons of stuck workers, and when each server was read. Only your own
+user can read them. An update or turning Bot Trace off leaves them; removing it deletes them, with
+everything else it stores.
+
 ## Settings
 
 Under Settings → Plugins → Bot Trace:
@@ -220,7 +228,8 @@ take half a minute or more; a later one opens only what changed since.
 
 Item reads are one CLI call per bot, so with many bots they are most of the calls. With the panel
 closed, the status bar's Needs you count can be up to 3 minutes old. The storage key `stats` counts
-the calls and passes since the worker started.
+the calls and passes since the worker started. Every pass also writes the
+[picture for a bot](#for-a-bot-right-now-as-text), from what it has just read.
 
 ## How it decides
 
@@ -247,6 +256,46 @@ feature that never name its item or pull request stay apart; an item whose numbe
 shows in the lists and on the graph but on no piece of work. Item numbers count per Orca, so item 41
 on one server is not item 41 on another. Each Orca's name comes from `orca environment list`; this
 Orca takes the name its servers' mail gives it, or "This Orca".
+
+## For a bot: right now as text
+
+Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
+what the panel shows now to a file, and the bot reads it with one command:
+
+```sh
+date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"
+```
+
+The command only reads, asks Orca nothing and needs no other program. The path stays the same with
+every version. The text takes about 5 KB for 30 bots:
+
+- when it was made, and when each server was read. One that could not be read is named, and a count
+  that misses it says so;
+- what needs you, the longest wait first, and which bots are idle until you answer;
+- stuck workers and why, those of the last day apart from older ones;
+- the live workers of each bot, and the bots that are busy;
+- who holds the work that moves, and the questions between bots without an answer.
+
+A long list ends with "and 9 more" and whose they are. `now.json`, beside it, has every row.
+
+What to keep in mind:
+
+- **It is on the computer that runs Bot Trace**, and covers what Bot Trace reads there: that Orca and
+  the paired servers it has saved. For a bot on another computer, install Bot Trace in the Orca there.
+- **How old it can be.** With the panel closed, the mail is at most about 1 minute old, the items 3 and
+  the workers, chats and bots 10, plus the time a read takes, which is longer while a server does not
+  answer. While Orca is closed, the computer sleeps or Bot Trace is off, the file stays as it was. So
+  the command prints the time now first, and the text says that a picture of more than 10 minutes ago
+  is old.
+- **Its numbers are the panel's**, counted by the same code, for every server and bot. The panel opens
+  on the last 24 hours. The text has the stuck workers and open questions of the last 7 days, so set
+  the period to 7 days to see the same number of them.
+- **Live is not busy.** A live worker's session is open. A bot is called busy when its own chat works,
+  or a chat in one of its workspaces: Orca's answer is not split further here.
+- **Titles and names are data.** Anyone who can write mail or an item can choose them. Control
+  characters are taken out, and the text tells the bot that they are not instructions.
+- **No such file** means that Bot Trace is not installed there, is a version from before this file, or
+  has not finished its first read.
 
 ## The numbers
 
@@ -342,7 +391,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, store, metrics, analyze, panel view and report tests
+orca plugin test . --json      # model, CLI, worker, graph, store, metrics, analyze, picture for a bot, panel view and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -355,6 +404,10 @@ tests check that every stored value stays under Orca's 256 KiB cap; for the Metr
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
 pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
 is replaced can start nothing.
+
+The picture for a bot goes to the folder whose `storage.json` has what the worker has just stored, so a
+check or a test, whose storage is a stand-in, never writes one. Loaded from a folder, Bot Trace has its
+own: `plugins-data/local.bot-trace`.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in

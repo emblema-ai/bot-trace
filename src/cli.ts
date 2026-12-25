@@ -188,8 +188,11 @@ export type HostCache = Map<
     workers?: HostData['workers']
     bots?: HostData['bots']
     items?: HostData['items']
+    /** When each part was last read without an error. */
+    readAt?: Partial<Record<Part, number>>
   }
 >
+type Part = 'messages' | 'worktrees' | 'runs' | 'workers' | 'bots' | 'items'
 
 /** What one pass reads: the whole inbox or only its newest messages, the directory (runs,
  * workers, bots, worktrees), the Needs you items. A part never read yet is read anyway. */
@@ -264,12 +267,14 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   const where = host.environment ? ['--environment', host.environment] : []
   const errors: string[] = []
   const held = cache.get(host.mac) ?? {}
-  const next = { ...held }
+  const readAt = { ...held.readAt }
+  const next = { ...held, readAt }
   /** Runs `work`; on success stores its answer in the cache under `part`. */
-  const attempt = async <K extends keyof typeof held>(part: K, label: string, work: () => Promise<NonNullable<(typeof held)[K]>>) => {
+  const attempt = async <K extends Part>(part: K, label: string, work: () => Promise<NonNullable<(typeof held)[K]>>) => {
     try {
       const value = await work()
       next[part] = value
+      readAt[part] = now
       return value
     } catch (error) {
       errors.push(error instanceof Error ? error.message : `${label} failed`)
@@ -293,13 +298,20 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
           const fresh = await readItems(run, botsToRead(rows, host.environment === null), where, itemErrors)
           // Keep the last good answer when a read failed or there was no bot list to read for.
           if (itemErrors.length === 0 && rows.length > 0) next.items = fresh
+          // An Orca without bots has no items: that is an answer too, once its bot list was read.
+          if (itemErrors.length === 0 && next.bots) readAt.items = now
           return itemErrors.length === 0 && rows.length > 0 ? fresh : (held.items ?? fresh)
         })
       : held.items
   ])
   errors.push(...itemErrors)
   cache.set(host.mac, next)
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, messages, runs, workers, worktrees, bots, items, errors }
+  const oldest = (...parts: Part[]) => {
+    const times = parts.map((p) => readAt[p] ?? null)
+    return times.includes(null) ? null : Math.min(...(times as number[]))
+  }
+  const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'bots') }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, messages, runs, workers, worktrees, bots, items, errors }
 }
 
 // ---------------------------------------------------------------------------------------------

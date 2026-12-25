@@ -3,7 +3,8 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
-import { parseArgs, repositoryOf, writePrivate } from './args'
+import { writePrivate } from '../src/files'
+import { parseArgs, repositoryOf } from './args'
 
 test('the command line', () => {
   const defaults = { days: 7, json: false, night: { from: 23, to: 8 }, skip: [], out: null, help: false }

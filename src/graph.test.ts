@@ -193,7 +193,7 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
   assert.deepEqual(idle({ ...s, workingBots: ['Release Desk'] }), ['Test Bench'])
   assert.ok(!draw({ ...s, workingBots: ['Release Desk'] }).includes('idle-ring'))
   // A server that was not fully read may hide a chat at work: no bot on it is called idle.
-  const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now }
+  const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now, readAt: { mail: now, items: now, workers: now } }
   assert.deepEqual(idle({ ...s, hosts: [host] }), [])
   assert.deepEqual(idle({ ...s, hosts: [{ ...host, ok: true, errors: [] }] }), ['Release Desk', 'Test Bench'])
 })

@@ -31,7 +31,10 @@ export type HostData = {
   local: boolean
   /** The ids Orca's workspace list may name a paired server by (`runtime:<id>`). */
   ids?: string[]
+  /** When the last pass read it, or tried to. */
   fetchedAt: number
+  /** When what it holds was read. Left out: all of it at `fetchedAt`. */
+  readAt?: ReadTimes
   messages: Obj[]
   runs: Obj[]
   workers: Obj[]
@@ -41,6 +44,13 @@ export type HostData = {
   items: Obj[]
   errors: string[]
 }
+
+/**
+ * When each part of what is known of an Orca was last read without an error; null: never. A pass
+ * reads only some parts, and a part that could not be read keeps its last answer, so they differ.
+ * `workers` stands for the workers, runs, workspaces with their chats, and bots: the oldest of them.
+ */
+export type ReadTimes = { mail: number | null; items: number | null; workers: number | null }
 
 /** Live workspace status from the host API's `workspace.list` (`includeStatus`). */
 export type LiveWorkspace = { name: string; path: string; hostId: string | null; state: string; since?: number | null }
@@ -189,7 +199,7 @@ export type Model = {
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. */
-  hosts: { mac: string; local: boolean; ok: boolean; messages: number; errors: string[]; fetchedAt: number }[]
+  hosts: { mac: string; local: boolean; ok: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1145,7 +1155,15 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     counts,
     macs: hosts.map((h) => h.mac),
     bots: [...new Set([...botNames, ...botMac.keys()])].sort(),
-    hosts: hosts.map((h) => ({ mac: h.mac, local: h.local, ok: h.errors.length === 0, messages: h.messages.length, errors: h.errors, fetchedAt: h.fetchedAt }))
+    hosts: hosts.map((h) => ({
+      mac: h.mac,
+      local: h.local,
+      ok: h.errors.length === 0,
+      messages: h.messages.length,
+      errors: h.errors,
+      fetchedAt: h.fetchedAt,
+      readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt }
+    }))
   }
 }
 

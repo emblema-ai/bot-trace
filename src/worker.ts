@@ -9,6 +9,7 @@
 //           200 messages of each Orca, merged by id into the mail held
 //   counts  every minute while the panel is closed: the newest mail, and every 3 minutes the
 //           Needs you items, enough for the status bar
+// After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
 // a setting changes. It only reads, apart from three buttons, each only when the user presses it:
@@ -39,6 +40,8 @@ import {
 } from './cli'
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, type LiveWorkspace, type Model } from './model'
+import { nowOf } from './now'
+import { ownFolder, writeNow } from './now-file'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, writeSnapshot } from './store'
@@ -133,6 +136,8 @@ type Options = {
   retryWaitMs?: number
   /** Replaces macOS `open` for Orca's orca://bot/ link; tests record the URL. */
   openUrl?: UrlOpener
+  /** Replaces the folder of Orca's data. Without it a replaced `runner` writes no file. */
+  userData?: string
 }
 
 let options: Options = {}
@@ -206,6 +211,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   let storedSignature = ''
   let storedAt = -Infinity
   let lastErrors = ''
+  const userData = options.userData ?? (options.runner === undefined ? process.env.ORCA_USER_DATA_PATH : undefined)
+  /** Where now.txt goes, once found, and why it could not be written, to log each reason once. */
+  let nowFolder: string | null = null
+  let nowError = ''
 
   const panelOpen = () => panelVisible && now() - panelSeenAt < PANEL_SEEN_TTL_MS
   function seen(visible = true): void {
@@ -227,6 +236,21 @@ export default function activate(orca: OrcaWorkerApi): void {
         }))
     } catch {
       return []
+    }
+  }
+
+  /** On every pass, also when nothing changed: its times say how old the picture is. */
+  function saveNow(snapshot: Snapshot): void {
+    if (!userData) return
+    try {
+      nowFolder ??= ownFolder(userData, storedAt)
+      if (!nowFolder) throw new Error("Orca's folder for this plugin was not found")
+      writeNow(nowFolder, nowOf(snapshot))
+      nowError = ''
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (message !== nowError) orca.log(`could not write now.txt: ${message}`)
+      nowError = message
     }
   }
 
@@ -319,6 +343,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         orca.log(`could not store the snapshot: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    saveNow(snapshot)
     await updateStatusBar()
     orca.panels.post('trace.updated', { generatedAt: at, changed })
   }

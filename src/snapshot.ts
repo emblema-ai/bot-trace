@@ -6,6 +6,7 @@ import {
   type BotLink,
   type Model,
   type NeedsYouItem,
+  type ReadTimes,
   type StuckItem,
   type TraceDetail,
   type TraceState,
@@ -89,6 +90,10 @@ const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Numbe
 const text = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback)
 const textOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : null)
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+const readTimes = (v: unknown): ReadTimes => {
+  const t = isObj(v) ? v : {}
+  return { mail: numOrNull(t.mail), items: numOrNull(t.items), workers: numOrNull(t.workers) }
+}
 const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
 const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
 const STUCK_KINDS: readonly StuckItem['kind'][] = ['permission', 'usage-limit', 'stopped', 'error', 'mail', 'blocked']
@@ -193,7 +198,9 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         ok: h.ok !== false,
         messages: num(h.messages),
         errors: texts(h.errors),
-        fetchedAt: num(h.fetchedAt)
+        fetchedAt: num(h.fetchedAt),
+        // 0.12.0 and older did not store it.
+        readAt: readTimes(h.readAt)
       }))
   }
 }
@@ -228,6 +235,11 @@ export function filterStuck(
   return items.filter((s) =>
     s.traceId ? visible.has(s.traceId) : (f.mac === ALL || s.mac === f.mac) && (f.bot === ALL || s.bot === f.bot)
   )
+}
+
+/** The pieces of work that move: with mail in the last 6 hours, neither stuck nor waiting on the user. */
+export function filterMoving(rows: readonly TraceRow[], f: Filters, now: number): TraceRow[] {
+  return filterTraces(rows, f, now).filter((t) => t.state === 'moving' && inWindow(t.lastAt, f.window, now))
 }
 
 /** Needs you items are what waits now: the period does not apply, server and bot do. */
@@ -274,10 +286,9 @@ export type StatusBar = { text: string; tone: 'neutral' | 'warning' | 'danger' |
 /** "Bots: 22 items need you · 3 stuck workers": what is in Needs you now, and stuck in the last 24 hours. */
 export function statusBarFor(snapshot: Snapshot, now: number): StatusBar {
   const all: Filters = { mac: ALL, bot: ALL, window: '24h' }
-  const day = snapshot.traces.filter((t) => inWindow(t.lastAt, '24h', now))
   const waiting = snapshot.items.length
   const stuck = filterStuck(snapshot.stuck, snapshot.traces, all, now).length
-  const moving = day.filter((t) => t.state === 'moving').length
+  const moving = filterMoving(snapshot.traces, all, now).length
   const failed = snapshot.hosts.filter((h) => !h.ok).map((h) => h.mac)
   const parts: string[] = []
   if (waiting > 0) parts.push(`${plural(waiting, 'item')} ${waiting === 1 ? 'needs' : 'need'} you`)

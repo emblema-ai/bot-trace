@@ -15,6 +15,19 @@ export function span(ms: number): string {
   return h % 24 ? `${d}d ${h % 24}h` : `${d}d`
 }
 
+/** "14:02" on the reference's day, "12-11 14:02" on any other; UTC, as Orca's mail is. */
+export function hhmm(at: number, reference: number): string {
+  const d = new Date(at).toISOString()
+  return d.slice(0, 10) === new Date(reference).toISOString().slice(0, 10) ? d.slice(11, 16) : `${d.slice(5, 10)} ${d.slice(11, 16)}`
+}
+
+/**
+ * For text outside the panel. Titles, names and errors come from mail and items anyone may have
+ * written: without the control characters a terminal acts on, those that turn the reading direction
+ * around, and the tag characters that nobody sees but a language model reads.
+ */
+export const plain = (text: string): string => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]+/gu, ' ')
+
 export function attr(name: string, value: string): string {
   return ` ${name}="${esc(value)}"`
 }
