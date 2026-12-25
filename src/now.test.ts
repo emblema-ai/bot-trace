@@ -144,6 +144,21 @@ test('a list that is cut says how many more and whose, and the JSON has all of i
   assert.equal(tallied(section(textOf(few), 'NEEDS THE OWNER').find((l) => l.startsWith('and '))!), 40 - MOST.items)
 })
 
+test('a cut list of names says what they are: holders are not all bots, and "bot unknown" is none', () => {
+  const [trace] = busy().traces
+  const labels = [...Array.from({ length: 12 }, (_, i) => `Worker e45c${i + 10}`), ...Array.from({ length: 6 }, (_, i) => `Run: Job ${i}`), 'Chat in checkout', 'Docs Bot']
+  const traces = labels.map((holderLabel, i) => ({ ...trace, id: `tr_${i}`, holderLabel, bots: ['Docs Bot'] }))
+  const moving = section(textOf({ ...NOTHING, traces }), 'MOVING WORK')
+  assert.match(moving[moving.length - 1], new RegExp(`^and ${20 - MOST.holders} more: Worker .+ and ${20 - MOST.holders - MOST.names} more holders$`))
+  assert.ok(!moving.some((l) => /more bots?$/.test(l)))
+
+  // One worker for each of 12 bots, after enough others to be cut, and one that no bot is known for.
+  const [one] = busy().stuck
+  const stuck = [...Array.from({ length: MOST.stuck }, () => 'Ox'), ...Array.from({ length: 12 }, (_, i) => `Bot ${i}`), null].map((bot): StuckItem => ({ ...one, bot, since: CROWD_NOW - HOUR }))
+  const lines = section(textOf({ ...NOTHING, stuck }), 'STUCK WORKERS')
+  assert.match(lines[lines.length - 1], /^and 13 more: bot unknown 1, Bot 0 1, .+ and 3 more bots$/)
+})
+
 test('a new stuck worker or question is never hidden behind old ones', () => {
   const [one] = busy().stuck
   const link = busy().links[0]

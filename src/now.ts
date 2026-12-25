@@ -73,20 +73,24 @@ export const MOST = { items: 12, stuck: 6, stuckLong: 3, holders: 8, questions: 
 
 /** What it quotes stays between its quotes. */
 const quote = (text: string, max: number) => `"${clip(text, max).replace(/"/g, "'")}"`
-const most = (names: readonly string[], one = 'bot') =>
+/** `one`: what the names are names of, as a cut list says how many more of them there are. */
+const most = (names: readonly string[], one: string) =>
   names.slice(0, MOST.names).join(', ') + (names.length > MOST.names ? ` and ${plural(names.length - MOST.names, `more ${one}`)}` : '')
 
-/** "Docs Bot 3, Test Bench 1": how many each has, the most first. */
-function tally(names: readonly string[]): string {
+const UNKNOWN = 'bot unknown'
+
+/** "Docs Bot 3, Test Bench 1": how many each has, the most first. Unknown is no bot, so it leads and is never one of "7 more bots". */
+function tally(names: readonly string[], one: string): string {
   const by = new Map<string, number>()
   for (const name of names) by.set(name, (by.get(name) ?? 0) + 1)
-  return most([...by].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} ${n}`))
+  const order = [...by].sort((a, b) => Number(b[0] === UNKNOWN) - Number(a[0] === UNKNOWN) || b[1] - a[1])
+  return most(order.map(([name, n]) => `${name} ${n}`), one)
 }
 
-/** At most `max` rows, then how many more there are and whose they are. */
+/** At most `max` rows, then how many more there are and which bots' they are. */
 function rows<T>(all: readonly T[], max: number, line: (row: T) => string, whose: (row: T) => string): string[] {
   const rest = all.slice(max)
-  return [...all.slice(0, max).map((row) => `- ${line(row)}`), ...(rest.length > 0 ? [`and ${rest.length} more: ${tally(rest.map(whose))}`] : [])]
+  return [...all.slice(0, max).map((row) => `- ${line(row)}`), ...(rest.length > 0 ? [`and ${rest.length} more: ${tally(rest.map(whose), 'bot')}`] : [])]
 }
 
 export function nowText(n: Now): string {
@@ -102,15 +106,15 @@ export function nowText(n: Now): string {
   const read = (part: string, at: string | null) => `${part} ${at === null ? 'NEVER' : clock(at)}`
 
   type Stuck = Now['stuck'][number]
+  const stuckBot = (s: Stuck) => s.bot ?? UNKNOWN
   const stuckNew = n.stuck.filter(isNew)
   const stuckLong = n.stuck.filter((s) => !isNew(s))
   const stuckLine = (max: number) => (s: Stuck) =>
-    `${age(s.since)}: ${s.bot ?? 'bot unknown'} on ${s.server}, ${s.workspace === null ? clip(s.worker, 40) : `workspace ${clip(s.workspace, 40)}`}: ` +
+    `${age(s.since)}: ${stuckBot(s)} on ${s.server}, ${s.workspace === null ? clip(s.worker, 40) : `workspace ${clip(s.workspace, 40)}`}: ` +
     // The reason of a stopped worker only spells out its label; every other one begins with it in words.
     (s.kind === 'stopped' ? STUCK_LABEL.stopped : clip(s.reason, max)) +
     (s.limitLifts ? ` The limit lifts ${clock(s.limitLifts)}.` : '') +
     (s.promptShows ? ' Orca shows the prompt now.' : '')
-  const stuckBot = (s: Stuck) => s.bot ?? 'bot unknown'
 
   const held = new Map<string, Now['moving']>()
   for (const t of n.moving) held.set(t.holder, [...(held.get(t.holder) ?? []), t])
@@ -140,22 +144,22 @@ export function nowText(n: Now): string {
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,
     ...rows(n.needsYou, MOST.items, (i) => `${age(i.since)}: ${i.bot} on ${i.server}, item ${i.number} ${quote(i.title, 70)}${i.snoozedUntil ? `, snoozed until ${clock(i.snoozedUntil)}` : ''}`, (i) => i.bot),
-    ...(n.idle.length > 0 ? [`Idle until the owner answers, so answer these first: ${most(n.idle)}`] : []),
+    ...(n.idle.length > 0 ? [`Idle until the owner answers, so answer these first: ${most(n.idle, 'bot')}`] : []),
     '',
     `STUCK WORKERS: ${n.stuck.length === 0 ? 'none' : `${stuckNew.length} for less than a day, ${stuckLong.length} for longer`}${missing('mail')}`,
     ...rows(stuckNew, MOST.stuck, stuckLine(100), stuckBot),
     ...(stuckLong.length > 0 ? ['For more than a day, maybe leftovers:', ...rows(stuckLong, MOST.stuckLong, stuckLine(60), stuckBot)] : []),
     '',
     `RUNNING: ${plural(n.live.reduce((sum, b) => sum + b.workers, 0), 'live worker')}${missing('workers')}`,
-    ...(n.live.length > 0 ? [`Live means that its session is open, not that it is busy: ${most(n.live.map((b) => `${b.bot} ${b.workers}`))}`] : []),
-    `Busy now, in the bot's own chat or a chat in its workspaces: ${n.atWork.length === 0 ? 'none' : most(n.atWork)}`,
+    ...(n.live.length > 0 ? [`Live means that its session is open, not that it is busy: ${most(n.live.map((b) => `${b.bot} ${b.workers}`), 'bot')}`] : []),
+    `Busy now, in the bot's own chat or a chat in its workspaces: ${n.atWork.length === 0 ? 'none' : most(n.atWork, 'bot')}`,
     '',
     `MOVING WORK: ${plural(n.moving.length, 'piece')} with mail in the last 6 hours. Who holds them, the newest first${missing('mail')}`,
     ...holders.slice(0, MOST.holders).map((all) => `- ${holderLine(all)}`),
-    ...(restOfMoving.length > 0 ? [`and ${restOfMoving.length} more: ${tally(restOfMoving.map((t) => t.holder))}`] : []),
+    ...(restOfMoving.length > 0 ? [`and ${restOfMoving.length} more: ${tally(restOfMoving.map((t) => t.holder), 'holder')}`] : []),
     '',
     `QUESTIONS BETWEEN BOTS WITHOUT AN ANSWER: ${n.questions.length === 0 ? 'none' : `${asked.length} from the last day, ${askedBefore.length} older`}${missing('mail')}`,
     ...rows(asked, MOST.questions, (q) => `${age(q.since)}: ${q.from} asked ${q.to} ${quote(q.subject, 60)}`, (q) => q.to),
-    ...(askedBefore.length > 0 ? [`Older, maybe leftovers, by who was asked: ${tally(askedBefore.map((q) => q.to))}`] : [])
+    ...(askedBefore.length > 0 ? [`Older, maybe leftovers, by who was asked: ${tally(askedBefore.map((q) => q.to), 'bot')}`] : [])
   ].join('\n') + '\n'
 }
