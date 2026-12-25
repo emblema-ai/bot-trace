@@ -5,6 +5,7 @@
 // an item or an error, nor a mail's subject. Names and titles are written by anyone who can write
 // to a bot, so they go in as JSON strings that cannot end the block they stand in.
 import type { AskCounts, Periods, Report, Share } from './metrics'
+import { CONTROL, INVISIBLE } from './parts'
 
 /** The prompt as the user first sees it; they can change every word. */
 export const ANALYZE_PROMPT = `Look at how I work with my Orca bots, and tell me where I do well, where I do not, and what to change. Bot Trace counted the numbers at the end of this message.
@@ -137,10 +138,11 @@ export function analysisData(r: Report, only: Only): AnalysisData {
   }
 }
 
-/** What a reader cannot see, what turns the reading direction, and `<`, written as \uXXXX: the same
- * JSON, but no title can end the block or look like something else in the preview. */
-const HIDDEN = /[<\u007f-\u009f\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/g
-const flat = (value: unknown) => JSON.stringify(value).replace(HIDDEN, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
+/** What a reader cannot see and `<`, written as \uXXXX: the same JSON, but no title can end the block
+ * or look like something else in the preview. JSON writes a character above U+FFFF as its two halves. */
+const HIDDEN = new RegExp(`[<${CONTROL}${INVISIBLE}]`, 'gu')
+const escaped = (char: string) => char.split('').map((half) => `\\u${half.charCodeAt(0).toString(16).padStart(4, '0')}`).join('')
+const flat = (value: unknown) => JSON.stringify(value).replace(HIDDEN, escaped)
 
 /** JSON with a line for each thing it says: each part, and each row of a list. */
 export function dataText(value: unknown, indent = ''): string {

@@ -123,6 +123,44 @@ test('a title cannot end the data, hide in it or turn it around', () => {
   assert.equal(JSON.parse(dataText(a)).unchangedItems.list[0].title, title)
 })
 
+/** The numbers with one unchanged item of this title, and the title as the text to send has it. */
+function withTitle(title: string) {
+  const demo = demoMetrics()
+  const data = { ...demo, items: [{ ...demo.items[0], title, status: 'in_progress', updatedAt: METRICS_NOW - 9 * 86_400_000, closedAt: null }] }
+  const a = analysisData(report(data), every) as Record<string, any>
+  const block = analysisText('Prompt', a).split('<bot-trace-data>\n')[1].split('\n</bot-trace-data>')[0]
+  assert.equal(JSON.parse(block).unchangedItems.list[0].title, title, 'the same title once it is read as JSON')
+  return { data, block, written: /"title":"((?:[^"\\]|\\.)*)"/.exec(block.split('"unchangedItems"')[1])![1] }
+}
+
+test('what nobody sees in a title is written out, and the preview shows it as it is sent', () => {
+  const unseen: [string, string, string][] = [
+    ['tag character', '\u{e0041}', '\\udb40\\udc41'],
+    ['variation selector', '\ufe01', '\\ufe01'],
+    ['variation selector above U+FFFF', '\u{e0100}', '\\udb40\\udd00'],
+    ['zero-width space', '\u200b', '\\u200b'],
+    ['filler', '\u3164', '\\u3164'],
+    ['annotation mark', '\ufff9', '\\ufff9'],
+    ['control character', '\u009b', '\\u009b'],
+    ['right-to-left override', '\u202e', '\\u202e'],
+    ['less-than sign', '<', '\\u003c']
+  ]
+  for (const [name, char, code] of unseen) assert.equal(withTitle(`Pick${char} a day`).written, `Pick${code} a day`, name)
+
+  const { data, block } = withTitle(unseen.map(([, char]) => char).join('') + ' & "x"')
+  assert.ok(!/[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb\u007f-\u009f\u2028\u2029<]/u.test(block))
+  const shown = /<pre data-scroll="data"[^>]*>([\s\S]*?)<\/pre>/.exec(page({ step: 'preview', targets: TARGETS, workspace: 'w1' }, {}, ['analyze data'], data))![1]
+  assert.equal(shown.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'), block)
+})
+
+test('an ordinary title stays as it is in any script, and an emoji shows even when a part of it is written out', () => {
+  for (const title of ['Größe der Übersicht prüfen', '漢字とかなの名前', '한국어 제목', 'Проверить счёт', 'عنوان عادي', 'כותרת רגילה', 'हिन्दी शीर्षक', 'ภาษาไทย', 'Ship it 🚀 👍🏽 🇪🇺 → done ✅']) assert.equal(withTitle(title).written, title)
+  // The joiner and the selector are invisible characters too.
+  assert.equal(withTitle('👩\u200d💻 pairs').written, '👩\\u200d💻 pairs')
+  assert.equal(withTitle('⚠\ufe0f broken').written, '⚠\\ufe0f broken')
+  assert.equal(withTitle('می\u200cخواهم').written, 'می\\u200cخواهم')
+})
+
 test('the names that go along are counted for the preview', () => {
   const a = { countedFor: { server: 'every server', bot: 'Docs Bot' }, list: [{ bot: 'Docs Bot', title: 'a' }, { bot: 'Test Lab', title: 'b' }], pairs: { list: [{ from: 'Test Lab', to: 'Release Desk' }] } }
   assert.deepEqual(namesIn(a), { bots: 3, titles: 2 })

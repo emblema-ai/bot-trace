@@ -21,13 +21,21 @@ export function hhmm(at: number, reference: number): string {
   return d.slice(0, 10) === new Date(reference).toISOString().slice(0, 10) ? d.slice(11, 16) : `${d.slice(5, 10)} ${d.slice(11, 16)}`
 }
 
+/** What a terminal acts on, and what ends a line. This and INVISIBLE go inside [ ], with the flag u. */
+export const CONTROL = String.raw`\p{Cc}\u2028\u2029`
 /**
- * For text outside the panel. Titles, names and errors come from mail and items anyone may have
- * written: without the control characters a terminal acts on, and without what nobody sees but a
- * language model reads (zero-width, tag and filler characters, variation selectors, and the marks
- * that turn the reading direction around).
+ * What nobody sees but a language model reads: zero-width, tag and filler characters, variation
+ * selectors, and the marks that turn the reading direction around.
  */
-export const plain = (text: string): string => text.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/[\p{Default_Ignorable_Code_Point}\ufff9-\ufffb]+/gu, '')
+export const INVISIBLE = String.raw`\p{Default_Ignorable_Code_Point}\ufff9-\ufffb`
+const CONTROLS = new RegExp(`[${CONTROL}]+`, 'gu')
+const INVISIBLES = new RegExp(`[${INVISIBLE}]+`, 'gu')
+
+/**
+ * For text outside the panel, without both. Titles, names and errors come from mail and items anyone
+ * may have written.
+ */
+export const plain = (text: string): string => text.replace(CONTROLS, ' ').replace(INVISIBLES, '')
 
 export function attr(name: string, value: string): string {
   return ` ${name}="${esc(value)}"`
