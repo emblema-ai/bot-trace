@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
-import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, sample, serverBots, serverItems, sessions, workLists } from '../test/fixtures/sample'
+import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
 import { hostsToRead, itemLink, serverSettings, type Runner } from './cli'
 import { BOT_ID, THIS_ORCA } from './model'
 import type { Now } from './now'
@@ -65,7 +65,7 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
     if (key === 'bot item') {
       const bot = args[args.indexOf('--bot') + 1]
       if (env === null && serverBots.some((b) => b.name === bot)) return JSON.stringify({ ok: false, error: { code: 'not_found', message: `No bot named ${bot}` } })
-      const items = box ? serverItems.filter((i) => i.bot === bot) : fake.localItems && !spare ? localItems.filter((i) => i.bot === bot) : []
+      const items = box ? [...serverItems, ...openItems].filter((i) => i.bot === bot) : fake.localItems && !spare ? localItems.filter((i) => i.bot === bot) : []
       return JSON.stringify({ ok: true, result: { botName: bot, items } })
     }
     if (key === 'bot work') {
@@ -78,7 +78,7 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
         : key === 'orchestration run-list'
           ? { runs: box ? sample.runs : [] }
           : key === 'orchestration worker-list'
-            ? { workers: !box ? [] : !args.includes('--terminal-state') ? sample.workers : args.includes('active') ? sessions : [] }
+            ? { workers: !box ? [] : !args.includes('--terminal-state') ? workerRows : args.includes('active') ? sessions : [] }
             : key === 'worktree ps'
               ? { worktrees: box ? sample.worktrees.map((w) => withChat(w, fake.atWork)) : spare ? [] : localWorktrees }
               : key === 'bot list'
@@ -102,7 +102,7 @@ async function start(calls: Call[], fail?: (args: Call) => boolean, host = mockH
 }
 
 const READS = ['environment list', 'orchestration inbox', 'orchestration run-list', 'orchestration worker-list', 'worktree ps', 'bot list', 'bot item', 'bot work']
-const ITEM_ARGS = ['bot', 'item', 'list', '--status', 'needs-you', '--json', '--limit', '100', '--bot']
+const ITEM_ARGS = ['bot', 'item', 'list', '--json', '--limit', '100', '--bot']
 const itemReads = (calls: Call[]) => calls.filter((a) => a[0] === 'bot' && a[1] === 'item')
 const environmentOf = (a: Call) => (a.includes('--environment') ? a[a.indexOf('--environment') + 1] : null)
 
@@ -429,7 +429,7 @@ test("Open item opens Orca's link to the item, on whichever Orca its bot lives, 
   assert.equal(stats.calls['open orca://bot'], 3)
 })
 
-test('Open item refuses anything that is not an item in Needs you now, and opens nothing', async () => {
+test('Open item refuses anything that is not an open item now, and opens nothing', async () => {
   const calls: Call[] = []
   const urls: string[] = []
   const w = await start(calls, undefined, mockHost(), { urls })
@@ -438,10 +438,10 @@ test('Open item refuses anything that is not an item in Needs you now, and opens
   for (const key of [`${BOX}:999`, `${LOCAL_NAME}:41`, '41', '--focus', 'sess-release', 'orca://bot/bot-release-desk?botItem=41', '']) {
     const answer = await w.request('item.open', { key })
     assert.equal(answer.ok, false, key)
-    assert.match(answer.ok ? '' : answer.error, /is not in Needs you now\.$/, key)
+    assert.match(answer.ok ? '' : answer.error, /is not open now\.$/, key)
   }
   const missing = await w.request('item.open', {} as { key: string })
-  assert.deepEqual(missing, { ok: false, key: '', error: 'That item is not in Needs you now.' })
+  assert.deepEqual(missing, { ok: false, key: '', error: 'That item is not open now.' })
   assert.deepEqual(urls, [])
   assert.equal(calls.filter((a) => a[0] === 'bot' && a[1] !== 'list' && a[1] !== 'item' && a[1] !== 'work').length, 0)
   assert.deepEqual(w.refusals, [])
@@ -588,7 +588,17 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
     await main.runDuePass()
     assert.match(lines()[0], /Made 2026-12-12 18:10 UTC/)
     assert.match(lines().find((l) => l.startsWith(`- ${BOX}`))!, /NOT FULLY READ NOW \(".*Could not reach Build Box"\), so what is below of it can be old: mail 18:00, items 18:00, workers 18:00, bot chats 18:00$/)
-    assert.ok(lines().includes(`RUNNING: 2 live: 2 workers, 0 bot chats. NOT COMPLETE: no bot chat of ${BOX} counts, as they were not read in the last 5 minutes`))
+    // Nobody knows whether its workers still run, so they are not counted, and their items not called without one.
+    assert.ok(lines().includes(`RUNNING: 0 live. NOT COMPLETE: no worker on ${BOX} counts, as it cannot be read now. NOT COMPLETE: no bot chat of ${BOX} counts, as they were not read in the last 5 minutes`))
+    assert.ok(lines().includes(`Workers by the server they run on, 0 is a free one: ${LOCAL_NAME} 0; ${BOX} NOT REACHABLE, so not known; ${SPARE.name} 0`), lines().join('\n'))
+    assert.ok(lines().includes(`Not counted: workers that ran when last heard of, on a server that cannot be read now (Infra Keeper on ${BOX} 1, Docs Bot on ${BOX} 1)`))
+    const at = lines().findIndex((l) => l.startsWith('ITEMS IN PROGRESS WITHOUT AN OPEN WORKER: 1, '))
+    assert.deepEqual(lines().slice(at + 1, at + 5).map((l) => l.replace(/, last changed .* ago/, '')), [
+      `- Release Desk on ${BOX}, item 45 "Write down how a release goes"`,
+      'In progress too, but whether their worker still runs is not known:',
+      `- Docs Bot on ${BOX}, item 63 "Search in the docs"; its worker runs on ${BOX}, which cannot be read now`,
+      `- Infra Keeper on ${BOX}, item 66 "Warm the build cache"; its worker runs on ${BOX}, which cannot be read now`
+    ])
     // An Orca without bots has no items: read, not missing.
     assert.ok(lines().includes(`- ${SPARE.name}: mail 18:10, items 18:10, workers 18:10, bot chats 18:10`))
     assert.ok(lines().includes('NEEDS THE OWNER: 10 items, oldest first'))
@@ -600,8 +610,9 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
 test('now.txt says what the live workers work on; a list that cannot be read keeps their number and its last titles, and says so', async () => {
   const { root, host, folder } = orcaData('emblema-ai.bot-trace')
   const running = () => readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8').split('\n\n').find((p) => p.startsWith('RUNNING'))!.split('\n')
-  const infra = '- Infra Keeper 1: "Item 66: warm the build cache" (at rest, for 2d 1h)'
-  const docs = `- Docs Bot 1: "Search the docs by 'exact words'" (waits for its own command, for 2h 30m, PR 131 draft)`
+  const infra = '- Infra Keeper 1: "Item 66: warm the build cache" (item 66 "Warm the build cache", at rest, for 2d 1h)'
+  const docs = `- Docs Bot 1: "Search the docs by 'exact words'" (items 63 "Search in the docs", 64, waits for its own command, for 2h 30m, PR 131 draft)`
+  const byServer = `Workers by the server they run on, 0 is a free one: ${LOCAL_NAME} 0; ${BOX} 2 (1 waiting, 1 at rest)`
   try {
     let down: string[] = ['Infra Keeper']
     let off = false
@@ -611,7 +622,7 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     assert.equal(snapshot?.liveWorkers.length, 2)
     const notRead = 'TITLES NOT READ, so missing or old: Infra Keeper ("orca orchestration inbox failed: Could not reach Build Box")'
     assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
-    assert.deepEqual(running().slice(3, 6), [docs, '- Infra Keeper 1: "Worker lim001 · Cache warmup" (no title, at rest)', notRead])
+    assert.deepEqual(running().slice(3, 7), [docs, '- Infra Keeper 1: "Worker lim001 · Cache warmup" (no title, item 66 "Warm the build cache", at rest)', byServer, notRead])
     assert.equal(w.logs.filter((l) => l.startsWith('could not read what the workers work on: Infra Keeper')).length, 1)
     // The next read of the workers has it; then the other list fails, and keeps its title.
     await w.request('panel.seen', { visible: false })
@@ -637,9 +648,14 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     clock = NOW + 30 * 60_000
     await main.runDuePass()
     assert.equal(calls.filter((a) => a[1] === 'work').length, 6)
-    assert.ok(running()[0].startsWith('RUNNING: 2 live: 2 workers, 0 bot chats'))
-    assert.ok(running().some((l) => l.startsWith('- Infra Keeper 1: "Item 66: warm the build cache" (')))
-    assert.ok(running().some((l) => l.startsWith('TITLES NOT READ') && l.includes('Docs Bot (') && l.includes('Infra Keeper (')), running().join('\n'))
+    // What its workers do is not known now either: none of them counts until it answers again.
+    assert.ok(running()[0].startsWith(`RUNNING: 0 live. NOT COMPLETE: no worker on ${BOX} counts`), running()[0])
+    off = false
+    down = []
+    clock = NOW + 31 * 60_000
+    await main.runDuePass()
+    assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
+    assert.equal(running().filter((l) => l.startsWith('- ')).length, 2)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

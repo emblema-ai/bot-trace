@@ -42,7 +42,7 @@ import {
   type UrlOpener
 } from './cli'
 import { metricsReader } from './metrics-reader'
-import { THIS_ORCA, buildModel, inferLocalMac, type HostData, type LiveWorkspace, type Model, type WorkLists } from './model'
+import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type HostData, type LiveWorkspace, type Model, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
 import { ownFolder, writeNow } from './now-file'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
@@ -303,7 +303,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     return hosts
   }
 
-  /** For the bots with a live worker only. An Orca that did not answer in this pass is not asked, as
+  /** For the bots with a live worker only, or maybe one. An Orca that did not answer in this pass is not asked, as
    * the pass would wait for it again. What fails is logged when it changes; the text says it. */
   async function readWorkLists(run: Runner, from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number): Promise<void> {
     const macs = new Map(from.botHomes.map((b) => [b.name, b.mac]))
@@ -312,7 +312,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (i < 0) return 'the Orca it lives on is not known'
       return data[i].readAt?.workers === at ? reading[i] : (data[i].errors[0] ?? 'its workers were not read')
     }
-    work = await readWork(run, from.liveWorkers, home, work)
+    // The list of a bot whose items name a worker can say that it is that bot's.
+    work = await readWork(run, [...from.liveWorkers.map((w) => w.bot), ...from.liveUnknown.flatMap((w) => w.maybe)], home, work)
     const failed = [...work].flatMap(([bot, { error: why }]) => (why === null ? [] : [`${bot}: ${why}`])).join('; ')
     if (failed && failed !== workErrors) orca.log(`could not read what the workers work on: ${failed}`)
     workErrors = failed
@@ -347,8 +348,14 @@ export default function activate(orca: OrcaWorkerApi): void {
       error = failed.flatMap((d) => d.errors.slice(0, 1).map((e) => `${d.mac}: ${e}`)).join(' · ')
       return
     }
-    model = buildModel(data, at, await liveWorkspaces())
-    if (plan.directory) await readWorkLists(counted, model, reading, data, at)
+    const spaces = await liveWorkspaces()
+    model = buildModel(data, at, spaces, work)
+    if (plan.directory) {
+      await readWorkLists(counted, model, reading, data, at)
+      // Those lists are Orca's own word on which bot a worker is of: they seldom say anything new.
+      const says = (w: { dispatch: string }) => listedBot(work, w.dispatch)
+      if (model.liveWorkers.some((w) => (says(w) ?? w.bot) !== w.bot) || model.liveUnknown.some((w) => says(w) !== null)) model = buildModel(data, at, spaces, work)
+    }
     snapshot = toSnapshot(model, at, work)
     error = null
     const signature = JSON.stringify({ ...snapshot, generatedAt: 0 })
@@ -493,19 +500,19 @@ export default function activate(orca: OrcaWorkerApi): void {
   /**
    * Open item: it hands Orca's
    * orca://bot/<bot-id>?botItem=<n> link to macOS `open`; Orca's window then shows the item in its
-   * bot's Home tab, on whichever Orca the bot lives, and changes no data. Only an item in Needs
-   * you now opens, or one that is open in the metrics.
+   * bot's Home tab, on whichever Orca the bot lives, and changes no data. Only an item that is
+   * open now opens, or was when the metrics were read.
    */
   async function openItem(key: unknown): Promise<ItemOpenAnswer> {
     const k = typeof key === 'string' ? key : ''
     const refuse = (error: string): ItemOpenAnswer => ({ ok: false, key: k, error })
-    const waiting = () => model?.items.find((i) => i.key === k)
-    let item = waiting() ?? (await metrics.find(k))
+    const known = () => model?.openItems.find((i) => i.key === k)
+    let item: Pick<WorkItem, 'bot' | 'botId' | 'mac' | 'number'> | null = known() ?? (await metrics.find(k))
     if (!item) {
       await firstRead()
-      item = waiting() ?? null
+      item = known() ?? null
     }
-    if (!item) return refuse(`${k ? `Item ${k}` : 'That item'} is not in Needs you now.`)
+    if (!item) return refuse(`${k ? `Item ${k}` : 'That item'} is not open now.`)
     if (!item.botId) return refuse(`Bot Trace does not know the id of ${item.bot} on ${item.mac}.`)
     try {
       stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1

@@ -4,6 +4,7 @@ import {
   HOUR,
   WINDOWS,
   type BotLink,
+  type Doing,
   type LiveWorker,
   type Model,
   type NeedsYouItem,
@@ -13,6 +14,7 @@ import {
   type TraceState,
   type TraceSummary,
   type Window,
+  type WorkItem,
   type WorkLists
 } from './model'
 import { plural } from './parts'
@@ -31,7 +33,7 @@ export type Work = {
   pr: { number: number; state: string | null; url: string | null } | null
 }
 /** `work` is null when the list of work was not read, or does not have the worker. */
-export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'doing'> & { work: Work | null }
+export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'dispatch' | 'doing' | 'since' | 'items'> & { work: Work | null }
 
 export type Snapshot = {
   generatedAt: number
@@ -43,7 +45,12 @@ export type Snapshot = {
   /** Every bot, with the Orca it lives on. */
   botHomes: Model['botHomes']
   liveWorkers: LiveRow[]
-  liveUnknown: Model['liveUnknown']
+  /** One entry for each live worker whose bot is not known. */
+  liveUnknown: { mac: string; doing: Doing }[]
+  /** How many workers of a bot ran on an Orca that cannot be read now. */
+  notReached: { mac: string; bot: string | null; workers: number }[]
+  noWorker: Model['noWorker']
+  workerUnseen: Model['workerUnseen']
   /** The bots whose list of work was asked for: why it could not be read, and how many workers it
    * calls working that have no open session. */
   workLists: { bot: string; error: string | null; notOpen: number }[]
@@ -63,7 +70,7 @@ export type Filters = { mac: string; bot: string; window: Window }
 export const ALL = 'all'
 export const MAX_EVENTS = 400
 /** Bump when the snapshot's shape changes: a stored snapshot of another version is not read. */
-export const SNAPSHOT_VERSION = 3
+export const SNAPSHOT_VERSION = 4
 
 type Raw = Record<string, unknown>
 
@@ -74,19 +81,28 @@ function workOf(row: Raw, followUp: boolean): Work | null {
 }
 
 /** Each live worker with its row in its bot's list of work, or the row of the one it goes on from. */
-function withWork(live: readonly LiveWorker[], lists: WorkLists): Pick<Snapshot, 'liveWorkers' | 'workLists'> {
-  const open = new Set(live.map((w) => w.dispatch))
+function withWork({ liveWorkers, notReached }: Model, lists: WorkLists): Pick<Snapshot, 'liveWorkers' | 'workLists'> {
+  const accounted = new Set([...liveWorkers, ...notReached].map((w) => w.dispatch))
   return {
-    liveWorkers: live.map(({ dispatch, session, earlier, ...w }) => {
+    liveWorkers: liveWorkers.map(({ session, earlier, ...w }) => {
       const rows = new Map((lists.get(w.bot)?.rows ?? []).map((row) => [row.dispatchId, row]))
-      const own = rows.get(dispatch)
+      const own = rows.get(w.dispatch)
       const before = earlier.map((d) => rows.get(d)).find((row) => row !== undefined)
       // The list knows an agent at rest too, but only for a worker on the bot's own Orca.
       const doing = w.doing ?? (own?.idle === true ? 'resting' : null)
       return { ...w, doing, work: own ? workOf(own, false) : before ? workOf(before, true) : null }
     }),
-    workLists: [...lists].map(([bot, { rows, error }]) => ({ bot, error, notOpen: rows.filter((r) => r.state === 'working' && !open.has(String(r.dispatchId))).length }))
+    workLists: [...lists].map(([bot, { rows, error }]) => ({ bot, error, notOpen: rows.filter((r) => r.state === 'working' && !accounted.has(String(r.dispatchId))).length }))
   }
+}
+
+function countAway(away: Model['notReached']): Snapshot['notReached'] {
+  const by = new Map<string, Snapshot['notReached'][number]>()
+  for (const { mac, bot } of away) {
+    const row = by.get(`${mac}\n${bot}`) ?? { mac, bot, workers: 0 }
+    by.set(`${mac}\n${bot}`, { ...row, workers: row.workers + 1 })
+  }
+  return [...by.values()]
 }
 
 /** `work`: what the bots' lists of work say, for the live workers. */
@@ -115,8 +131,11 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
     stuck: model.stuck.filter((s) => s.live || (s.traceId !== null && ids.has(s.traceId))),
     items: model.items.map((item) => ({ ...item, traceIds: item.traceIds.filter((id) => ids.has(id)) })),
     botHomes: model.botHomes,
-    ...withWork(model.liveWorkers, work),
-    liveUnknown: model.liveUnknown,
+    ...withWork(model, work),
+    liveUnknown: model.liveUnknown.map(({ mac, doing }) => ({ mac, doing })),
+    notReached: countAway(model.notReached),
+    noWorker: model.noWorker,
+    workerUnseen: model.workerUnseen,
     ownChats: model.ownChats,
     otherChats: model.otherChats,
     workingBots: model.workingBots,
@@ -143,7 +162,21 @@ const readTimes = (v: unknown): ReadTimes => {
 }
 const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
 const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
-const DOING: readonly LiveWorker['doing'][] = ['working', 'command', 'answer', 'resting']
+const DOING: readonly Doing[] = ['working', 'command', 'answer', 'resting']
+const doingOf = (v: unknown): Doing => DOING.find((d) => d === v) ?? null
+const workItems = (v: unknown): WorkItem[] =>
+  rows(v)
+    .filter((i) => typeof i.number === 'number' && typeof i.bot === 'string')
+    .map((i) => ({
+      key: text(i.key, `${text(i.mac)}:${i.number}`),
+      mac: text(i.mac),
+      bot: i.bot as string,
+      botId: typeof i.botId === 'string' && BOT_ID.test(i.botId) ? i.botId : null,
+      number: i.number as number,
+      title: text(i.title, `Item ${i.number}`),
+      status: text(i.status),
+      changedAt: num(i.changedAt)
+    }))
 const STUCK_KINDS: readonly StuckItem['kind'][] = ['permission', 'usage-limit', 'stopped', 'error', 'mail', 'blocked']
 
 /**
@@ -233,8 +266,11 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       .map((b) => ({ name: b.name as string, mac: text(b.mac), id: typeof b.id === 'string' && BOT_ID.test(b.id) ? b.id : null })),
     liveWorkers: rows(raw.liveWorkers)
       .filter((w) => typeof w.bot === 'string')
-      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), doing: DOING.find((d) => d === w.doing) ?? null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
-    liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), workers: num(u.workers) })),
+      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), dispatch: text(w.dispatch), doing: doingOf(w.doing), since: numOrNull(w.since), items: Array.isArray(w.items) ? workItems(w.items) : null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
+    liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), doing: doingOf(u.doing) })),
+    notReached: rows(raw.notReached).map((u) => ({ mac: text(u.mac), bot: textOrNull(u.bot), workers: num(u.workers) })),
+    noWorker: workItems(raw.noWorker),
+    workerUnseen: rows(raw.workerUnseen).flatMap((i) => workItems([i]).map((item) => ({ ...item, on: textOrNull(i.on) }))),
     workLists: rows(raw.workLists).map((l) => ({ bot: text(l.bot), error: textOrNull(l.error), notOpen: num(l.notOpen) })),
     // 0.14.0 and older did not store them.
     ownChats: rows(raw.ownChats)
@@ -252,6 +288,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         mac: h.mac as string,
         local: h.local === true,
         ok: h.ok !== false,
+        reached: h.reached !== false,
         messages: num(h.messages),
         errors: texts(h.errors),
         fetchedAt: num(h.fetchedAt),

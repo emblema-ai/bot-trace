@@ -122,12 +122,12 @@ const messages: Row[] = [
   msg('msg_q2', '2026-12-12T17:36:39Z', 'status', 'run:run_docs', 'dispatch:ctx_qst001', 'Re: Question', { run_id: 'run_docs', thread_id: 'msg_q1' })
 ]
 
-const worker = (dispatchId: string, terminal: string, path: string, state: string, liveness: string): Row => ({
-  dispatchId,
-  taskId: `task_${dispatchId.slice(4)}`,
+const worker = (id: string, run: string, path: string, state: string, liveness: string): Row => ({
+  dispatchId: `ctx_${id}`,
+  run: `run_${run}`,
   state,
   liveness,
-  terminal,
+  terminal: `structworker_${id}`,
   host: 'local',
   workspace: `sample-app::${path}`
 })
@@ -142,11 +142,11 @@ export const sample: { messages: Row[]; runs: Row[]; workers: Row[]; worktrees: 
     { id: 'run_docs', objective: 'Docs bot: search' }
   ],
   workers: [
-    worker('ctx_rel001', 'structworker_rel001', '/w/release-v2-4', 'succeeded', 'exited'),
-    worker('ctx_rel002', 'structworker_rel002', '/w/release-v2-4', 'succeeded', 'exited'),
-    worker('ctx_perm01', 'structworker_perm01', '/w/flaky-login', 'stopped', 'exited'),
-    worker('ctx_lim001', 'structworker_lim001', '/w/cache-warmup', 'ready', 'live'),
-    worker('ctx_qst001', 'structworker_qst001', '/w/docs-search', 'ready', 'live')
+    worker('rel001', 'release', '/w/release-v2-4', 'succeeded', 'exited'),
+    worker('rel002', 'release', '/w/release-v2-4', 'succeeded', 'exited'),
+    worker('perm01', 'tests', '/w/flaky-login', 'stopped', 'exited'),
+    worker('lim001', 'infra', '/w/cache-warmup', 'ready', 'live'),
+    worker('qst001', 'docs', '/w/docs-search', 'ready', 'live')
   ],
   worktrees: [
     ...SERVER_BOTS.map(home),
@@ -157,15 +157,17 @@ export const sample: { messages: Row[]; runs: Row[]; workers: Row[]; worktrees: 
   ]
 }
 
-/** What `worker-list --full --terminal-state` prints of a worker with an open session: the usage
- * limit stopped one, the other waits for a command it started. */
-const session = (id: string, stage: Row): Row => ({
-  dispatchId: `ctx_${id}`,
-  workerState: 'ready',
-  agentTerminalHandle: `structworker_${id}`,
-  projection: { workspace: { id: 'sample-app::/w/' + (id === 'lim001' ? 'cache-warmup' : 'docs-search') }, host: { kind: 'local', id: 'local' }, stage: { worker: 'ready', ...stage }, liveness: { verdict: 'live' }, outcome: 'in_progress' }
-})
-export const sessions: Row[] = [session('lim001', { activity: 'idle' }), session('qst001', { activity: 'done', backgroundWait: { since: 1, commands: 1 } })]
+/** What the workers with an open session do: the usage limit stopped one, the other waits for a command it started. */
+const STAGE: Record<string, Row> = { ctx_lim001: { activity: 'idle' }, ctx_qst001: { activity: 'done', backgroundWait: { since: 1, commands: 1 } } }
+/** The same workers as `worker-list --full` prints them, and the ones with an open session. */
+export const workerRows: Row[] = sample.workers.map(({ dispatchId, run, state, liveness, terminal, workspace }) => ({
+  dispatchId,
+  runId: run,
+  workerState: state,
+  agentTerminalHandle: terminal,
+  projection: { workspace: { id: workspace }, host: { kind: 'local', id: 'local' }, stage: { worker: state, ...STAGE[String(dispatchId)] }, liveness: { verdict: liveness }, outcome: state === 'ready' ? 'in_progress' : state }
+}))
+export const sessions: Row[] = workerRows.filter((w) => w.workerState === 'ready')
 
 /** `orca bot work list` of the bots with those workers. */
 export const workLists: Record<string, Row[]> = {
@@ -188,16 +190,30 @@ function item(bot: string, number: number, title: string, since: string, ask: st
   return {
     number,
     title,
-    status: 'needs-you',
+    status: 'needs_you',
     owner: { name: bot },
     bot,
     question: { gist: ask, text },
     chat: { id: chatId, kind: chatTitle === 'Home' ? 'home' : 'chat', title: chatTitle },
     createdAt: at(since) - 3_600_000,
     updatedAt: at(since),
-    lastActivityAt: at(since)
+    lastActivityAt: at(since),
+    links: []
   }
 }
+
+/** Build Box's open items that need nobody, as `orca bot item list` prints them beside those in Needs you. */
+const open = (bot: string, number: number, title: string, status: string, since: string, workers: string[] = []): Row => ({
+  number, title, status, owner: { name: bot }, bot, createdAt: at(since) - 3_600_000, updatedAt: at(since), lastActivityAt: at(since),
+  links: workers.map((ref) => ({ kind: 'dispatch', ref, latest: null, state: 'working', host: null, startedAt: at(since) - 3_600_000 }))
+})
+export const openItems: Row[] = [
+  open('Infra Keeper', 66, 'Warm the build cache', 'in_progress', '2026-12-10T19:40:00Z', ['ctx_lim001']),
+  open('Docs Bot', 63, 'Search in the docs', 'in_progress', '2026-12-12T17:36:00Z', ['ctx_qst001']),
+  open('Docs Bot', 64, 'Say how the search counts', 'waiting', '2026-12-12T17:30:00Z', ['ctx_qst001']),
+  open('Release Desk', 45, 'Write down how a release goes', 'in_progress', '2026-12-12T16:00:00Z'),
+  open('Test Bench', 58, 'Test on a slow network', 'planned', '2026-12-11T10:00:00Z')
+]
 
 /** Build Box's items in Needs you, each tagged with the bot it was read for. */
 export const serverItems: Row[] = [

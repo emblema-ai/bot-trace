@@ -1,14 +1,17 @@
 // The bot graph: bots (and You) as nodes, handoffs and questions between two of them as a line. Pure:
 // it builds the graph from a snapshot, lays it out and writes it as an SVG string, so
 // `orca plugin test` covers all of it and the panel only puts the string on the page.
-import { HOUR, WINDOWS, type BotLink, type NeedsYouItem, type StuckItem } from './model'
+import { HOUR, WINDOWS, type BotLink, type Doing, type NeedsYouItem, type OwnChat, type StuckItem, type WorkItem } from './model'
 import { esc, plural, span } from './parts'
-import { ALL, filterItems, filterStuck, type Filters, type Snapshot } from './snapshot'
+import { ALL, filterItems, filterStuck, type Filters, type LiveRow, type Snapshot } from './snapshot'
 
 /** The node that stands for the user. Not a bot name: bot names never start with `@`. */
 export const YOU = '@you'
 /** Orcas with a colour of their own in the graph (`mac-0` ...); any further one is grey. */
-export const HOST_COLORS = 4
+export const HOST_COLORS = 6
+
+/** One thing that is live: a mark under its bot, and a row in the list of what is live. */
+export type LiveMark = { kind: 'chat'; label: string; chat: OwnChat } | { kind: 'worker'; label: string; worker: LiveRow }
 
 export type GraphNode = {
   id: string
@@ -20,7 +23,7 @@ export type GraphNode = {
   /** Stuck workers of this bot. */
   stuck: number
   /** What of this bot is live, a mark each: its own chats at work, then its workers. */
-  live: { kind: 'chat' | 'worker'; label: string }[]
+  live: LiveMark[]
   /** Has items in Needs you while neither a worker nor a chat of it runs: it waits for the user. */
   idle: boolean
   /** Handoffs and questions in and out in the period. */
@@ -61,6 +64,10 @@ export type Graph = {
   links: BotLink[]
   items: NeedsYouItem[]
   stuck: StuckItem[]
+  /** The items in progress of the bots on the graph that no open worker is linked to, and those whose
+   * worker cannot be seen. */
+  noWorker: WorkItem[]
+  workerUnseen: Snapshot['workerUnseen']
   /** The time it was built for: the levels and ages count from here. */
   now: number
 }
@@ -113,6 +120,8 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   }
   for (const i of items) ids.add(i.bot)
   for (const s of stuck) if (s.bot && (f.bot === ALL || s.bot === f.bot)) ids.add(s.bot)
+  // One whose home is not known, as nothing names it but its worker.
+  if (f.bot === ALL && f.mac === ALL) for (const w of snap.liveWorkers) ids.add(w.bot)
 
   const edges = new Map<string, GraphEdge>()
   const traffic = new Map<string, number>()
@@ -141,7 +150,7 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
 
   // An Orca that was not fully read may hide a chat at work: its bots are never called idle.
   const unread = new Set(snap.hosts.filter((h) => !h.ok).map((h) => h.mac))
-  const running = new Set([...snap.workingBots, ...[...snap.ownChats, ...snap.liveWorkers].map((l) => l.bot)])
+  const running = new Set([...snap.workingBots, ...[...snap.ownChats, ...snap.liveWorkers, ...snap.notReached].map((l) => l.bot)])
   const nodes: GraphNode[] = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => ({
     id,
     label: id,
@@ -150,15 +159,48 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
     needsYou: waiting.get(id)?.length ?? 0,
     stuck: stuck.filter((s) => s.bot === id).length,
     live: [
-      ...snap.ownChats.filter((c) => c.bot === id).map((c) => ({ kind: 'chat' as const, label: chatName(c.title) })),
-      ...snap.liveWorkers.filter((w) => w.bot === id).map((w) => ({ kind: 'worker' as const, label: w.label }))
+      ...snap.ownChats.filter((c) => c.bot === id).map((chat) => ({ kind: 'chat' as const, label: chatName(chat.title), chat })),
+      ...snap.liveWorkers
+        .filter((w) => w.bot === id)
+        .sort(compareRunning)
+        .map((worker) => ({ kind: 'worker' as const, label: worker.label, worker }))
     ],
     idle: waiting.has(id) && !running.has(id) && !unread.has(home.get(id) ?? ''),
     traffic: traffic.get(id) ?? 0,
     outside: !onMac(id)
   }))
   nodes.unshift({ id: YOU, label: 'You', kind: 'you', mac: null, needsYou: items.length, stuck: 0, live: [], idle: false, traffic: 0, outside: false })
-  return { nodes, edges: [...edges.values()], links, items, stuck, now }
+  return { nodes, edges: [...edges.values()], links, items, stuck, noWorker: snap.noWorker.filter((i) => ids.has(i.bot)), workerUnseen: snap.workerUnseen.filter((i) => ids.has(i.bot)), now }
+}
+
+/** Those at work first, those whose session is only open last; then the one that began last. */
+const BY_DOING: readonly Doing[] = ['working', 'command', 'answer', null, 'resting']
+export const compareRunning = (a: LiveRow, b: LiveRow): number => BY_DOING.indexOf(a.doing) - BY_DOING.indexOf(b.doing) || (b.work?.startedAt ?? 0) - (a.work?.startedAt ?? 0)
+/** What a worker does now, in words. */
+export const DOING: Record<NonNullable<Doing>, string> = { working: 'working', command: 'waits for its own command', answer: 'waits for an answer', resting: 'at rest' }
+
+/**
+ * An Orca that is read, with how many of the bots on the graph live on it and how many live workers run
+ * on it, and what each does. `workers` is null while it cannot be read. `index`: its place in the colours.
+ */
+export type Device = { mac: string; index: number; bots: number; workers: { all: number; unknownBot: number; doing: Doing[] } | null }
+
+/**
+ * Every Orca that is read, also one without a worker: that one is free. A worker is of the Orca it runs
+ * on, so its bot can live on another one, and one whose bot is not known loads its Orca too. The server
+ * that is picked leaves the workers as they are, as an Orca that only looked free would mislead; a bot
+ * that is picked leaves its own workers.
+ */
+export function devicesOf(snap: Snapshot, g: Graph, bot: string = ALL): Device[] {
+  const { macs } = graphMarks(g)
+  const mine = snap.liveWorkers.filter((w) => bot === ALL || w.bot === bot)
+  const unknown = bot === ALL ? snap.liveUnknown : []
+  const names = [...new Set([...snap.macs, ...[...mine, ...unknown].map((w) => w.mac)])]
+  return names.map((mac) => {
+    const here = [...mine, ...unknown].filter((w) => w.mac === mac).map((w) => w.doing)
+    const reached = snap.hosts.find((h) => h.mac === mac)?.reached ?? true
+    return { mac, index: snap.macs.includes(mac) ? snap.macs.indexOf(mac) : HOST_COLORS, bots: macs.get(mac) ?? 0, workers: reached ? { all: here.length, unknownBot: unknown.filter((w) => w.mac === mac).length, doing: here } : null }
+  })
 }
 
 /**
@@ -168,7 +210,7 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
  */
 export type Marks = { needsYou: number; idle: string[]; stuck: string[]; live: { name: string; workers: number; chats: number }[]; macs: Map<string, number> }
 
-const liveOf = (n: GraphNode, kind: GraphNode['live'][number]['kind']) => n.live.filter((l) => l.kind === kind).length
+const liveOf = (n: GraphNode, kind: LiveMark['kind']) => n.live.filter((l) => l.kind === kind).length
 
 /** What is live, in one number and its two parts: the panel and the text for a bot both say this. */
 export function liveCount(live: Marks['live']): { all: number; workers: number; chats: number } {
@@ -253,7 +295,8 @@ export function arrowhead(x: number, y: number, ux: number, uy: number, size: nu
   return `M${n1(x)},${n1(y)} L${n1(back.x - uy * half)},${n1(back.y + ux * half)} L${n1(back.x + uy * half)},${n1(back.y - ux * half)} z`
 }
 
-export type Selection = { kind: 'node' | 'edge'; id: string } | null
+/** `live`: the list of everything that is live, which picks nothing on the graph. */
+export type Selection = { kind: 'node' | 'edge' | 'live'; id: string } | null
 
 /** "2 handoffs, 1 question", and how many of the questions have no answer. */
 export function wayCounts(w: Way): string {
@@ -381,7 +424,7 @@ export const MAX_DOTS = 5
 function shownLive(n: GraphNode, most: number): GraphNode['live'] {
   const shown = n.live.slice(0, most)
   const worker = n.live.find((l) => l.kind === 'worker')
-  if (worker && most > 1 && shown.every((l) => l.kind === 'chat')) shown.splice(most - 1, 1, worker)
+  if (worker && most > 1 && !shown.some((l) => l.kind === 'worker')) shown.splice(most - 1, 1, worker)
   return shown
 }
 

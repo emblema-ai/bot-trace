@@ -60,11 +60,11 @@ test('a worker that runs for days counts although the worker list no longer has 
     dispatchId: id, workerState, agentTerminalHandle: `term_${id}`, ...chat,
     projection: { workspace: { id: `app::/w/${id}` }, host: { kind: 'local', id: 'local' }, ...(stage ? { stage } : {}), liveness: { verdict } }
   })
-  const listed = [{ dispatchId: 'new', state: 'ready', liveness: 'live', terminal: 'term_new', workspace: 'app::/w/new', host: 'local' }]
+  // Orca started a chat for this one; the next one's work went to a chat that was there.
+  const newest = full('new', 'ready', { activity: 'working' }, 'live', { runId: 'run_new', resource: { endpointId: 'e1', endpointIncarnation: 'structured:sess-new' } })
   const lists: Record<string, unknown[]> = {
     active: [
-      // Orca started a chat for this one; the next one's work went to a chat that was there.
-      full('new', 'ready', { activity: 'working' }, 'live', { resource: { endpointId: 'e1', endpointIncarnation: 'structured:sess-new' } }),
+      newest,
       full('old', 'ready', { activity: 'done', backgroundWait: { since: 1, commands: 1 } }, 'live', { agentTerminalHandle: 'orca_session_id:sess-old', resource: { endpointIncarnation: 'other:x' } })
     ],
     // An ended worker, a closed session, and rows with parts missing: none of them is live.
@@ -73,7 +73,8 @@ test('a worker that runs for days counts although the worker list no longer has 
   let down = false
   const run: Runner = async (args) => {
     if (args[1] !== 'worker-list') return ok({ messages: [], runs: [], worktrees: [], bots: [] })
-    if (!args.includes('--terminal-state')) return ok({ workers: listed })
+    // The newest ones, and one that this Orca's run has on a paired server: that row knows little.
+    if (!args.includes('--terminal-state')) return ok({ workers: [newest, { dispatchId: 'away', runId: 'run_away', workerState: 'ready', server: { environmentId: 'env-box', name: 'The box', asOf: 1 } }] })
     if (down) throw new Error('no answer in time')
     return ok({ workers: lists[args[args.indexOf('--terminal-state') + 1]] })
   }
@@ -81,16 +82,71 @@ test('a worker that runs for days counts although the worker list no longer has 
   const read = () => collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'all', directory: true, items: true })
   const { workers, errors } = await read()
   assert.deepEqual(errors, [])
-  assert.deepEqual(workers.map((w) => [w.dispatchId, w.liveness, w.activity]), [['new', 'live', 'working'], ['old', 'live', 'command'], ['rest', 'live', null]])
+  assert.deepEqual(workers.map((w) => [w.dispatchId, w.liveness, w.activity]), [['new', 'live', 'working'], ['away', null, null], ['old', 'live', 'command'], ['rest', 'live', null]])
   // Each says which chat it is; one in a plain terminal has none.
-  assert.deepEqual(workers.map((w) => w.session), ['sess-new', 'sess-old', null])
-  assert.deepEqual(workers[1], { dispatchId: 'old', state: 'ready', liveness: 'live', terminal: 'orca_session_id:sess-old', workspace: 'app::/w/old', host: 'local', session: 'sess-old', activity: 'command' })
+  assert.deepEqual(workers.map((w) => w.session), ['sess-new', null, 'sess-old', null])
+  assert.deepEqual(workers[2], { dispatchId: 'old', state: 'ready', liveness: 'live', terminal: 'orca_session_id:sess-old', workspace: 'app::/w/old', host: 'local', server: null, run: null, session: 'sess-old', activity: 'command' })
+  assert.deepEqual(workers[1], { dispatchId: 'away', state: 'ready', liveness: null, terminal: null, workspace: null, host: 'The box', server: 'env-box', run: 'run_away', session: null, activity: null })
+  assert.equal(workers[0].run, 'run_new')
   // The list alone fails: what was held stays, and the Orca is not called fully read.
   down = true
   const later = await read()
-  assert.equal(later.workers.length, 3)
+  assert.equal(later.workers.length, 4)
   assert.equal(later.errors.length, 1)
   assert.match(later.errors[0], /no answer in time/)
+})
+
+test('a list of workers of several pages is read to its end, and so are the items', async () => {
+  const cursors: string[] = []
+  const run: Runner = async (args) => {
+    const cursor = args.includes('--cursor') ? args[args.indexOf('--cursor') + 1] : null
+    if (cursor) cursors.push(`${args[1]}${args.includes('--full') ? ' full' : ''} ${args.includes('--terminal-state') ? args[args.indexOf('--terminal-state') + 1] : 'all'} ${cursor}`)
+    const page = cursor === null ? 1 : Number(cursor.slice(1))
+    if (args[0] === 'bot' && args[1] === 'list') return ok({ bots: [{ id: 'b', name: 'Docs Bot' }] })
+    if (args[1] === 'item') return ok({ items: [{ number: page, status: 'in_progress', title: 'x', links: [] }], nextCursor: page < 2 ? 'c2' : null })
+    if (args[1] !== 'worker-list') return ok({ messages: [], runs: [], worktrees: [] })
+    // The full list has its cursor in `page`. A worker that runs for days is on the last one.
+    const next = page < 3 ? `c${page + 1}` : null
+    const id = `${args.includes('--terminal-state') ? 'open' : 'all'}${page}`
+    const full = (dispatchId: string) => ({ dispatchId, runId: `run_${dispatchId}`, workerState: 'ready', projection: { liveness: { verdict: 'live' }, stage: { activity: 'working' } } })
+    if (!args.includes('--full')) return ok({ workers: [{ dispatchId: id, state: 'ready', liveness: 'live' }, ...(page === 3 ? [{ dispatchId: 'open2', state: 'ready', liveness: 'live' }] : [])], nextCursor: next })
+    return ok({ workers: [full(id)], page: { limit: 100, nextCursor: next } })
+  }
+  const { workers, items, errors } = await collectHost(run, { mac: 'Laptop', environment: null }, 1, new Map(), { inbox: 'all', directory: true, items: true })
+  assert.deepEqual(errors, [])
+  assert.deepEqual(workers.map((w) => w.dispatchId), ['all1', 'all2', 'all3', 'open2', 'open1', 'open3'])
+  // Only the newest come from the full list; one with an open session has its full row all the same.
+  assert.deepEqual(workers.map((w) => w.run ?? null), ['run_all1', null, null, 'run_open2', 'run_open1', 'run_open3'])
+  assert.equal(workers[3].activity, 'working')
+  assert.deepEqual(items.map((i) => i.number), [1, 2])
+  assert.deepEqual(cursors.sort(), ['item all c2', 'worker-list all c2', 'worker-list all c3', 'worker-list full active c2', 'worker-list full active c3', 'worker-list full retained c2', 'worker-list full retained c3'])
+})
+
+test('an Orca whose workers cannot be read is not reached, until they are read again; its directory is read as soon as it answers', async () => {
+  let down = new Set<string>()
+  const calls: string[] = []
+  const run: Runner = async (args) => {
+    const command = args.slice(0, 2).join(' ')
+    calls.push(command)
+    if (down.has(command)) throw new Error('no answer in time')
+    return ok({ messages: [], runs: [], workers: [], worktrees: [], bots: [] })
+  }
+  const cache: HostCache = new Map()
+  const pass = async (directory: boolean, ...broken: string[]) => {
+    down = new Set(broken)
+    calls.length = 0
+    const { unreached } = await collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'newest', directory, items: false })
+    return [unreached, calls.filter((c) => c === 'orchestration worker-list').length]
+  }
+  assert.deepEqual(await pass(true), [false, 3])
+  // Mail alone says nothing about the workers.
+  assert.deepEqual(await pass(false, 'orchestration inbox'), [false, 0])
+  assert.deepEqual(await pass(true, 'orchestration worker-list'), [true, 3])
+  // The next pass tries again, but not while the Orca does not answer at all.
+  assert.deepEqual(await pass(false, 'worktree ps', 'orchestration worker-list'), [true, 0])
+  assert.deepEqual(await pass(false), [false, 3])
+  assert.deepEqual(await pass(false), [false, 0])
+  assert.deepEqual(await pass(false, 'worktree ps'), [true, 0])
 })
 
 test('every pass reads what the chats do now, and says when; a read that fails keeps the last answer with its time', async () => {
@@ -120,7 +176,7 @@ test('every pass reads what the chats do now, and says when; a read that fails k
 
 test('the work of each bot with a live worker is read once, on its own Orca, a few at a time; one that fails hides no other', async () => {
   const bots = Array.from({ length: 11 }, (_, i) => `Bot ${i}`)
-  const live = [...bots, ...bots, 'Nowhere'].map((bot) => ({ bot }))
+  const live = [...bots, ...bots, 'Nowhere']
   const box = { mac: 'Build Box', environment: 'env-box' }
   const laptop = { mac: 'Laptop', environment: null }
   const calls: string[] = []

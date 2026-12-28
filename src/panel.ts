@@ -221,9 +221,10 @@ async function loadDetail(id: string): Promise<void> {
   render()
 }
 
-/** Open item: the worker checks the item is still in Needs you and opens Orca's link to it. */
-const openItem = (key: string) =>
-  open(key, async () => {
+/** Open item: the worker checks that the item is still open and opens Orca's link to it. `row` names the
+ * button, where several open the same item. */
+const openItem = ({ key = '', row = key }: DOMStringMap) =>
+  open(row, async () => {
     const result = await orca.plugin.request('item.open', { key }, { timeoutMs: 30_000 })
     return result.ok ? { state: 'opened', bot: result.bot, number: result.number } : { state: 'failed', error: result.error }
   })
@@ -371,6 +372,24 @@ function showPair(id: string): void {
   root.querySelector('.pick')?.scrollIntoView({ block: 'nearest' })
 }
 
+const listsLive = () => ui.selection?.kind === 'live'
+/** What stays when the bots on the graph change: the list of what is live, which follows them. */
+const keptSelection = () => (listsLive() ? ui.selection : null)
+
+/** The badge opens the list of what is live, and it or Close shuts it. The badge has the focus then. */
+function toggleLive(): void {
+  const open = !listsLive()
+  update({ selection: open ? { kind: 'live', id: '' } : null })
+  if (open) reveal(root.querySelector('.pick'), 'nearest')
+  else root.querySelector<HTMLElement>('.marks [data-action="live"]')?.focus({ preventScroll: true })
+}
+
+/** Scrolls there, at once for who does not want things to move. */
+function reveal(el: Element | null | undefined, block: ScrollLogicalPosition): void {
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  el?.scrollIntoView({ block, behavior: calm ? 'auto' : 'smooth' })
+}
+
 function showTab(tab: UiState['tab']): void {
   update({ tab, trace: null })
   if (tab === 'metrics') void loadMetrics()
@@ -390,8 +409,7 @@ function toggleFold(key: string): void {
 function jump(name: string): void {
   const find = () => root.querySelector(`[data-section="${CSS.escape(name)}"]`)
   if (!find()) update({ selection: null })
-  const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  find()?.scrollIntoView({ block: 'start', behavior: calm ? 'auto' : 'smooth' })
+  reveal(find(), 'start')
 }
 
 root.addEventListener('click', (event) => {
@@ -402,7 +420,7 @@ root.addEventListener('click', (event) => {
   if (!el || el.tagName === 'INPUT') return
   const data = (el as HTMLElement | SVGElement).dataset
   if (data.action === 'refresh') void (onMetrics() ? loadMetrics(true) : loadList(true))
-  else if (data.action === 'open-item') void openItem(data.key ?? '')
+  else if (data.action === 'open-item') void openItem(data)
   else if (data.action === 'open-chat') void openChat(data)
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
@@ -414,6 +432,7 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'analyze-show-bot') void showAnalyzedBot()
   else if (data.action === 'back') update({ trace: null })
   else if (data.action === 'clear-selection') update({ selection: null })
+  else if (data.action === 'live') toggleLive()
   else if (data.action === 'earlier') {
     earlier += PAGE
     render()
@@ -423,7 +442,7 @@ root.addEventListener('click', (event) => {
   else if (data.edge !== undefined) select('edge', data.edge)
   else if (data.pair !== undefined) showPair(data.pair)
   else if (data.trace !== undefined) openTrace(data.trace)
-  else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: null })
+  else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: keptSelection() })
 })
 
 const botUnder = (target: EventTarget | null) => (target as Element | null)?.closest<SVGElement>('[data-node]')?.dataset.node ?? null
@@ -473,7 +492,7 @@ root.addEventListener('change', (event) => {
   if (el.dataset.field === 'analyze-workspace') return setAnalyze({ workspace: el.value })
   if (el.dataset.field === 'analyze-show') return setAnalyze({ show: (el as HTMLInputElement).checked })
   const filter = el.dataset.filter
-  if (filter === 'mac' || filter === 'bot') update({ [filter]: el.value, selection: null })
+  if (filter === 'mac' || filter === 'bot') update({ [filter]: el.value, selection: keptSelection() })
   else if (filter === 'window') update({ window: el.value === '7d' ? '7d' : '24h' })
   else if (filter === 'layout' && isLayout(el.value)) update({ layout: el.value })
 })

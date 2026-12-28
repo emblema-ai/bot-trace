@@ -35,13 +35,16 @@ export type HostData = {
   fetchedAt: number
   /** When what it holds was read. Left out: all of it at `fetchedAt`. */
   readAt?: ReadTimes
+  /** The last try to read its workers or their chats failed: which of them are live is not known now. */
+  unreached?: boolean
   messages: Obj[]
   runs: Obj[]
-  /** On those with an open session: `session`, the chat it is, and `activity`, what it does now. */
+  /** `run`: the run it belongs to. `session`: the chat it is. `activity`: what it does now. A row with
+   * `server` is a worker on a paired server, which `host` names: it knows nothing of the session. */
   workers: Obj[]
   worktrees: Obj[]
   bots: Obj[]
-  /** Items in Needs you, from `orca bot item list --status needs-you` for each bot. */
+  /** The open items of each bot, from `orca bot item list`, with the workers linked to each. */
   items: Obj[]
   errors: string[]
 }
@@ -148,6 +151,22 @@ export type NeedsYouItem = {
   traceIds: string[]
 }
 
+/** An open item, as the row of a worker that works for it names it. */
+export type WorkItem = {
+  /** `<mac>:<number>` */
+  key: string
+  /** The Orca its bot lives on. */
+  mac: string
+  bot: string
+  /** For Orca's link to it, as in NeedsYouItem. */
+  botId: string | null
+  number: number
+  title: string
+  /** `in_progress`, `needs_you`, `waiting` or `planned`. */
+  status: string
+  changedAt: number
+}
+
 export type TraceSummary = {
   id: string
   label: string
@@ -187,17 +206,27 @@ export type TraceDetail = TraceSummary & {
   runs: { mac: string; id: string; objective: string }[]
 }
 
+/** What a worker does now. `command`: it waits for a command it started. `answer`: for someone's
+ * answer. Null: not known. */
+export type Doing = 'working' | 'command' | 'answer' | 'resting' | null
+
 /** A worker whose session is still open, whether it works or not. */
 export type LiveWorker = {
+  /** The bot that started it. */
   bot: string
+  /** The Orca it runs on, which can be another one than its bot's. */
   mac: string
   label: string
   state: string
   dispatch: string
   /** The chat it is, by the id the workspaces list it with. Null: not known. */
   session: string | null
-  /** `command`: it waits for a command it started. `answer`: for someone's answer. Null: not known. */
-  doing: 'working' | 'command' | 'answer' | 'resting' | null
+  doing: Doing
+  /** Since when it does that. Null: not known. */
+  since: number | null
+  /** The open items it is linked to: those in progress first, then the newest change. Which of them it
+   * works on this minute, Orca does not say. Null: none is known, but the items were not all read. */
+  items: WorkItem[] | null
   /** The dispatches that ran in its session or workspace before it, newest first. */
   earlier: string[]
 }
@@ -213,7 +242,7 @@ export type OwnChat = {
 }
 
 /** What `orca bot work list` printed for each bot with a live worker; `error`: why its last read
- * failed, and the rows are the ones from before. */
+ * failed, and the rows are the ones from before. It is Orca's own word on which bot a worker is of. */
 export type WorkLists = Map<string, { rows: Obj[]; error: string | null }>
 
 export type Model = {
@@ -225,8 +254,18 @@ export type Model = {
   /** Bots on each Orca, from `orca bot list`. */
   botHomes: { name: string; mac: string; id: string | null }[]
   liveWorkers: LiveWorker[]
-  /** How many more workers are live on an Orca, of a bot that is not known: they count nowhere. */
-  liveUnknown: { mac: string; workers: number }[]
+  /** The workers that are live too, of a bot that is not known: they are in no bot's number. `maybe`: the
+   * bots whose items name it. */
+  liveUnknown: { mac: string; doing: Doing; dispatch: string; maybe: string[] }[]
+  /** Workers that ran when last heard of, on an Orca that cannot be read now (`mac`): not counted. */
+  notReached: { mac: string; bot: string | null; dispatch: string }[]
+  /** Items in progress without an open worker, the newest change first. */
+  noWorker: WorkItem[]
+  /** Items in progress whose worker cannot be seen. `on`: the Orca it runs on, which is not read now;
+   * null: it began after the workers were read. */
+  workerUnseen: (WorkItem & { on: string | null })[]
+  /** Every open item, whatever its status. */
+  openItems: WorkItem[]
   /** The bots' own chats at work: with the live workers they are what is live. The longest first. */
   ownChats: OwnChat[]
   /** By bot, how many chats work in a workspace of it that are neither its own nor a live worker. */
@@ -239,8 +278,8 @@ export type Model = {
   counts: Record<Window, Record<string, Record<string, number>>>
   macs: string[]
   bots: string[]
-  /** `local`: the Orca that runs Bot Trace. */
-  hosts: { mac: string; local: boolean; ok: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes }[]
+  /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
+  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -477,6 +516,9 @@ type Workspace = { name: string; bot: string | null; path: string; botHome: bool
 type Session = { bot: string | null; workspace: string; state: string | null }
 type Worker = { dispatchId: string; workspace: Workspace | null; state: string | null; terminal: string | null }
 
+/** The Orca a row of a workspace or worker list is on, when it is the one that printed the list. */
+const isHere = (hostId: string | null) => hostId === null || hostId === 'local' || hostId.startsWith('ssh:')
+
 class Directory {
   readonly sessions = new Map<string, Session>()
   readonly workspaces = new Map<string, Workspace>()
@@ -515,8 +557,7 @@ class Directory {
         const dispatchId = str(w.dispatchId)
         if (!dispatchId) continue
         const wsPath = str(w.workspace)?.split('::').pop() ?? null
-        const workerHost = str(w.host)
-        const wsMac = !workerHost || workerHost === 'local' ? host.mac : workerHost
+        const wsMac = isHere(str(w.host)) ? host.mac : String(w.host)
         const ws = wsPath
           ? (this.workspaces.get(`${wsMac}:${wsPath}`) ?? { name: wsPath.split('/').pop() || wsPath, bot: null, path: wsPath, botHome: false })
           : null
@@ -962,13 +1003,12 @@ export const CHAT_ID = /^(chat:)?[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/
 export const BOT_ID = /^[A-Za-z0-9_-]{1,128}$/
 const QUESTION_MAX = 2000
 
-/** The id of `name` among an Orca's own bots (this Orca's list also shows its servers', with `server`). */
+/** The bot `name` among an Orca's own (this Orca's list also shows its servers', with `server`). */
+const ownBot = (host: HostData, name: string) => host.bots.find((bot) => bot.name === name && !(host.local && bot.server && typeof bot.server === 'object'))
+const botIsOn = (host: HostData, name: string): boolean => ownBot(host, name) !== undefined
 function botIdOf(host: HostData, name: string): string | null {
-  for (const bot of host.bots) {
-    if (bot.name !== name || (host.local && bot.server && typeof bot.server === 'object')) continue
-    return typeof bot.id === 'string' && BOT_ID.test(bot.id) ? bot.id : null
-  }
-  return null
+  const id = ownBot(host, name)?.id
+  return typeof id === 'string' && BOT_ID.test(id) ? id : null
 }
 
 /** Each bot with the Orca it lives on and its id there; the id is null when Orca lists no such bot. */
@@ -977,22 +1017,26 @@ function homesOf(hosts: HostData[], macs: ReadonlyMap<string, string>): Model['b
   return [...macs].map(([name, mac]) => ({ name, mac, id: idOf(name, mac) })).sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** Needs you items as `orca bot item list` prints them, keyed `<mac>:<number>`. */
+/** An item's status as `orca bot item list` prints it: `needs_you`, `in_progress`, `waiting`, `planned`. */
+export const statusOf = (raw: Obj): string => (str(raw.status) ?? '').replace(/-/g, '_')
+const changedAt = (raw: Obj): number => Number(raw.lastActivityAt) || Number(raw.updatedAt) || Number(raw.createdAt) || 0
+const ownerOf = (raw: Obj): string => str(obj(raw.owner).name) ?? str(raw.bot) ?? '?'
 
+/** The items in Needs you, keyed `<mac>:<number>`. */
 export function normalizeItems(hosts: HostData[]): NeedsYouItem[] {
   const items: NeedsYouItem[] = []
   const seen = new Set<string>()
   for (const host of hosts)
     for (const raw of host.items) {
       const number = Number(raw.number)
-      if (!Number.isFinite(number) || number <= 0) continue
+      if (!Number.isFinite(number) || number <= 0 || statusOf(raw) !== 'needs_you') continue
       const key = `${host.mac}:${number}`
       if (seen.has(key)) continue
       seen.add(key)
       const question = obj(raw.question)
       const chat = obj(raw.chat)
       const chatId = str(chat.id)
-      const bot = str(obj(raw.owner).name) ?? str(raw.bot) ?? '?'
+      const bot = ownerOf(raw)
       const item: NeedsYouItem = {
         key,
         mac: host.mac,
@@ -1004,7 +1048,7 @@ export function normalizeItems(hosts: HostData[]): NeedsYouItem[] {
         chat: chatId && CHAT_ID.test(chatId) ? { id: chatId, title: str(chat.title) } : null,
         here: host.local,
         botId: botIdOf(host, bot),
-        since: Number(raw.lastActivityAt) || Number(raw.updatedAt) || Number(raw.createdAt) || 0,
+        since: changedAt(raw),
         snoozedUntil: Number(raw.snoozedUntil) || null,
         traceIds: []
       }
@@ -1080,7 +1124,8 @@ function readMail(hosts: HostData[]): { dir: Directory; all: Msg[]; msgs: Msg[] 
   return { dir, all, msgs: dedupe(all, dir) }
 }
 
-export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveWorkspace[] = []): Model {
+/** `work`: the bots' lists of work as last read, for which bot each worker is of. */
+export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveWorkspace[] = [], work: WorkLists = new Map()): Model {
   const counts: Model['counts'] = { '24h': { all: {} }, '7d': { all: {} } }
   const bump = (bucket: Record<string, number>, type: string) => {
     bucket[type] = (bucket[type] ?? 0) + 1
@@ -1232,12 +1277,14 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       live: true
     })
   }
-  const live = liveWorkersOf(hosts, dir)
-  const chats = chatsAtWork(hosts, now, live.liveWorkers)
-  for (const { bot, mac } of [...items, ...chats.ownChats]) {
+  const { sessions, ...live } = liveWorkersOf(hosts, dir, work)
+  const chats = chatsAtWork(hosts, now, sessions)
+  for (const { bot, mac } of [...items, ...live.openItems, ...chats.ownChats]) {
     botNames.add(bot)
     if (!botMac.has(bot)) botMac.set(bot, mac)
   }
+  // The Orca a worker runs on does not say where its bot lives.
+  for (const { bot } of live.liveWorkers) botNames.add(bot)
   traces.sort(compareTraces)
   stuck.sort((a, b) => a.since - b.since)
   links.sort((a, b) => a.at - b.at)
@@ -1261,6 +1308,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       messages: h.messages.length,
       errors: h.errors,
       fetchedAt: h.fetchedAt,
+      reached: !h.unreached,
       readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt, chats: h.fetchedAt }
     }))
   }
@@ -1347,58 +1395,214 @@ function stuckSpells(trace: Msg[], dir: Directory): StuckSpell[] {
 }
 
 /** Orca's words for what an agent does, as its own list of work reads them. */
-function doingOf(activity: string | null): LiveWorker['doing'] {
+function doingOf(activity: string | null): Doing {
   if (activity === 'working' || activity === 'command') return activity
   if (activity === 'done' || activity === 'idle' || activity === 'monitoring') return 'resting'
   return activity === 'blocked' || activity === 'waiting' || activity === 'permission' ? 'answer' : null
 }
 
+/** The order of the items in a worker's row. */
+const ITEM_ORDER = ['in_progress', 'needs_you', 'waiting', 'planned']
+const itemRank = (i: WorkItem) => (ITEM_ORDER.includes(i.status) ? ITEM_ORDER.indexOf(i.status) : ITEM_ORDER.length)
+export const compareWorkItems = (a: WorkItem, b: WorkItem): number => itemRank(a) - itemRank(b) || b.changedAt - a.changedAt || a.number - b.number
+
+/** A worker linked to an item. `newest`: its latest follow-up, or itself. `host`: what the item's Orca
+ * calls the paired server it runs on. */
+type WorkerLink = { item: WorkItem; viewer: HostData; ref: string; newest: string; working: boolean; host: string | null; environment: string | null; startedAt: number }
+
+/** Every open item once, and the workers linked to them. */
+function openWork(hosts: HostData[]): { items: WorkItem[]; links: WorkerLink[] } {
+  const items = new Map<string, WorkItem>()
+  const links: WorkerLink[] = []
+  for (const viewer of hosts)
+    for (const raw of viewer.items) {
+      const number = Number(raw.number)
+      const key = `${viewer.mac}:${number}`
+      if (!Number.isFinite(number) || number <= 0 || items.has(key)) continue
+      const bot = ownerOf(raw)
+      const item: WorkItem = { key, mac: viewer.mac, bot, botId: botIdOf(viewer, bot), number, title: clip(str(raw.title) ?? `Item ${number}`, 160), status: statusOf(raw), changedAt: changedAt(raw) }
+      items.set(key, item)
+      for (const l of Array.isArray(raw.links) ? (raw.links as Obj[]) : []) {
+        const ref = str(l.ref)
+        if (str(l.kind) !== 'dispatch' || !ref) continue
+        links.push({ item, viewer, ref, newest: str(l.latest) ?? ref, working: str(l.state) === 'working', host: str(l.host), environment: str(l.hostEnvironmentId), startedAt: Number(l.startedAt) || 0 })
+      }
+    }
+  return { items: [...items.values()], links }
+}
+
+/** The one bot whose list of work has this worker. Null: none has it, or several do. */
+export function listedBot(work: WorkLists, dispatch: string): string | null {
+  const bots = [...work].filter(([, { rows }]) => rows.some((r) => r.dispatchId === dispatch)).map(([bot]) => bot)
+  return bots.length === 1 ? bots[0] : null
+}
+
+const byKey = <T>(rows: readonly T[], keys: (row: T) => readonly string[]): Map<string, T[]> => {
+  const out = new Map<string, T[]>()
+  for (const row of rows) for (const key of new Set(keys(row))) out.set(key, [...(out.get(key) ?? []), row])
+  return out
+}
+/** What all of them are, when they are all the same. */
+const agreed = (all: Iterable<string | null>): string | null => {
+  const some = new Set([...all].filter((x): x is string => x !== null))
+  return some.size === 1 ? [...some][0] : null
+}
+
+type Live = Pick<Model, 'liveWorkers' | 'liveUnknown' | 'notReached' | 'noWorker' | 'workerUnseen' | 'openItems'> & {
+  /** The bot of each open worker by the chat it is, also of those that cannot be read now. */
+  sessions: Map<string, string | null>
+}
+
 /**
- * Workers whose session is still open, by the bot they work for. A follow-up on another Orca has no
- * mail and no bot of its own: it works for the bot of the workers that ran in the same session or
- * workspace before it, when they all had the same one. A session counts once, for its newest work.
+ * The workers whose session is still open, each once by its dispatch id, and a session once, for its
+ * newest work. The Orca a worker runs on says that it is live. Which bot started it, another Orca may
+ * know: it is the bot whose list of work has it, or else the one that coordinates the run it belongs
+ * to, or the bot of its mail or its workspace, or the one whose items are linked to it. A follow-up that
+ * none of them knows works for the bot of the workers that ran in the same session or workspace before
+ * it, when they all had the same one.
  */
-function liveWorkersOf(hosts: HostData[], dir: Directory): Pick<Model, 'liveWorkers' | 'liveUnknown'> {
-  const out = new Map<string, LiveWorker>()
-  const unknown = new Map<string, Set<string>>()
-  const sessions = new Set<string>()
+function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live {
+  const { items, links } = openWork(hosts)
+  const linksOf = byKey(links, (l) => [l.ref, l.newest])
+  const rows = hosts.flatMap((host) => host.workers.map((w) => ({ host, w, id: str(w.dispatchId), remote: str(w.server) !== null })))
+  const isOpen = (w: Obj) => !ENDED.test(str(w.state) ?? '?')
+  const macOf = ({ host, w }: (typeof rows)[number]) => (isHere(str(w.host)) ? host.mac : String(w.host))
+
+  const listed = byKey([...work].flatMap(([bot, list]) => list.rows.map((r) => ({ bot, id: String(r.dispatchId) }))), (r) => [r.id])
+  /** By dispatch, the bot that coordinates its run, as far as the mail of any Orca tells. */
+  const ran = new Map<string, string>()
+  for (const { host, w, id } of rows) {
+    const bot = id && str(w.run) && !ran.has(id) ? dir.lane(`run:${str(w.run)}`, host.mac).bot : null
+    if (id && bot) ran.set(id, bot)
+  }
+  const known = (id: string) => agreed((listed.get(id) ?? []).map((r) => r.bot)) ?? ran.get(id) ?? null
+  /** `ids`: the worker and the ones it is a follow-up of, by the links; `earlier`: those before it. */
+  const botOf = (ids: readonly string[], earlier: readonly string[], mac: string): string | null => {
+    const ways = [known, (id: string) => dir.lane(`dispatch:${id}`, mac).bot, (id: string) => agreed((linksOf.get(id) ?? []).map((l) => l.item.bot))]
+    const first = (all: readonly (() => string | null)[]) => all.reduce<string | null>((bot, find) => bot ?? find(), null)
+    return first(ways.flatMap((way) => ids.map((id) => () => way(id)))) ?? agreed(earlier.map((id) => first(ways.map((way) => () => way(id)))))
+  }
+  const withRefs = (id: string) => [...new Set([id, ...(linksOf.get(id) ?? []).filter((l) => l.newest === id).map((l) => l.ref)])]
+
+  const itemsRead = (host: HostData) => (host.readAt ? host.readAt.items !== null : true)
+  const itemsKnown = (bot: string) => {
+    const home = hosts.find((h) => botIsOn(h, bot))
+    return home ? itemsRead(home) : hosts.every(itemsRead)
+  }
+  const itemsOf = (ids: readonly string[]) => [...new Set(ids.flatMap((id) => linksOf.get(id) ?? []).map((l) => l.item))].sort(compareWorkItems)
+
+  const liveWorkers: LiveWorker[] = []
+  const liveUnknown: Model['liveUnknown'] = []
+  const sessions = new Map<string, string | null>()
+  const notReached = new Map<string, Model['notReached'][number]>()
+  /** The items with an open worker, and the dispatches known to run or to have run on an Orca read now. */
+  const busy = new Set<WorkItem>()
+  const seen = new Set<string>()
+  const counted = new Set<string>()
+  const endedElsewhere = new Set(rows.filter((r) => r.remote && !r.host.unreached && !isOpen(r.w)).map((r) => r.id))
   for (const host of hosts) {
-    const placesOf = (w: Obj) => [str(w.terminal), str(w.workspace)].filter((p): p is string => p !== null)
-    const served = new Map<string, string[]>()
-    for (const w of host.workers) for (const p of placesOf(w)) served.set(p, [...(served.get(p) ?? []), String(w.dispatchId)])
-    for (const w of host.workers) {
-      const dispatchId = str(w.dispatchId)
-      const state = str(w.state) ?? '?'
-      if (!dispatchId || out.has(dispatchId) || ENDED.test(state)) continue
-      if (str(w.liveness) !== 'live') continue
+    const own = rows.filter((r) => r.host === host && !r.remote)
+    const inTerminal = byKey(own, (r) => (str(r.w.terminal) === null ? [] : [String(r.w.terminal)]))
+    const inPlace = byKey(own, (r) => (str(r.w.workspace) === null ? [] : [String(r.w.workspace)]))
+    const chats = new Map(host.worktrees.flatMap((w) => (Array.isArray(w.agents) ? (w.agents as Obj[]) : [])).map((a) => [str(a.orcaSessionId), a]))
+    for (const row of own) {
+      const { w, id } = row
+      if (id === null || seen.has(id)) continue
+      seen.add(id)
+      if (!isOpen(w) || str(w.liveness) !== 'live') continue
       const session = str(w.session)
-      if (session !== null && sessions.has(session)) continue
-      if (session !== null) sessions.add(session)
-      const lane = dir.lane(`dispatch:${dispatchId}`, host.mac)
-      const earlier = [...new Set(placesOf(w).flatMap((p) => served.get(p) ?? []))].filter((d) => d !== dispatchId)
-      const before = new Set(earlier.map((d) => dir.lane(`dispatch:${d}`, host.mac).bot).filter((b): b is string => b !== null))
-      const bot = lane.bot ?? (before.size === 1 ? [...before][0] : null)
-      const workerHost = str(w.host)
-      const mac = !workerHost || workerHost === 'local' ? host.mac : workerHost
-      if (bot) out.set(dispatchId, { bot, mac, label: lane.label, state, dispatch: dispatchId, session, doing: doingOf(str(w.activity)), earlier })
-      else unknown.set(mac, (unknown.get(mac) ?? new Set()).add(dispatchId))
+      const terminal = str(w.terminal)
+      // A session, or a terminal, that got a new worker is only that one.
+      const places = [session && `chat ${session}`, terminal && `terminal ${host.mac} ${terminal}`].filter((p): p is string => !!p)
+      if (places.some((p) => counted.has(p))) continue
+      for (const p of places) counted.add(p)
+      const before = (of: Map<string, typeof own>, place: string | null) => (place === null ? [] : (of.get(place) ?? []).map((r) => r.id).filter((d): d is string => d !== null && d !== id))
+      const sameTerminal = before(inTerminal, terminal)
+      const earlier = [...new Set([...sameTerminal, ...before(inPlace, str(w.workspace))])]
+      const ids = withRefs(id)
+      const bot = botOf(ids, earlier, host.mac)
+      if (session !== null) sessions.set(session, bot)
+      if (host.unreached) {
+        if (!endedElsewhere.has(id)) notReached.set(id, { mac: macOf(row), bot, dispatch: id })
+        continue
+      }
+      const direct = itemsOf([id])
+      const linked = direct.length > 0 ? direct : itemsOf(sameTerminal)
+      for (const item of linked) busy.add(item)
+      // The list of workers is read less often than the chats, which say it too.
+      const chat = session === null ? undefined : chats.get(session)
+      const [listDoing, chatDoing] = [doingOf(str(w.activity)), doingOf(str(chat?.state))]
+      const doing = chatDoing === null || (listDoing === 'command' && chatDoing === 'resting') ? listDoing : chatDoing
+      const mac = macOf(row)
+      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))] })
+      else
+        liveWorkers.push({
+          bot, mac, label: dir.lane(`dispatch:${id}`, host.mac).label, state: str(w.state) ?? '?', dispatch: id, session, doing,
+          since: chatDoing === null ? null : Number(chat?.stateStartedAt) || null,
+          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier
+        })
     }
   }
-  return { liveWorkers: [...out.values()], liveUnknown: [...unknown].map(([mac, ids]) => ({ mac, workers: ids.size })) }
+
+  // An Orca has its own names for its paired servers: the workers both list tell which one it means.
+  const names = new Map<string, Map<string, number>>()
+  const runsOn = new Map(rows.filter((r) => !r.remote && r.id !== null).map((r) => [r.id as string, r.host.mac]))
+  const elsewhere = [
+    ...links.map((l) => ({ viewer: l.viewer, id: l.newest, name: l.host, environment: l.environment, open: l.working, bot: l.item.bot })),
+    ...rows.filter((r) => r.remote && r.id !== null).map((r) => ({ viewer: r.host, id: r.id as string, name: str(r.w.host), environment: str(r.w.server), open: isOpen(r.w), bot: null })),
+    ...[...work].flatMap(([bot, list]) => {
+      const viewer = hosts.find((h) => botIsOn(h, bot))
+      return viewer ? list.rows.map((r) => ({ viewer, id: String(r.dispatchId), name: str(r.server), environment: null, open: str(r.state) === 'working', bot })) : []
+    })
+  ]
+  for (const { viewer, id, name } of elsewhere) {
+    const mac = runsOn.get(id)
+    if (name === null || mac === undefined || mac === viewer.mac) continue
+    const votes = names.get(`${viewer.mac}\n${name}`) ?? new Map<string, number>()
+    names.set(`${viewer.mac}\n${name}`, votes.set(mac, (votes.get(mac) ?? 0) + 1))
+  }
+  /** The Orca that `viewer` calls `name`, as the panel names it; its own name for one that is not read. */
+  const orcaOf = (viewer: HostData, name: string | null, environment: string | null): string => {
+    if (name === null) return viewer.mac
+    const votes = [...(names.get(`${viewer.mac}\n${name}`) ?? [])].sort((a, b) => b[1] - a[1])
+    const byId = viewer.local && environment !== null ? hosts.find((h) => h.ids?.includes(environment)) : undefined
+    return votes[0]?.[0] ?? byId?.mac ?? hosts.find((h) => h !== viewer && h.mac === name)?.mac ?? name
+  }
+  const reached = new Set(hosts.filter((h) => !h.unreached).map((h) => h.mac))
+  for (const e of elsewhere) {
+    if (!e.open || seen.has(e.id) || notReached.has(e.id)) continue
+    const mac = orcaOf(e.viewer, e.name, e.environment)
+    if (!reached.has(mac)) notReached.set(e.id, { mac, bot: botOf(withRefs(e.id), [], e.viewer.mac), dispatch: e.id })
+  }
+
+  const noWorker: WorkItem[] = []
+  const workerUnseen: Model['workerUnseen'] = []
+  const readAtOf = (host: HostData | undefined, part: 'items' | 'workers') => (host?.readAt ? (host.readAt[part] ?? 0) : 0)
+  const linksOfItem = byKey(links, (l) => [l.item.key])
+  for (const item of items.filter((i) => i.status === 'in_progress' && !busy.has(i)).sort(compareWorkItems)) {
+    const own = linksOfItem.get(item.key) ?? []
+    const away = own.map((l) => notReached.get(l.newest) ?? notReached.get(l.ref)).find((n) => n !== undefined)
+    // One that began since the workers were read is in no list yet.
+    const isNew = own.some((l) => {
+      const read = readAtOf(hosts.find((h) => h.mac === orcaOf(l.viewer, l.host, l.environment)), 'workers')
+      return l.working && !seen.has(l.newest) && readAtOf(l.viewer, 'items') > read && (l.newest !== l.ref || l.startedAt === 0 || l.startedAt > read)
+    })
+    if (away || isNew) workerUnseen.push({ ...item, on: away?.mac ?? null })
+    else noWorker.push(item)
+  }
+  return { liveWorkers, liveUnknown, notReached: [...notReached.values()], noWorker, workerUnseen, openItems: items, sessions }
 }
 
 /**
  * The chats that work right now, each session once. A worker's chat counts as that worker, wherever it
- * runs. An Orca can list the workspaces of a paired one too: then the list of the Orca the chat is on
+ * runs (`workers`: the bot of each by its session). An Orca can list the workspaces of a paired one too: then the list of the Orca the chat is on
  * decides, and the other one only while that list is not known. A chat that waits for an answer or a
  * permission (`waiting`, `blocked`) does not work, and neither does one that is only open (`done`).
  */
-function chatsAtWork(hosts: HostData[], now: number, workers: readonly LiveWorker[]): Pick<Model, 'ownChats' | 'otherChats' | 'workingBots'> {
-  const isHere = (hostId: string | null) => hostId === null || hostId === 'local' || hostId.startsWith('ssh:')
+function chatsAtWork(hosts: HostData[], now: number, workers: ReadonlyMap<string, string | null>): Pick<Model, 'ownChats' | 'otherChats' | 'workingBots'> {
   const rows = hosts
     .filter((h) => now - (h.readAt ? (h.readAt.chats ?? -Infinity) : h.fetchedAt) <= CHATS_FOR)
     .flatMap((h) => h.worktrees.map((w) => ({ w, here: isHere(str(w.hostId)), mac: isHere(str(w.hostId)) ? h.mac : hostLabel(str(w.hostId), hosts) })))
-  const live = new Set(workers.map((w) => w.session))
   const seen = new Set<string>()
   const working = new Set<string>()
   const own: OwnChat[] = []
@@ -1409,9 +1613,10 @@ function chatsAtWork(hosts: HostData[], now: number, workers: readonly LiveWorke
       const session = str(a.orcaSessionId)
       if (session === null ? !here : seen.has(session)) continue
       if (session !== null) seen.add(session)
-      if (!bot || str(a.state) !== 'working') continue
-      working.add(bot)
-      if (session !== null && live.has(session)) continue
+      if (str(a.state) !== 'working') continue
+      const worksFor = session === null ? undefined : workers.get(session)
+      if (worksFor ?? bot) working.add((worksFor ?? bot) as string)
+      if (worksFor !== undefined || !bot) continue
       const title = str(obj(a.activity).title)
       if (w.botHome === true) own.push({ bot, mac, title: title && clip(title), since: Number(a.stateStartedAt) || null })
       else others.set(bot, (others.get(bot) ?? 0) + 1)

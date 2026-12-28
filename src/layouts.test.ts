@@ -1,6 +1,6 @@
 // What holds for every layout of the Graph tab, however it looks.
 import { assert, test } from 'orca/testing'
-import { CROWD_NOW as NOW, crowd } from '../test/crowd'
+import { CROWD_NOW as NOW, crowd, liveRow } from '../test/crowd'
 import { buildGraph, graphMarks, liveCount, type Graph } from './graph'
 import { LAYOUTS, drawLayout, isLayout, type LayoutInput, type LayoutName } from './layouts'
 import { newRing } from './ring'
@@ -69,7 +69,7 @@ test('the live number is the marks that are drawn, in every layout, for every mi
   const base: Snapshot = { ...crowd({ bots: 7, items: 0, pairs: 0 }), stuck: [], liveWorkers: [], ownChats: [] }
   const [a, b] = base.botHomes
   const chat = (home: typeof a) => ({ bot: home.name, mac: home.mac, title: 'Home', since: NOW })
-  const job = (home: typeof a) => ({ bot: home.name, mac: home.mac, label: 'Worker 1', state: 'ready', doing: null, work: null })
+  const job = (home: typeof a) => liveRow(home.name, home.mac)
   const cases: [string, Partial<Snapshot>, [number, number, number]][] = [
     ['nothing', {}, [0, 0, 0]],
     ['one chat and no worker', { ownChats: [chat(a)] }, [1, 0, 0]],

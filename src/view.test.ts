@@ -2,9 +2,9 @@
 // swimlane, and the Stuck and Waiting on you lists. The panel script only puts this on the page.
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
-import { CROWD_NOW, crowd } from '../test/crowd'
+import { CROWD_NOW, crowd, liveRow } from '../test/crowd'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
-import { YOU, buildGraph, edgeId } from './graph'
+import { YOU, buildGraph, devicesOf, edgeId } from './graph'
 import { DEFAULT_LAYOUT, LAYOUTS, type LayoutName } from './layouts'
 import { normalizeItems, type HostData, type StuckItem } from './model'
 import type { ListAnswer } from './protocol'
@@ -105,14 +105,19 @@ test('a picked bot that is idle says so; one with a live worker does not', () =>
   assert.ok(!pick('Docs Bot').includes('class="idle-note"'))
 })
 
-test('the legend is one line above the graph until it is opened', () => {
+test('the legend is two short rows above the graph until it is opened', () => {
   const html = view()
   const line = key(html)
   assert.ok(html.includes('class="bt-graph"'))
   assert.ok(html.indexOf('data-legend') < html.indexOf('class="bt-graph"'), 'the legend comes before the graph')
-  // The line has each Orca's colour with its bots, and a bar of how they are split.
-  assert.match(line, /^<span><i class="key-dot mac-0"><\/i>Laptop <b><u>×<\/u>3<\/b><\/span><span><i class="key-dot mac-1"><\/i>Build Box <b><u>×<\/u>8<\/b><\/span><span class="bar"/)
-  assert.match(line, /aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="mac-0" style="flex-grow:3"><\/i><i class="mac-1" style="flex-grow:8"><\/i><\/span><span class="more">Explain /)
+  // The rows have each Orca's colour with the bots that live on it and the workers that run on it, and
+  // a bar of how each is split. Both of the fixtures' live workers run on Build Box: one Orca has no bar.
+  const row = (name: string) => new RegExp(`<span class="dev-label">${name}</span>(.*?)(?=<span class="dev-label">|<span class="more">)`).exec(line)![1]
+  assert.deepEqual([...row('Bots').matchAll(/<i class="key-dot (mac-\d)"><\/i><span class="dev-name">([^<]*)<\/span><b><u>×<\/u>(\d+)<\/b>/g)].map((m) => m.slice(1)), [['mac-0', 'Laptop', '3'], ['mac-1', 'Build Box', '8']])
+  assert.deepEqual([...row('Workers').matchAll(/<i class="key-dot (mac-\d)"><\/i><span class="dev-name">([^<]*)<\/span><b><u>×<\/u>(\d+)<\/b>/g)].map((m) => m.slice(1)), [['mac-0', 'Laptop', '0'], ['mac-1', 'Build Box', '2']])
+  assert.match(row('Bots'), /<span class="bar"[^>]* role="img" aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="mac-0" style="flex-grow:3"><\/i><i class="mac-1" style="flex-grow:8"><\/i><\/span>/)
+  assert.ok(!row('Workers').includes('class="bar"'))
+  assert.match(line, /<span class="more">Explain /)
   // The graph's marks are on the chips, once each.
   for (const mark of ['key-badge blank', 'key-ring idle', 'key-ring', 'key-live', 'key-live chat']) assert.equal(count(html.slice(0, html.indexOf('data-legend')), `<i class="${mark}"></i>`), 1, mark)
   assert.match(view({ explain: true }), /<details class="legend" data-legend open>/)
@@ -121,18 +126,17 @@ test('the legend is one line above the graph until it is opened', () => {
   assert.match(html, /<svg class="key-line bright"[^>]*>.{0,120}<\/svg><\/dt><dd>Bright: the last one is at most 1 hour old, or a question still has no answer<\/dd>/)
   assert.match(html, /<svg class="key-line medium"[^>]*>.{0,120}<\/svg><\/dt><dd>Medium: the last one is at most 6 hours old<\/dd>/)
   assert.match(html, /<svg class="key-line faint"[^>]*>.{0,120}<\/svg><\/dt><dd>Faint: older than that<\/dd>/)
-  assert.match(html, /teal is Laptop, blue is Build Box/)
+  assert.match(html, /The server a bot lives on: teal is Laptop, blue is Build Box/)
   assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
   assert.match(html, /<span class="key-live"><\/span><\/dt><dd>One dot is one live worker\. Live means its session is open, not that it is busy<\/dd>/)
   assert.match(html, /<span class="key-live chat"><\/span><\/dt><dd>One small ring is one chat of the bot&#39;s own that works right now: its Home chat or another one\. A chat that is only open, or waits for an answer, has none<\/dd>/)
   assert.match(html, /The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work\./)
   for (const state of ['stuck', 'waiting', 'moving', 'done', 'quiet']) assert.ok(html.includes(`<dt><span class="state s-${state}">`), state)
-  // An Orca without bots has no dot in the graph, so none in the key; the others keep their colour.
-  const snap = fixtureList().snapshot!
-  const graph = buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, FIXTURE_NOW)
-  const spare = renderLegend(false, { snap: { ...snap, macs: ['Spare Box', ...snap.macs] }, graph, period: 'the last 24 hours' })
-  assert.ok(!spare.includes('Spare Box'))
-  assert.match(spare, /<i class="key-dot mac-1"><\/i>Laptop/)
+  // An Orca without bots is there too, as its workers count, and the others keep their colour.
+  const snap = { ...fixtureList().snapshot!, macs: ['Spare Box', 'Laptop', BOX] }
+  const spare = renderLegend(false, { devices: devicesOf(snap, buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, FIXTURE_NOW)), width: 400, period: 'the last 24 hours' })
+  assert.equal(count(spare, '<i class="key-dot mac-0"></i><span class="dev-name">Spare Box</span><b><u>×</u>0</b>'), 2)
+  assert.match(spare, /<i class="key-dot mac-1"><\/i><span class="dev-name">Laptop/)
   // Where there is no graph, it explains the states only.
   const ball = view({ tab: 'ball' })
   assert.match(ball, /<summary><span>What the states mean<\/span>/)
@@ -145,12 +149,12 @@ test('the counts over the graph follow the filters; a zero stays, dimmed', () =>
   assert.match(chips(laptop), /^needs you ×0 \| idle ×0 \| stuck ×1 \| live ×1 \| /)
   assert.match(laptop, /<button class="chip m-waiting zero" data-jump="waiting"/)
   assert.match(laptop, /<span class="chip m-idle zero" title="No bot is idle">/)
-  assert.match(words(key(laptop)), /^Laptop ×3Build Box ×1Explain/)
+  assert.equal(words(key(laptop)), 'BotsLaptop×3Build Box×1WorkersLaptop×0Build Box×2Explain')
   // One bot and the one it mailed, both on Build Box: nothing to split, so no bar.
   const desk = view({ bot: 'Support Desk' })
   assert.match(chips(desk), /^needs you ×1 \| idle ×1 \| stuck ×0 \| live ×0 \| /)
   assert.match(desk, /<span class="chip m-idle" title="Idle until you answer: Support Desk">/)
-  assert.match(key(desk), /<span class="zero"><i class="key-dot mac-0"><\/i>Laptop <b><u>×<\/u>0<\/b><\/span>/)
+  assert.match(key(desk), /<span class="dev zero"[^>]*><i class="key-dot mac-0"><\/i><span class="dev-name">Laptop<\/span><b><u>×<\/u>0<\/b><\/span>/)
   assert.ok(!key(desk).includes('class="bar"'))
   // Who has the ball has no marks to explain: it counts the items and workers of its lists.
   const ball = view({ tab: 'ball' })
@@ -163,12 +167,12 @@ test('the live number is the live workers and the chats at work the graph draws,
   // The fixtures have one live worker of Docs Bot and one of Infra Keeper. Seven of one bot and its chat
   // are a ring, four dots and "+3". Support Desk has only a chat.
   const list = fixtureList()
-  const more = (bot: string, mac: string, n: number) => Array.from({ length: n }, (_, i) => ({ bot, mac, label: `Extra ${i}`, state: 'ready', doing: null, work: null }))
+  const more = (bot: string, mac: string, n: number) => Array.from({ length: n }, (_, i) => liveRow(bot, mac, { label: `Extra ${i}` }))
   const snapshot: Snapshot = { ...list.snapshot!, liveWorkers: [...list.snapshot!.liveWorkers, ...more('Docs Bot', BOX, 6), ...more('Design Desk', LOCAL_NAME, 2)], ownChats: ['Docs Bot', 'Support Desk'].map((bot) => ({ bot, mac: BOX, title: 'Home', since: FIXTURE_NOW - 60_000 })) }
   /** The number on the chip, its tooltip, and what the graph has: every ring, every dot and every "+N". */
   const live = (ui: Partial<UiState>) => {
     const html = view(ui, { answer: { ...list, snapshot } })
-    const chip = /<span class="chip m-live( zero)?" title="([^"]*)"><i class="key-live"><\/i><i class="key-live chat"><\/i>live <b><u>×<\/u>(\d+)<\/b><\/span>/.exec(html)!
+    const chip = /<button class="chip m-live( zero)?" data-action="live" aria-expanded="false" title="([^"]*)\. Open the list"><i class="key-live"><\/i><i class="key-live chat"><\/i>live <b><u>×<\/u>(\d+)<\/b><svg/.exec(html)!
     const svg = /<svg[^>]* class="bt-graph[^]*?<\/svg>/.exec(html)![0]
     const rest = [...svg.matchAll(/class="live-more"[^>]*>\+(\d+)</g)].map((m) => Number(m[1]))
     const [rings, dots] = [count(svg, 'class="live-ring"'), count(svg, 'class="live-dot"')]
@@ -253,13 +257,14 @@ test('clicking a bot lists its items, stuck workers, live workers and traces', (
   assert.match(html, /<h3>Waiting on you \(1\)<\/h3>/)
   assert.ok(html.includes('#90</span>'))
   assert.match(html, /<h3>Stuck workers \(1\)<\/h3>/)
-  assert.match(html, /<h3>Live workers \(1\)<\/h3><ul class="list plain"><li>Worker lim001 · Cache warmup<\/li><\/ul>/)
+  assert.match(html, /<h3>Live workers \(1\)<\/h3><ul class="list live-rows"><li class="live-row">[^]*?<span class="live-title">Worker lim001 · Cache warmup<\/span>/)
   // Its own chats have a list only while one works: it says which one and for how long.
   assert.ok(!html.includes('Own chats at work'))
   const list = fixtureList()
   const chats = [{ title: 'Home', since: FIXTURE_NOW - 240_000 }, { title: 'Is <b> bold?', since: null }].map((c) => ({ bot: 'Infra Keeper', mac: BOX, ...c }))
   const busy = view({ selection: { kind: 'node', id: 'Infra Keeper' } }, { answer: { ...list, snapshot: { ...list.snapshot!, ownChats: chats } } })
-  assert.match(busy, /<h3>Own chats at work \(2\)<\/h3><ul class="list plain"><li>Home chat · for 4m<\/li><li>Chat &quot;Is &lt;b&gt; bold\?&quot;<\/li><\/ul><h3>Live workers \(1\)<\/h3>/)
+  const own = /<h3>Own chats at work \(2\)<\/h3>([^]*?)<h3>Live workers \(1\)<\/h3>/.exec(busy)![1]
+  assert.deepEqual([...own.matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1])), ["Home chatworking for 4m · the bot's own chat", "Chat &quot;Is &lt;b&gt; bold?&quot;working · the bot's own chat"])
   assert.match(html, /<h3>Traces in the last 7 days \(\d+\)<\/h3>/)
   assert.match(html, /class="node mac-1 near selected" data-node="Infra Keeper"/)
   // The lists under the graph give way to the selection.
@@ -450,8 +455,8 @@ test('Open item shows that it is opening, then a short line or the error', () =>
   const state = (s: OpenState) => renderItemList(items, FIXTURE_NOW, true, openContext(snap, { [key]: s }))
   assert.match(state({ state: 'opening' }), /data-key="Build Box:41"[^>]* disabled>Opening…<svg/)
   assert.ok(state({ state: 'opened', bot: 'Release Desk', number: 41 }).includes('<span class="meta">Opened item 41 of Release Desk.</span>'))
-  const failed = state({ state: 'failed', error: 'Item <41> is not in Needs you now.' })
-  assert.ok(failed.includes('<span class="chat-error">Could not open the item: Item &lt;41&gt; is not in Needs you now.</span>'))
+  const failed = state({ state: 'failed', error: 'Item <41> is not open now.' })
+  assert.ok(failed.includes('<span class="chat-error">Could not open the item: Item &lt;41&gt; is not open now.</span>'))
   assert.match(failed, /data-key="Build Box:41"[^>]*>Open item<svg/, 'the button stays to try again')
 })
 

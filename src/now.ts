@@ -1,8 +1,8 @@
 // The picture of right now as a text for a bot, which cannot see the panel, and the same uncut as
 // JSON. The worker writes both after every pass (now-file.ts). Every count comes from the functions
 // the panel counts with. Pure.
-import { buildGraph, graphMarks, liveCount, liveWords } from './graph'
-import { CHATS_FOR, STUCK_LABEL, WINDOWS, clip, type LiveWorker, type StuckKind } from './model'
+import { DOING, buildGraph, compareRunning, devicesOf, graphMarks, liveCount, liveWords } from './graph'
+import { CHATS_FOR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
 import { hhmm, plain, plural, span } from './parts'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 
@@ -23,15 +23,33 @@ export type Now = {
   /** The bots' own chats at work one by one, the longest first. `title`: "Home" is its Home chat. */
   ownChats: { bot: string; server: string; title: string | null; since: string | null }[]
   /** The live workers one by one: by bot, the most workers first; those at work first, then the
-   * newest. `title` is null when its bot's list of work was not read or does not have it, and with
-   * `followUp` it is the one of the worker it goes on from. */
-  running: { bot: string; server: string; worker: string; title: string | null; followUp: boolean; doing: LiveWorker['doing']; startedAt: string | null; pr: { number: number; state: string | null; url: string | null } | null }[]
+   * newest. `server`: where it runs, which can be another one than its bot's. `title` is null when its
+   * bot's list of work was not read or does not have it, and with `followUp` it is the one of the worker
+   * it goes on from. `doingSince`: since when it does what `doing` says. `items`: the open items it is
+   * linked to, those in progress first; which of them it works on this minute is not known. Empty: none.
+   * Null: not known, as the items were not read. */
+  running: {
+    bot: string; server: string; worker: string; title: string | null; followUp: boolean; doing: Doing; doingSince: string | null; startedAt: string | null
+    pr: { number: number; state: string | null; url: string | null } | null
+    items: { number: number; title: string; status: string }[] | null
+  }[]
+  /** How many live workers run on each server, whatever server their bot lives on, and what they do:
+   * 0 means that it is free. `waiting`: for a command of their own, or for an answer. `botUnknown`: how
+   * many of them are in no bot's number. Not `reached`: it cannot be read now, so nothing is known. */
+  workersByServer: ({ server: string } & ({ reached: true; workers: number; working: number; waiting: number; atRest: number; stateUnknown: number; botUnknown: number } | { reached: false }))[]
+  /** The items in progress that no open worker is linked to, the newest change first. Their bot may work
+   * on them itself. `chatWorks`: a chat of the bot's own works right now. */
+  inProgressNoWorker: { bot: string; server: string; number: number; title: string; changedAt: string; chatWorks: boolean }[]
+  /** The items in progress whose worker cannot be seen: it runs on the server `workerOn`, which cannot
+   * be read now, or (null) it began after the workers were read. */
+  inProgressWorkerUnseen: { bot: string; server: string; number: number; title: string; changedAt: string; workerOn: string | null }[]
   /** The bots whose list of work could not be read, so their titles are missing or old. */
   titlesNotRead: { bot: string; error: string }[]
-  /** Live workers in no number here, as their bot is not known; what a list of work calls working
-   * while no session of it is open; and chats at work in a workspace of a bot that are neither its own
+  /** Live workers in no bot's number, as their bot is not known; workers that ran when last heard of, on
+   * a server that cannot be read now; what a list of work calls working while no session of it is open;
+   * and chats at work in a workspace of a bot that are neither its own
    * nor one of these workers, as a worker is that started since the workers were read. */
-  notCounted: { botUnknown: { server: string; workers: number }[]; notOpen: { bot: string; workers: number }[]; otherChats: { bot: string; chats: number }[] }
+  notCounted: { botUnknown: { server: string; workers: number }[]; notReached: { server: string; bot: string | null; workers: number }[]; notOpen: { bot: string; workers: number }[]; otherChats: { bot: string; chats: number }[] }
   /** The bots with any chat at work: their own, a worker's or another one in a workspace of theirs. */
   atWork: string[]
   /** `answered`: all that is left of it are handoffs that got a reply, accepted or done. */
@@ -45,14 +63,16 @@ const WEEK: Filters = { ...DAY, window: '7d' }
 
 const iso = (at: number) => new Date(at).toISOString()
 const isoOrNull = (at: number | null) => (at === null ? null : iso(at))
-/** Those at work first, those whose session is only open last. */
-const BY_DOING: readonly LiveWorker['doing'][] = ['working', 'command', 'answer', null, 'resting']
 /** One line of plain text. */
 const say = (text: string) => plain(text).replace(/\s+/g, ' ').trim()
 
 export function nowOf(snap: Snapshot): Now {
   const at = snap.generatedAt
-  const day = graphMarks(buildGraph(snap, DAY, at))
+  const graph = buildGraph(snap, DAY, at)
+  const day = graphMarks(graph)
+  const devices = devicesOf(snap, graph)
+  const chatWorks = new Set(snap.ownChats.map((c) => c.bot))
+  const inProgress = (i: WorkItem) => ({ bot: say(i.bot), server: say(i.mac), number: i.number, title: say(i.title), changedAt: iso(i.changedAt) })
   const week = buildGraph(snap, WEEK, at)
   const live = [...day.live].sort((a, b) => b.workers - a.workers || b.chats - a.chats)
   const isLive = new Set(live.map((b) => b.name))
@@ -87,21 +107,31 @@ export function nowOf(snap: Snapshot): Now {
     running: live.flatMap((b) =>
       snap.liveWorkers
         .filter((w) => w.bot === b.name)
-        .sort((x, y) => BY_DOING.indexOf(x.doing) - BY_DOING.indexOf(y.doing) || (y.work?.startedAt ?? 0) - (x.work?.startedAt ?? 0))
-        .map(({ bot, mac, label, doing, work }) => ({
+        .sort(compareRunning)
+        .map(({ bot, mac, label, doing, since, items, work }) => ({
           bot: say(bot),
           server: say(mac),
           worker: say(label),
           title: work && say(work.title),
           followUp: work?.followUp === true,
           doing,
+          doingSince: isoOrNull(since),
           startedAt: isoOrNull(work?.startedAt ?? null),
-          pr: work?.pr ? { number: work.pr.number, state: work.pr.state && say(work.pr.state), url: work.pr.url && say(work.pr.url) } : null
+          pr: work?.pr ? { number: work.pr.number, state: work.pr.state && say(work.pr.state), url: work.pr.url && say(work.pr.url) } : null,
+          items: items && items.map((i) => ({ number: i.number, title: say(i.title), status: i.status }))
         }))
     ),
+    workersByServer: devices.map(({ mac, workers }) => {
+      if (workers === null) return { server: say(mac), reached: false as const }
+      const n = (...of: Doing[]) => workers.doing.filter((d) => of.includes(d)).length
+      return { server: say(mac), reached: true as const, workers: workers.all, working: n('working'), waiting: n('command', 'answer'), atRest: n('resting'), stateUnknown: n(null), botUnknown: workers.unknownBot }
+    }),
+    inProgressNoWorker: graph.noWorker.map((i) => ({ ...inProgress(i), chatWorks: chatWorks.has(i.bot) })),
+    inProgressWorkerUnseen: graph.workerUnseen.map((i) => ({ ...inProgress(i), workerOn: i.on === null ? null : say(i.on) })),
     titlesNotRead: snap.workLists.flatMap((l) => (l.error === null ? [] : [{ bot: say(l.bot), error: clip(say(l.error), 120) }])),
     notCounted: {
-      botUnknown: snap.liveUnknown.map((u) => ({ server: say(u.mac), workers: u.workers })),
+      botUnknown: devices.flatMap((d) => (d.workers && d.workers.unknownBot > 0 ? [{ server: say(d.mac), workers: d.workers.unknownBot }] : [])),
+      notReached: snap.notReached.map((r) => ({ server: say(r.mac), bot: r.bot === null ? null : say(r.bot), workers: r.workers })),
       notOpen: snap.workLists.filter((l) => l.notOpen > 0).map((l) => ({ bot: say(l.bot), workers: l.notOpen })),
       otherChats: snap.otherChats.map((c) => ({ bot: say(c.bot), chats: c.chats }))
     },
@@ -114,9 +144,7 @@ export function nowOf(snap: Snapshot): Now {
 // ---------------------------------------------------------------------------------------------
 // The text. A language model pays for each word of it, so a list ends after a few rows, and says so.
 
-export const MOST = { items: 12, stuck: 6, stuckLong: 3, chats: 10, workers: 16, ofABot: 5, holders: 8, questions: 4, names: 10 }
-
-const DOING: Record<NonNullable<LiveWorker['doing']>, string> = { working: 'working', command: 'waits for its own command', answer: 'waits for an answer', resting: 'at rest' }
+export const MOST = { items: 12, stuck: 6, stuckLong: 3, chats: 10, workers: 16, ofABot: 5, ofAWorker: 4, inProgress: 6, holders: 8, questions: 4, names: 10 }
 
 /** What it quotes stays between its quotes. */
 const quote = (text: string, max: number) => `"${clip(text, max).replace(/"/g, "'")}"`
@@ -166,6 +194,8 @@ export function nowText(n: Now): string {
 
   /** A server whose chats were not read lately: what they do now is not known, so none of them counts. */
   const chatsLate = n.servers.filter((s) => s.workers !== null && (s.chats === null || made - Date.parse(s.chats) > CHATS_FOR)).map((s) => s.name)
+  /** One that was read before, but cannot be read now. */
+  const away = n.workersByServer.filter((s) => !s.reached && n.servers.some((r) => r.name === s.server && r.workers !== null)).map((s) => s.server)
   const chatWords = (c: Now['ownChats'][number]) => {
     const facts = [c.title === 'Home' ? 'Home chat' : c.title === null ? 'no title' : quote(c.title, 50), ...(c.since === null ? [] : [`for ${span(made - Date.parse(c.since))}`])]
     return `${c.bot} (${facts.join(', ')})`
@@ -173,18 +203,26 @@ export function nowText(n: Now): string {
   const restOfChats = n.ownChats.slice(MOST.chats)
 
   type Running = Now['running'][number]
+  /** The first item by its title, the others by their numbers. */
+  const itemWords = ([first, ...others]: NonNullable<Running['items']>) => {
+    const some = others.slice(0, MOST.ofAWorker - 1).map((i) => i.number)
+    const rest = others.length - some.length
+    return `${others.length > 0 ? 'items' : 'item'} ${first.number} ${quote(first.title, 40)}${some.length > 0 ? `, ${some.join(', ')}` : ''}${rest > 0 ? ` and ${rest} more` : ''}`
+  }
   const workerWords = (w: Running) => {
     // Without a title its label, which has the name of its workspace: that too is chosen by others.
-    const what = w.title === null ? quote(w.worker, 60) : `${w.followUp ? 'follow-up of ' : ''}${quote(w.title, 60)}`
+    // Beside an item, which says more, its own title is shorter.
+    const what = w.title === null ? quote(w.worker, 60) : `${w.followUp ? 'follow-up of ' : ''}${quote(w.title, w.items?.length ? 40 : 60)}`
     const facts = [
       ...(w.title === null ? ['no title'] : []),
+      w.items === null ? 'item not known' : w.items.length === 0 ? 'no item' : itemWords(w.items),
       w.doing === null ? 'state not known' : DOING[w.doing],
       ...(w.startedAt === null ? [] : [`for ${span(made - Date.parse(w.startedAt))}`]),
       ...(w.pr === null ? [] : [`PR ${w.pr.number}${w.pr.state ? ` ${w.pr.state}` : ''}`])
     ]
     return `${what} (${facts.join(', ')})`
   }
-  const inAll = (doing: LiveWorker['doing'], words: string) => {
+  const inAll = (doing: Doing, words: string) => {
     const some = n.running.filter((w) => w.doing === doing).length
     return some > 0 ? [`${some} ${words}`] : []
   }
@@ -202,9 +240,18 @@ export function nowText(n: Now): string {
   }
   const notCounted = [
     ...(n.notCounted.botUnknown.length > 0 ? [`live workers whose bot is not known (${most(n.notCounted.botUnknown.map((u) => `${u.server} ${u.workers}`), 'server')})`] : []),
+    ...(n.notCounted.notReached.length > 0 ? [`workers that ran when last heard of, on a server that cannot be read now (${most(n.notCounted.notReached.map((r) => `${r.bot ?? UNKNOWN} on ${r.server} ${r.workers}`), 'bot')})`] : []),
     ...(n.notCounted.notOpen.length > 0 ? [`work that Orca lists as working, but without an open session (${most(n.notCounted.notOpen.map((o) => `${o.bot} ${o.workers}`), 'bot')})`] : []),
     ...(n.notCounted.otherChats.length > 0 ? [`chats at work in a bot's workspace that are neither its own nor one of these workers, maybe a worker that started since the workers were read (${most(n.notCounted.otherChats.map((c) => `${c.bot} ${c.chats}`), 'bot')})`] : [])
   ]
+
+  const byServer = n.workersByServer.map((s) => {
+    if (!s.reached) return `${s.server} NOT REACHABLE, so not known`
+    const parts = [s.working ? `${s.working} working` : '', s.waiting ? `${s.waiting} waiting` : '', s.atRest ? `${s.atRest} at rest` : '', s.stateUnknown ? `${s.stateUnknown} state not known` : '', s.botUnknown ? `bot unknown: ${s.botUnknown}` : ''].filter(Boolean)
+    return `${s.server} ${s.workers}${parts.length > 0 ? ` (${parts.join(', ')})` : ''}`
+  })
+  const itemLine = (i: Now['inProgressNoWorker'][number] | Now['inProgressWorkerUnseen'][number]) => `${i.bot} on ${i.server}, item ${i.number} ${quote(i.title, 50)}, last changed ${span(made - Date.parse(i.changedAt))} ago`
+  const unseenWhy = (on: string | null) => (on === null ? 'its worker began after the workers were read' : `its worker runs on ${on}, which cannot be read now`)
 
   const answered = n.moving.filter((t) => t.answered)
   const held = new Map<string, Now['moving']>()
@@ -241,7 +288,7 @@ export function nowText(n: Now): string {
     ...rows(stuckNew, MOST.stuck, stuckLine(100), stuckBot),
     ...(stuckLong.length > 0 ? ['For more than a day, maybe leftovers:', ...rows(stuckLong, MOST.stuckLong, stuckLine(60), stuckBot)] : []),
     '',
-    `RUNNING: ${liveWords(n.liveCount)}${missing('workers')}${chatsLate.length > 0 ? `. NOT COMPLETE: no bot chat of ${most(chatsLate, 'server')} counts, as they were not read in the last ${CHATS_FOR / 60_000} minutes` : ''}`,
+    `RUNNING: ${liveWords(n.liveCount)}${missing('workers')}${away.length > 0 ? `. NOT COMPLETE: no worker on ${most(away, 'server')} counts, as it cannot be read now` : ''}${chatsLate.length > 0 ? `. NOT COMPLETE: no bot chat of ${most(chatsLate, 'server')} counts, as they were not read in the last ${CHATS_FOR / 60_000} minutes` : ''}`,
     ...(n.ownChats.length > 0
       ? [
           `Bot chats at work, live only while they work. The time is since that began: ${n.ownChats.slice(0, MOST.chats).map(chatWords).join('; ')}` +
@@ -251,13 +298,18 @@ export function nowText(n: Now): string {
     ...(n.running.length > 0
       ? [
           `Workers, live while their session is open. When they were read: ${[...inAll('working', 'working'), ...inAll('command', 'waiting for their own command'), ...inAll('answer', 'waiting for an answer'), ...inAll('resting', 'at rest'), ...inAll(null, 'state not known')].join(', ')}.`,
-          'The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started.',
+          'The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started; its items are the open ones it is linked to.',
           ...bots,
           ...(restOfRunning.length > 0 ? [`and ${restOfRunning.length} more: ${tally(restOfRunning.map((w) => w.bot), 'bot')}`] : [])
         ]
       : []),
+    ...(byServer.length > 0 ? [`Workers by the server they run on, 0 is a free one: ${byServer.join('; ')}`] : []),
     ...(n.titlesNotRead.length > 0 ? [`TITLES NOT READ, so missing or old: ${most(n.titlesNotRead.map((t) => `${t.bot} (${quote(t.error, 60)})`), 'bot')}`] : []),
     ...(notCounted.length > 0 ? [`Not counted: ${notCounted.join('; ')}`] : []),
+    '',
+    `ITEMS IN PROGRESS WITHOUT AN OPEN WORKER: ${n.inProgressNoWorker.length === 0 ? 'none' : `${n.inProgressNoWorker.length}, the newest change first. Their bot may work on them itself`}${missing('items')}`,
+    ...rows(n.inProgressNoWorker, MOST.inProgress, (i) => `${itemLine(i)}${i.chatWorks ? "; the bot's chat is working" : ''}`, (i) => i.bot),
+    ...(n.inProgressWorkerUnseen.length > 0 ? ['In progress too, but whether their worker still runs is not known:', ...rows(n.inProgressWorkerUnseen, MOST.inProgress, (i) => `${itemLine(i)}; ${unseenWhy(i.workerOn)}`, (i) => i.bot)] : []),
     '',
     `MOVING WORK: ${plural(n.moving.length, 'piece')} with mail in the last 6 hours, not known to be done${missing('mail')}`,
     ...(answered.length > 0 ? [`${answered.length} of them: a handoff that got a reply, which can mean taken or done. By who holds them: ${tally(answered.map((t) => t.holder), 'holder')}`] : []),

@@ -1,12 +1,13 @@
 // The "demo" scenario behind the listing images in media/: the made-up Orcas of test/fixtures,
 // trimmed to nine bots, five items in Needs you, one stuck worker (on its usage limit) and the
-// handoffs and questions between them. Every name, subject and id comes from fixtures/sample.ts.
-import { buildModel, type Model, type TraceDetail } from '../src/model'
+// handoffs and questions between them, with some more workers, two of them on another Orca than their
+// bot, and a third Orca that is free. Everything here is invented.
+import { buildModel, type HostData, type Model, type TraceDetail, type WorkLists } from '../src/model'
 import type { ListAnswer } from '../src/protocol'
 import { toDetail, toSnapshot } from '../src/snapshot'
 import { DEFAULT_UI, type UiState } from '../src/view'
 import { FIXTURE_NOW, localHost, serverHost } from './fixture-model'
-import { localBots, localWorktrees, serverItems } from './fixtures/sample'
+import { LOCAL_NAME, localBots, localWorktrees, openItems, sample, serverItems, workLists } from './fixtures/sample'
 
 export const DEMO_NOW = FIXTURE_NOW
 
@@ -15,21 +16,60 @@ const LOCAL_KEPT = new Set(['Design Desk'])
 /** One item in Needs you for each of five bots. */
 const ITEMS_KEPT = new Set([41, 57, 62, 70, 90])
 
+const ago = (minutes: number) => DEMO_NOW - minutes * 60_000
+type Row = Record<string, unknown>
+type Job = { id: string; bot: string; title: string; place: string; here?: boolean; state: 'working' | 'done'; since: number; started: number; items: Row[] }
+const item = (bot: string, number: number, title: string, changed: number, status = 'in_progress'): Row => ({ number, title, status, owner: { name: bot }, bot, lastActivityAt: ago(changed) })
+/** The workers beside the two of the fixtures. `here`: on the laptop, although their bots live on Build Box. */
+const JOBS: Job[] = [
+  { id: 'doc102', bot: 'Docs Bot', title: 'Take the pictures for the tutorials', place: 'tutorials', here: true, state: 'working', since: 4, started: 21, items: [item('Docs Bot', 65, 'Pictures in all three tutorials', 4), item('Docs Bot', 67, 'A short film for the start page', 95, 'waiting'), item('Docs Bot', 68, 'One size for all pictures', 200, 'planned')] },
+  { id: 'inf102', bot: 'Infra Keeper', title: 'Renew the certificate', place: 'certificates', state: 'working', since: 2, started: 43, items: [item('Infra Keeper', 91, 'The preview server has a new certificate', 2)] },
+  { id: 'map103', bot: 'Roadmap Bot', title: 'Compare the last two surveys', place: 'surveys', state: 'done', since: 18, started: 75, items: [item('Roadmap Bot', 82, 'What the surveys say about dark mode', 18)] },
+  { id: 'dat104', bot: 'Data Loader', title: 'Try the import on a small file', place: 'small-import', here: true, state: 'working', since: 7, started: 9, items: [] }
+]
+const link = (id: string, here = false): Row => ({ kind: 'dispatch', ref: `ctx_${id}`, latest: null, state: 'working', host: here ? LOCAL_NAME : null, startedAt: ago(75) })
+const ITEMS: Row[] = [
+  ...JOBS.flatMap((j) => j.items.map((i) => ({ ...i, links: [link(j.id, j.here)] }))),
+  ...openItems.filter((i) => i.number !== 45 && i.number !== 58),
+  { ...item('Style Guide', 71, 'New heading styles for the docs', 26), links: [] },
+  { ...item('Release Desk', 45, 'Write down how a release goes', 120), links: [] }
+]
+const workersOn = (here: boolean): Row[] =>
+  JOBS.filter((j) => (j.here ?? false) === here).map((j) => ({ dispatchId: `ctx_${j.id}`, run: null, state: 'ready', liveness: 'live', terminal: `structworker_${j.id}`, workspace: `sample-app::/w/${j.place}`, host: 'local', session: `chat-${j.id}`, activity: j.state }))
+const placesOn = (here: boolean): Row[] =>
+  JOBS.filter((j) => (j.here ?? false) === here).map((j) => ({ displayName: j.place, path: `/w/${j.place}`, bot: null, botHome: false, agents: [{ orcaSessionId: `chat-${j.id}`, state: j.state, stateStartedAt: ago(j.since) }] }))
+const WORK: WorkLists = new Map(
+  ['Docs Bot', 'Infra Keeper', 'Roadmap Bot', 'Data Loader'].map((bot) => [
+    bot,
+    { error: null, rows: [...(workLists[bot] ?? []), ...JOBS.filter((j) => j.bot === bot).map((j) => ({ dispatchId: `ctx_${j.id}`, title: j.title, state: 'working', server: j.here ? LOCAL_NAME : null, startedAt: ago(j.started), pr: null }))] }
+  ])
+)
+/** What the two workers of the fixtures do now: the usage limit stopped one, the other waits for a command it started. */
+const ACTIVITY: Record<string, string> = { ctx_lim001: 'idle', ctx_qst001: 'command' }
+/** The Home chat of Style Guide works on what it was asked. */
+const atWork = (w: Row): Row => (w.bot === 'Style Guide' && w.botHome === true ? { ...w, agents: (w.agents as Row[]).map((a) => ({ ...a, state: 'working', stateStartedAt: ago(3), activity: { title: 'Home' } })) } : w)
+
 let model: Model | null = null
 
 function demoModel(): Model {
   if (model) return model
   const local = localHost({
     bots: localBots.filter((b) => b.server !== undefined || LOCAL_KEPT.has(String(b.name))),
-    worktrees: localWorktrees.filter((w) => LOCAL_KEPT.has(String(w.bot)))
+    worktrees: [...localWorktrees.filter((w) => LOCAL_KEPT.has(String(w.bot))), ...placesOn(true)],
+    workers: workersOn(true)
   })
-  const server = serverHost({ items: serverItems.filter((i) => ITEMS_KEPT.has(Number(i.number))) })
-  model = buildModel([local, server], DEMO_NOW, [])
+  const server = serverHost({
+    items: [...serverItems.filter((i) => ITEMS_KEPT.has(Number(i.number))), ...ITEMS],
+    worktrees: [...sample.worktrees.map(atWork), ...placesOn(false)],
+    workers: [...sample.workers.map((w) => ({ ...w, activity: ACTIVITY[String(w.dispatchId)] ?? null })), ...workersOn(false)]
+  })
+  const spare: HostData = { mac: 'Spare Box', local: false, fetchedAt: DEMO_NOW, messages: [], runs: [], workers: [], worktrees: [], bots: [], items: [], errors: [] }
+  model = buildModel([local, server, spare], DEMO_NOW, [], WORK)
   return model
 }
 
 export function demoList(): ListAnswer {
-  return { snapshot: toSnapshot(demoModel(), DEMO_NOW), refreshing: false, error: null }
+  return { snapshot: toSnapshot(demoModel(), DEMO_NOW, WORK), refreshing: false, error: null }
 }
 
 export function demoDetail(id: string): TraceDetail | null {
@@ -44,11 +84,12 @@ export function demoTraceId(labelStart: string): string {
 }
 
 /** The panel states the listing images show. */
-export function demoViews(): Record<'graph' | 'selected' | 'ball' | 'trace', UiState> {
+export function demoViews(): Record<'graph' | 'selected' | 'live' | 'ball' | 'trace', UiState> {
   const base: UiState = { ...DEFAULT_UI, window: '7d' }
   return {
     graph: base,
     selected: { ...base, selection: { kind: 'node', id: 'Release Desk' } },
+    live: { ...base, selection: { kind: 'live', id: '' } },
     ball: { ...base, tab: 'ball' },
     trace: { ...base, trace: demoTraceId('Item 41') }
   }

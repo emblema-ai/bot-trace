@@ -1,9 +1,10 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, chatName, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Graph, type Marks, type Selection } from './graph'
+import { buildGraph, devicesOf, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Device, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
+import { LIVE_CSS, deviceRows, liveRows, looseItems, notCounted, renderLiveList } from './live-view'
 import { DEFAULT_LAYOUT, LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutName } from './layouts'
 import { STUCK_LABEL, WINDOWS, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
 import type { MetricsData } from './metrics'
@@ -66,6 +67,7 @@ export const DEFAULT_UI: UiState = {
 export function normalizeUi(value: unknown): UiState {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
   const sel = v.selection as { kind?: unknown; id?: unknown } | null | undefined
+  const kind = (['node', 'edge', 'live'] as const).find((k) => k === sel?.kind)
   return {
     tab: v.tab === 'ball' || v.tab === 'metrics' ? v.tab : 'graph',
     mac: typeof v.mac === 'string' ? v.mac : ALL,
@@ -73,8 +75,7 @@ export function normalizeUi(value: unknown): UiState {
     window: v.window === '7d' ? '7d' : '24h',
     layout: isLayout(v.layout) ? v.layout : DEFAULT_LAYOUT,
     ring: normalizeRing(v.ring),
-    selection:
-      sel && (sel.kind === 'node' || sel.kind === 'edge') && typeof sel.id === 'string' ? { kind: sel.kind, id: sel.id } : null,
+    selection: kind && typeof sel?.id === 'string' ? { kind, id: sel.id } : null,
     trace: typeof v.trace === 'string' ? v.trace : null,
     showStatus: v.showStatus === true,
     explain: v.explain === true
@@ -148,6 +149,8 @@ const TYPE_LABEL: Record<string, string> = {
 }
 export const PAGE = 80
 const MAX_LANES = 5
+/** Left and right of the page (`.bt`); the graph alone goes over it. */
+const PADDING = 24
 const MAX_ROWS = 60
 
 // ---------------------------------------------------------------------------------------------
@@ -166,12 +169,7 @@ function options(values: readonly string[], current: string, all: string, label 
     .join('')
 }
 
-const COLOR_NAMES = ['teal', 'blue', 'purple', 'orange']
-
-/** The Orcas with bots, each with its place in the graph's colours. */
-function colouredMacs(snap: Snapshot): { mac: string; index: number }[] {
-  return snap.macs.map((mac, index) => ({ mac, index })).filter((m) => m.index < HOST_COLORS && snap.botHomes.some((b) => b.mac === m.mac))
-}
+const COLOR_NAMES = ['teal', 'blue', 'purple', 'orange', 'pink', 'brown']
 
 /** A legend label with how many the graph has of it: "idle ×4". Zero keeps its place, dimmed. */
 function times(label: string, n: number): string {
@@ -190,9 +188,10 @@ const itemsFrom = (items: readonly NeedsYouItem[]) => `${plural(items.length, 'i
  * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs you
  * counts the items, as the number on You does: a bot can have many. Idle and stuck count the bots
  * that carry the ring. Live counts the small marks under the bots: a dot for each worker, a ring for
- * each chat of a bot's own at work. Moving counts pieces of work, which have no mark.
+ * each chat of a bot's own at work; it opens the list of them. Moving counts pieces of work, which have
+ * no mark.
  */
-function markChips(graph: Graph, moving: number): string {
+function markChips(graph: Graph, moving: number, listed: boolean): string {
   const m: Marks = graphMarks(graph)
   const live = liveCount(m.live)
   const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
@@ -201,22 +200,10 @@ function markChips(graph: Graph, moving: number): string {
     `<button ${cls('waiting', m.needsYou)} data-jump="waiting"${attr('title', itemsFrom(graph.items))}><i class="key-badge blank"></i>${times('needs you', m.needsYou)}</button>` +
     `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
     `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
-    `<span ${cls('live', live.all)}${attr('title', named(m.live.map((b) => `${b.name} ×${b.workers + b.chats}`), 'No bot has a live worker or a chat at work', `${liveWords(live)}. In ${plural(m.live.length, 'bot')}`))}><i class="key-live"></i><i class="key-live chat"></i>${times('live', live.all)}</span>` +
+    `<button ${cls('live', live.all)} data-action="live" aria-expanded="${listed}"${listed ? ' aria-controls="live-list"' : ''}${attr('title', `${named(m.live.map((b) => `${b.name} ×${b.workers + b.chats}`), 'No bot has a live worker or a chat at work', `${liveWords(live)}. In ${plural(m.live.length, 'bot')}`)}. ${listed ? 'Close' : 'Open'} the list`)}><i class="key-live"></i><i class="key-live chat"></i>${times('live', live.all)}${icon('down')}</button>` +
     `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck, waiting on you nor done">${times('moving', moving)}</span>` +
     '</div>'
   )
-}
-
-/** Each Orca's colour with its bots on the graph, and a bar of how they are split between them. */
-function macLine(snap: Snapshot, graph: Graph): string {
-  const { macs } = graphMarks(graph)
-  const rows = colouredMacs(snap).map((m) => ({ ...m, name: shortMacs([m.mac]), n: macs.get(m.mac) ?? 0 }))
-  const split = rows.filter((r) => r.n > 0)
-  const bar =
-    split.length > 1
-      ? `<span class="bar" role="img"${attr('aria-label', split.map((r) => `${plural(r.n, 'bot')} on ${r.name}`).join(', '))}>${split.map((r) => `<i class="mac-${r.index}" style="flex-grow:${r.n}"></i>`).join('')}</span>`
-      : ''
-  return rows.map((r) => `<span${r.n === 0 ? ' class="zero"' : ''}><i class="key-dot mac-${r.index}"></i>${times(r.name, r.n)}</span>`).join('') + bar
 }
 
 /** Where the bots are in a layout, and why there. */
@@ -268,8 +255,9 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
 }
 
 /** The graph's symbols, one row each. */
-function graphKey(snap: Snapshot, period: string, layout: LayoutName): string {
-  const macs = colouredMacs(snap)
+function graphKey(devices: readonly Device[], period: string, layout: LayoutName): string {
+  const macs = devices.filter((d) => d.index < HOST_COLORS)
+  const unknown = devices.reduce((sum, d) => sum + (d.workers?.unknownBot ?? 0), 0)
   const rows: [string, string][] = [
     ...lineKey(period, layout),
     ['<span class="key-badge">3</span>', 'How many items wait on you'],
@@ -278,26 +266,31 @@ function graphKey(snap: Snapshot, period: string, layout: LayoutName): string {
     ['<span class="key-live chat"></span>', "One small ring is one chat of the bot's own that works right now: its Home chat or another one. A chat that is only open, or waits for an answer, has none"],
     ['<span class="key-ring idle"></span>', 'Idle: it needs you and nothing of it is running. Answer these bots first'],
     ...(macs.length > 0
-      ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The bot's server: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${shortMacs([m.mac])}`).join(', ')}`] as [string, string]]
+      ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The server a bot lives on: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${m.mac}`).join(', ')}`] as [string, string]]
       : [])
   ]
-  const place = PLACES[layout]
-  return `${place ? `<p>${place}</p>` : ''}<dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>`
+  return (
+    `<p>${PLACES[layout]}</p><dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>` +
+    '<p><b>Bots</b> counts the bots on the graph by the server they live on. <b>Workers</b> counts the live workers by the server they run on, so ×0 there is a free one. ' +
+    'A server you pick leaves that row as it is; a bot you pick leaves only its own workers.' +
+    (unknown > 0 ? ` ${esc(`${plural(unknown, 'worker')} in it ${unknown === 1 ? 'is' : 'are'} of a bot that is not known, so ${unknown === 1 ? 'it has' : 'they have'} no dot on the graph and ${unknown === 1 ? 'is' : 'are'} not in the number live.`)}` : '') +
+    '</p>'
+  )
 }
 
 /**
- * The legend, closed until asked for. Over the graph its one line has the Orcas' colours, as the
- * chips above it have the marks; elsewhere it only names what it explains.
+ * The legend, closed until asked for. Over the graph its head has the Orcas' colours, with how many bots
+ * and workers each has, as the chips above it have the marks; elsewhere it only names what it explains.
  */
-export function renderLegend(open: boolean, on: { snap: Snapshot; graph: Graph; period: string; layout?: LayoutName } | null = null): string {
-  const line = on ? macLine(on.snap, on.graph) : '<span>What the states mean</span>'
+export function renderLegend(open: boolean, on: { devices: readonly Device[]; width: number; period: string; layout?: LayoutName } | null = null): string {
+  const line = on ? deviceRows(on.devices, on.width) : '<span>What the states mean</span>'
   const [lines, aLine] = on?.layout === 'hubs' ? ['circles and squares', 'a circle or square'] : ['lines', 'a line']
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
-    (on ? `<h3>On the graph</h3>${graphKey(on.snap, on.period, on.layout ?? DEFAULT_LAYOUT)}` : '') +
+    (on ? `<h3>On the graph</h3>${graphKey(on.devices, on.period, on.layout ?? DEFAULT_LAYOUT)}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
+    (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work. Click live for a list of them: a worker can have several items, and Orca does not say which of them it works on this minute. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
     '</div></details>'
   )
 }
@@ -367,7 +360,7 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
     const moving = filterMoving(snap.traces, f, now).length
     out.push(
       graph
-        ? markChips(graph, moving)
+        ? markChips(graph, moving, ui.selection?.kind === 'live')
         : '<div class="chips">' +
             `<button class="chip s-waiting" data-jump="waiting"${attr('title', itemsFrom(items))}>${items.length} waiting on you</button>` +
             `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${filterStuck(snap.stuck, snap.traces, f, now).length} stuck</button>` +
@@ -608,9 +601,10 @@ function linkRows(graph: Graph, a: string, b: string, now: number): string {
 
 const chatNote = (chat: { note: string } | null) => (chat?.note ? `<p class="pick-note">${chat.note}</p>` : '')
 
-function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number): string {
+function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[], ui: UiState, now: number): string {
   const sel = ui.selection
   if (!sel) return ''
+  if (sel.kind === 'live') return renderLiveList(graph, snap, devices, ui.bot, now, current)
   const f = filtersOf(ui)
   const close = '<button class="btn ghost" data-action="clear-selection" title="Close">Close</button>'
   if (sel.kind === 'edge') {
@@ -641,17 +635,19 @@ function selectionPanel(graph: Graph, snap: Snapshot, ui: UiState, now: number):
   const stuck = graph.stuck.filter((s) => s.bot === bot)
   const traces = filterTraces(snap.traces, { ...f, bot }, now)
   const chat = headChat(bot)
-  const chats = snap.ownChats.filter((c) => c.bot === bot)
+  const chats = node.live.filter((l) => l.kind === 'chat')
   const workers = node.live.filter((l) => l.kind === 'worker')
-  const plainList = (lines: readonly string[]) => `<ul class="list plain">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
+  const away = snap.notReached.some((r) => r.bot === bot) ? notCounted(snap, [], bot) : []
   return (
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
     chatNote(chat) +
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
-    (chats.length > 0 ? `<h3>Own chats at work (${chats.length})</h3>${plainList(chats.map((c) => `${chatName(c.title)}${c.since === null ? '' : ` · for ${span(now - c.since)}`}`))}` : '') +
-    `<h3>Live workers (${workers.length})</h3>${workers.length > 0 ? plainList(workers.map((w) => w.label)) : '<p class="muted">No live worker.</p>'}` +
+    (chats.length > 0 ? `<h3>Own chats at work (${chats.length})</h3>${liveRows(chats, now, current)}` : '') +
+    `<h3>Live workers (${workers.length})</h3>${workers.length > 0 ? liveRows(workers, now, current) : '<p class="muted">No live worker.</p>'}` +
+    away.map((line) => `<p class="live-hint">${esc(line)}</p>`).join('') +
+    looseItems(graph, snap, now, current, bot) +
     `<h3>${esc(`Traces in ${PERIOD_LABEL[ui.window]} (${traces.length})`)}</h3>${renderTraceRows(traces, now)}` +
     '</section>'
   )
@@ -661,16 +657,18 @@ function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone
   const f = filtersOf(ui)
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
   const svg = drawLayout(ui.layout, graph, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now) })
-  const pick = selectionPanel(graph, snap, { ...ui, selection }, now)
+  const devices = devicesOf(snap, graph, ui.bot)
+  const pick = selectionPanel(graph, snap, devices, { ...ui, selection }, now)
   return (
-    renderLegend(ui.explain, { snap, graph, period: PERIOD_LABEL[ui.window], layout: ui.layout }) +
+    renderLegend(ui.explain, { devices, width: width - PADDING, period: PERIOD_LABEL[ui.window], layout: ui.layout }) +
     `<div class="graph-wrap">${svg}</div>` +
     (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
 }
 
+/** The list of what is live is always there, also while nothing is. */
 export function validSelection(graph: Graph, sel: NonNullable<Selection>): boolean {
-  return standsOut(graph, sel) !== null
+  return sel.kind === 'live' || standsOut(graph, sel) !== null
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -877,13 +875,12 @@ button.chip:hover { filter: brightness(1.2); }
 .s-done { background: color-mix(in srgb, #22c55e 20%, transparent); color: #16a34a; }
 .s-quiet { background: var(--orca-muted); color: var(--orca-muted-foreground); }
 .legend { font-size: 12px; margin: 4px 0; }
-.legend summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 5px 0; list-style: none; cursor: pointer; font-size: 11.5px; color: var(--orca-muted-foreground); }
+.legend summary { display: flex; align-items: flex-start; gap: 4px 12px; padding: 5px 0; list-style: none; cursor: pointer; font-size: 11.5px; color: var(--orca-muted-foreground); }
 .legend summary::-webkit-details-marker { display: none; }
-.legend summary > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.legend summary > span:not(.devices) { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .legend summary i { font-style: normal; }
-.legend summary > .bar { flex: 1 1 24px; display: flex; align-items: stretch; gap: 2px; height: 6px; }
 .bar i { flex: 1 1 0; min-width: 4px; border-radius: 3px; }
-.legend .more { margin-left: auto; color: var(--orca-foreground); text-decoration: underline; text-decoration-color: var(--bt-line); text-underline-offset: 3px; }
+.legend .more { flex: none; margin-left: auto; color: var(--orca-foreground); text-decoration: underline; text-decoration-color: var(--bt-line); text-underline-offset: 3px; }
 .legend summary:hover .more { text-decoration-color: currentColor; }
 .legend-body { border: 1px solid var(--bt-line); border-radius: var(--orca-radius, 6px); padding: 12px; margin: 2px 0 8px; }
 .legend-body h3, .legend-body > p { margin: 0 0 8px; }
@@ -910,7 +907,6 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .block-head .muted { margin-left: auto; font-size: 11.5px; }
 .list { list-style: none; margin: 0; padding: 0; }
 .list > li { padding: 6px 0; border-bottom: 1px solid var(--orca-border); }
-.list.plain > li { padding: 2px 0; border: 0; }
 .link { cursor: pointer; }
 .link:hover, .link:focus-visible { background: var(--orca-accent); outline: none; }
 .cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
@@ -989,7 +985,9 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .key-dot.mac-1, .bar .mac-1, .bt-graph .mac-1 .node-dot { background: #3b82f6; fill: #3b82f6; }
 .key-dot.mac-2, .bar .mac-2, .bt-graph .mac-2 .node-dot { background: #a855f7; fill: #a855f7; }
 .key-dot.mac-3, .bar .mac-3, .bt-graph .mac-3 .node-dot { background: #f97316; fill: #f97316; }
-.bt-graph .mac-4 .node-dot { fill: #94a3b8; }
+.key-dot.mac-4, .bar .mac-4, .bt-graph .mac-4 .node-dot { background: #ec4899; fill: #ec4899; }
+.key-dot.mac-5, .bar .mac-5, .bt-graph .mac-5 .node-dot { background: #a16207; fill: #a16207; }
+.key-dot.mac-6, .bar .mac-6, .bt-graph .mac-6 .node-dot { background: #94a3b8; fill: #94a3b8; }
 .bt-graph { display: block; margin: 0 auto; font-family: var(--orca-font-sans, system-ui, sans-serif); }
 .bt-graph .node { cursor: pointer; }
 .bt-graph .node-dot { stroke: var(--orca-background); stroke-width: 2; }
@@ -1053,4 +1051,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
-${LAYOUT_CSS}${METRICS_CSS}${ANALYZE_CSS}`
+${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}`

@@ -85,8 +85,8 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 }
 
 /** The button that unfolds what `key` names, and folds it again. */
-export function foldButton(key: string, label: string, open: boolean): string {
-  return `<button class="quiet" data-action="fold"${attr('data-key', key)} aria-expanded="${open}">${esc(open ? 'Show less' : label)}${icon('down')}</button>`
+export function foldButton(key: string, label: string, open: boolean, title = ''): string {
+  return `<button class="quiet" data-action="fold"${attr('data-key', key)}${title ? attr('title', title) : ''} aria-expanded="${open}">${esc(open ? 'Show less' : label)}${icon('down')}</button>`
 }
 
 /**
@@ -102,7 +102,7 @@ export type OpenState =
 export type OpenableItem = { key: string; bot: string; number: number; botId: string | null }
 
 /** What the last press of an open button did, for beside it. `what` could not be opened. */
-function openNote(s: OpenState | undefined, what: string): string {
+export function openNote(s: OpenState | undefined, what: string): string {
   if (s?.state === 'failed') return `<span class="chat-error">${esc(`Could not open ${what}: ${s.error}`)}</span>`
   if (s?.state === 'opened') return `<span class="meta">${esc(s.number === null ? `Opened ${s.bot}.` : `Opened item ${s.number} of ${s.bot}.`)}</span>`
   return ''

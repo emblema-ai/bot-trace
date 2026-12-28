@@ -1,11 +1,14 @@
-// The bot graph: what it shows for the filters, how it is laid out for ~20 bots in a narrow
-// panel, and the SVG it writes.
+// The bot graph: what it shows for the filters, how the bots and the workers are split between the
+// devices, and the SVG it writes.
 import { assert, test } from 'orca/testing'
+import { liveRow, readOrca, workItem } from '../test/crowd'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
 import { layoutCircle } from './circle'
 import {
+  HOST_COLORS,
   YOU,
   buildGraph,
+  devicesOf,
   edgeId,
   findEdge,
   graphMarks,
@@ -96,8 +99,11 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
     stuck: [stuck],
     items: [item('Release Desk', 41), item('Release Desk', 44), item('Test Bench', 55)],
     botHomes,
-    liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => ({ bot: 'App Builder', mac: 'Build Box', label: `Worker ${i}`, state: 'ready', doing: null, work: null })),
+    liveWorkers: [1, 2, 3, 4, 5, 6, 7].map((i) => liveRow('App Builder', 'Build Box', { label: `Worker ${i}`, dispatch: `ctx_${i}` })),
     liveUnknown: [],
+    notReached: [],
+    noWorker: [],
+    workerUnseen: [],
     ownChats: [],
     otherChats: [],
     workLists: [],
@@ -149,13 +155,13 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
   assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
   assert.match(svg, /data-node="Release Desk"[^>]*aria-label="Release Desk: [^"]*idle until you answer/)
   // A live worker, or a chat at work without one, means it is not idle.
-  const worker = { bot: 'Release Desk', mac: 'Build Box', label: 'Worker 9', state: 'ready', doing: null, work: null }
+  const worker = liveRow('Release Desk', 'Build Box')
   assert.deepEqual(idle({ ...s, liveWorkers: [...s.liveWorkers, worker] }), ['Test Bench'])
   assert.deepEqual(idle({ ...s, workingBots: ['Release Desk'] }), ['Test Bench'])
   assert.ok(!draw({ ...s, workingBots: ['Release Desk'] }).includes('idle-ring'))
   assert.deepEqual(idle({ ...s, ownChats: [{ bot: 'Release Desk', mac: 'Build Box', title: 'Home', since: now }] }), ['Test Bench'])
   // A server that was not fully read may hide a chat at work: no bot on it is called idle.
-  const host = { mac: 'Build Box', local: false, ok: false, messages: 0, errors: ['worktree ps failed'], fetchedAt: now, readAt: { mail: now, items: now, workers: now, chats: now } }
+  const host = readOrca('Build Box', { ok: false, errors: ['worktree ps failed'] }, now)
   assert.deepEqual(idle({ ...s, hosts: [host] }), [])
   assert.deepEqual(idle({ ...s, hosts: [{ ...host, ok: true, errors: [] }] }), ['Release Desk', 'Test Bench'])
 })

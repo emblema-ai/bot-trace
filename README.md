@@ -10,12 +10,14 @@ it has saved.
    one of five other layouts, and lines show who hands work to whom. A bright line is what happens
    now, or a question that still has no answer; a faint one is old. Point at a bot to see only its
    lines, and click a bot for its work, or a line for the messages behind it.
-2. **How your bots are spread over your devices.** A bot's colour is the device it lives on, so if
-   nearly all of them have one colour, that device carries most of your bots.
+2. **How your bots and their workers are spread over your devices.** A bot's colour is the device it
+   lives on, and the row **Bots** counts them. The row **Workers** under it counts the workers that run
+   on each device now, whatever device their bot lives on, so a device with ×0 there is free.
 3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and in the
    circle a dashed line leads from the bot to You.
 4. **Which bots have work running.** Under a bot, each green dot is one of its workers, live now, and
-   each small green ring is one of its own chats that works right now, such as its Home chat.
+   each small green ring is one of its own chats that works right now, such as its Home chat. Click
+   **live** above the graph for [a list of them all](#the-list-of-what-is-live).
 5. **Which bots are idle because of you.** An orange ring: the bot needs you and nothing of it runs
    until you answer. That is lost time, so answer these bots first.
 
@@ -67,9 +69,11 @@ A sidebar panel, **Bot Trace**, with three tabs:
   click a line for the messages between two bots, and who wrote to whom. The marks above the graph
   count what is on it:
   **needs you** counts items, **idle** and **stuck** count bots, **live** counts workers and
-  bots' own chats at work, and **moving** counts pieces of work. Point at **live** for its two parts,
-  as in "6 live: 2 workers, 4 bot chats". Under them is how the bots are split between your servers;
-  **Explain** opens what every line, mark and state means in the layout you picked.
+  bots' own chats at work, and **moving** counts pieces of work. **live** opens
+  [the list of what is live](#the-list-of-what-is-live), **needs you** and **stuck** take you to
+  their lists. Under them are two rows of your servers: **Bots**, by where each bot lives, and
+  **Workers**, by where each live worker runs. **Explain** opens what every line, mark and state means
+  in the layout you picked.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: how many items wait for you and how long your answers take, who gets asked, and what
@@ -109,6 +113,44 @@ the order is worked out again.
 
 **New in 0.16.0: one layout less.** The layout **Graph** is gone from the menu. If you had picked it,
 you see Circle now. The tab keeps its name.
+
+### The list of what is live
+
+**New in 0.16.0.** Click **live** above the graph, or press Enter or Space on it, and the list opens
+under the graph, where the details of a bot open too. A second click or **Close** shuts it. It has one
+row for each live worker and for each bot's own chat at work, so as many rows as the number says and as
+there are green marks under the bots, also with a filter. They stand by bot, the bot with the most first.
+
+- **A worker** shows the item it works for, then its own title, whether it works, waits for a command it
+  started, waits for an answer or is at rest, and since when. If it runs on another server than the one
+  its bot lives on, the row names that one. "no item" means that no open item is linked to it.
+- **One with several items** shows one of them and "+3 more items": those in progress come first, then
+  the ones that changed last. Point at that, or click it, for the others. Orca does not say which of them
+  the worker works on this minute, so Bot Trace does not either.
+- **A bot's own chat** says so, and since when it works.
+
+Click a row to open its item in Orca, or the bot's chat if there is no item. The details of a bot have the
+same rows.
+
+**In progress, no worker** is a short block under the rows: items that are in progress while no open worker
+is linked to them. They are not part of the live number. "No worker" does not mean that nobody works on
+it: the bot may do it itself, and the row says so when the bot's chat works right now.
+
+What to keep in mind:
+
+- **A worker counts for the bot that started it**, once, on whatever server it runs. A follow-up in the
+  same session takes the place of the worker before it. A worker that is done but still open does not
+  count.
+- **Whose worker it is**, Bot Trace takes from Orca's list of each bot's work, else from who coordinates
+  its run, its mail, its workspace, or the item it is linked to. If none of them says it, the worker is
+  in no bot's number. It still loads its server, so the row **Workers** counts it, and the list and
+  **Explain** say how many there are.
+- **A server that cannot be read now** shows "not reachable" in place of a number, as a zero would look
+  free. Its workers are not counted until it answers again, and the list says how many ran there. An
+  item with a worker there is not called "no worker": it says that its worker can't be seen.
+- **The filters.** The list and the live number follow both. The row **Workers** always has every
+  server, whatever server you pick, so that none looks free that is not; if you pick a bot, it counts
+  that bot's workers only.
 
 ### Open chat
 
@@ -152,19 +194,21 @@ For what it shows, only these read commands, on this Orca and, with `--environme
 | `orca orchestration inbox --json --full --limit 3000` | the mail, read whole |
 | `orca orchestration inbox --json --full --limit 200` | the newest mail, merged into the mail held |
 | `orca orchestration run-list --json --full --limit 100` | run objectives (up to 3 pages) |
-| `orca orchestration worker-list --json --limit 100` | which worker works in which workspace, and which are live (up to 3 pages) |
-| `orca orchestration worker-list --full --json --limit 100 --terminal-state <state>` | the workers with an open session (`active` and `retained`), also those that run for days, which chat each is, and what it does now |
+| `orca orchestration worker-list --full --json --limit 100` | the newest workers: which one works in which workspace and run, which are live, which chat each is, what it does now, and which run on another server |
+| `orca orchestration worker-list --json --limit 100 --cursor <cursor>` | the older ones, in short (2 more pages) |
+| `orca orchestration worker-list --full --json --limit 100 --terminal-state <state>` | the same of the workers with an open session (`active` and `retained`), also those that run for days (up to 3 pages) |
 | `orca worktree ps --json` | which workspace and chat belongs to which bot, and which chats work right now |
 | `orca bot list --json` | the bots on each Orca |
-| `orca bot item list --status needs-you --json --limit 100 --bot <name>` | the items in Needs you, one bot at a time |
-| `orca bot work list --json --bot <name>` | the title, start and pull request of each live worker, only for the bots that have one |
+| `orca bot item list --json --limit 100 --bot <name>` | the open items, one bot at a time: those in Needs you, and the workers linked to each (up to 3 pages) |
+| `orca bot work list --json --bot <name>` | which workers are this bot's, with the title, start and pull request of each, only for the bots that have a live one |
 
-The Metrics tab reads the history with these three, and with the ones above for runs, workers,
-workspaces and bots (there with every page). They run only while that tab is open:
+The Metrics tab reads the history with these four, and with the ones above for runs, workspaces and bots
+(there with every page). They run only while that tab is open:
 
 | Command | Used for |
 | --- | --- |
 | `orca orchestration inbox --json --full --limit 100000` | the whole inbox, for asks and first replies up to 14 days back |
+| `orca orchestration worker-list --json --limit 100` | which worker works in which workspace |
 | `orca bot item list --all --json --limit 100 --bot <name>` | every item of a bot, closed ones too |
 | `orca bot item show --json <number>` | when the status of an item changed, for the items that changed in the last 14 days or are in Needs you |
 
@@ -194,8 +238,9 @@ and changes no items, bots, terminals or workspaces.
 
 It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short
 reason (an error message, or the command a permission prompt asks about). For live workers it stores
-the title of their task, when they started and their pull request, and for a bot's own chat at work
-its title and when it began. For the Metrics tab it stores
+the title of their task, when they started, their pull request and the numbers, titles and states of
+their items, for items in progress without a worker the same, and for a bot's own chat at work its title
+and when it began. For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
@@ -278,11 +323,12 @@ Orca takes the name its servers' mail gives it, or "This Orca".
 
 ## For a bot: right now as text
 
-**New in 0.15.0: a bot's own chat counts as live while it works**, in the text and in the panel. Until
-then only workers did, so the live number missed a bot that was busy in its Home chat. The text says how
-many of the live ones are workers and how many are chats, and names each chat. In `now.json`,
-`liveCount`, `ownChats` and `chats` are new, and everything it had is still there. There is nothing to
-set up, and the update asks for no new permission.
+**New in 0.16.0: which item each worker works for, and which server is free.** Beside each live worker
+the text names its item, and a line has the workers by the server they run on. Items in progress without
+an open worker have a part of their own. Workers that run on another server than their bot are no longer
+missing. In `now.json`, `items` and `doingSince` in `running`, `workersByServer`, `inProgressNoWorker`,
+`inProgressWorkerUnseen` and `notReached` in `notCounted` are new, and everything it had is still there.
+There is nothing to set up, and the update asks for no new permission.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command:
@@ -292,28 +338,34 @@ date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plu
 ```
 
 The command only reads, asks Orca nothing and needs no other program. The path stays the same with
-every version. The text takes about 5 to 7 KB for 30 bots:
+every version. The text takes about 6 to 9 KB for 30 bots:
 
 - when it was made, and when each server was read. One that could not be read is named, and a count
   that misses it says so;
 - what needs you, the longest wait first, and which bots are idle until you answer;
 - stuck workers and why, those of the last day apart from older ones;
 - the bots' own chats that work now, and since when, and the live workers of each bot with the title of
-  their task;
+  their task and their items;
+- how many workers run on each server, and the items in progress without an open worker;
 - who holds the work that moves, and the questions between bots without an answer.
 
-These are two parts of it, with made-up bots:
+These are three parts of it, with made-up bots:
 
 ```text
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)
 Workers, live while their session is open. When they were read: 5 working, 1 waiting for their own command, 2 at rest.
-The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started.
-- Release Desk 5: "Build the installer for v2.5.0" (working, for 6m, PR 120 draft); "Check the signature on a clean machine" (working, for 42m); follow-up of "Write the release notes" (working); "Run every test on the release branch" (waits for its own command, for 2h 11m); "Compare the two price pages" (at rest, for 1d 2h, PR 117 draft)
-- Docs Bot 2: "Search the docs by 'exact words'" (working, for 18m); "Rename the first guide" (at rest, for 3h 20m)
-- Test Bench 1: "Worker 8192a3 · Checkout" (no title, working)
+The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started; its items are the open ones it is linked to.
+- Release Desk 5: "Build the installer for v2.5.0" (items 41 "Ship v2.5.0", 44, 47, working, for 6m, PR 120 draft); "Check the signature on a clean machine" (item 41 "Ship v2.5.0", working, for 42m); follow-up of "Write the release notes" (no item, working); "Run every test on the release branch" (no item, waits for its own command, for 2h 11m); "Compare the two price pages" (no item, at rest, for 1d 2h, PR 117 draft)
+- Docs Bot 2: "Search the docs by 'exact words'" (item 57 "Search in the docs", working, for 18m); "Rename the first guide" (no item, at rest, for 3h 20m)
+- Test Bench 1: "Worker 8192a3 · Checkout" (no title, item not known, working)
+Workers by the server they run on, 0 is a free one: Laptop 2 (2 working); Build Box 6 (3 working, 1 waiting, 2 at rest); Spare Box 0
 TITLES NOT READ, so missing or old: Test Bench ("no answer in time")
 Not counted: work that Orca lists as working, but without an open session (Docs Bot 1)
+
+ITEMS IN PROGRESS WITHOUT AN OPEN WORKER: 2, the newest change first. Their bot may work on them itself
+- Docs Bot on Build Box, item 61 "Plan the new guides", last changed 4m ago; the bot's chat is working
+- Idea Box on Laptop, item 12 "Sort the ideas of this month", last changed 3h 10m ago; the bot's chat is working
 
 MOVING WORK: 6 pieces with mail in the last 6 hours, not known to be done
 3 of them: a handoff that got a reply, which can mean taken or done. By who holds them: Docs Bot 2, Test Bench 1
@@ -342,8 +394,9 @@ What to keep in mind:
   it works: open bot chats are always there. Orca calls a chat working, done, waiting or blocked, and
   the last two need a person, so only the first counts. If a server was not read for 5 minutes, its
   chats do not count, and the text says so.
-- **What is not counted, but said.** A chat at work in another workspace of a bot that is no worker
-  Bot Trace knows of: often a worker that started a few minutes ago.
+- **What is not counted, but said.** A live worker whose bot is not known. The workers on a server that
+  cannot be read now. A chat at work in another workspace of a bot that is no worker Bot Trace knows of:
+  often a worker that started a few minutes ago.
 - **What can count wrong.** Workers and chats are matched by the id of their session. A worker in a
   plain terminal does not give one, so if it also shows up as a chat in its bot's own folder, it counts
   twice. A worker that has just started in that folder counts as a chat until the workers are read.
@@ -432,7 +485,7 @@ bun tools/report.ts --days 7 --json   # everything, with each ask listed
 bun tools/report.ts --help            # night hours, servers to leave out, writing to files
 ```
 
-It runs the read commands of the first two tables above, except the two for new mail and Needs you. It
+It runs the read commands of the first two tables above, except the ones for new mail, open items, a bot's work and open sessions. It
 names the servers it read, the first day their mail covers, and every read that failed. The report
 holds the names of your bots, subjects and item titles, but no text of a message or an item. Keep it
 out of any repository; `--out` refuses to write into one.
@@ -451,7 +504,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, store, metrics, analyze, picture for a bot, panel view and report tests
+orca plugin test . --json      # model, CLI, worker, graph, live list, store, metrics, analyze, picture for a bot, panel view and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -470,11 +523,12 @@ check or a test, whose storage is a stand-in, never writes one. Loaded from a fo
 own: `plugins-data/local.bot-trace`.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
-nine bots, five items in Needs you and one stuck worker. The panel's own `src/view.ts` drew them, in
-a browser with the colours of Orca's dark theme; the cover leaves out the lists below the graph.
-`layouts.png` puts the graphs of the six other layouts beside each other, the Timeline over 24 hours
-and the rest over 7 days. The pictures of the Metrics tab and of Analyze it show the numbers and
-bots of `test/demo-metrics.ts`.
+nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that
+is free. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
+the cover leaves out the lists below the graph. `live.png` has the list of what is live beside the
+graph. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
+and the rest over 7 days. The pictures of the Metrics tab and of Analyze it show the numbers and bots
+of `test/demo-metrics.ts`.
 
 ## License
 
