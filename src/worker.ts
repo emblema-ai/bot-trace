@@ -239,7 +239,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   let lastSignature = ''
   let storedSignature = ''
   let storedAt = -Infinity
-  let lastErrors = ''
+  /** What the log has of each Orca: whether it said that it does not answer, and its other errors, until a
+   * pass that reads everything has none. */
+  const logged = new Map<string, { silent: boolean; errors: Set<string> }>()
   const userData = options.userData ?? (options.runner === undefined ? process.env.ORCA_USER_DATA_PATH : undefined)
   /** Where now.txt goes, once found, and why it could not be written, to log each reason once. */
   let nowFolder: string | null = null
@@ -344,9 +346,27 @@ export default function activate(orca: OrcaWorkerApi): void {
     const held = work
     work = new Map([...wanted.keys()].flatMap((bot) => [read.get(bot) ?? held.get(bot)].flatMap((list) => (list ? [[bot, list] as const] : []))))
     workFor = wanted
-    const failed = [...work].flatMap(([bot, { error: why }]) => (why === null ? [] : [`${bot}: ${why}`])).join('; ')
+    // That an Orca was not asked, and why, the log has already.
+    const failed = [...work].flatMap(([bot, { error: why }]) => (why === null || typeof home(bot) === 'string' ? [] : [`${bot}: ${why}`])).join('; ')
     if (failed && failed !== workErrors) orca.log(`could not read what the workers work on: ${failed}`)
     workErrors = failed
+  }
+
+  /** Each error once. The log keeps few lines, and an Orca that is off fails every command of every pass, each
+   * time others and in another order: that is one line when it stops answering, and one when it answers again. */
+  function logErrors(data: readonly HostData[], at: number, everything: boolean): void {
+    for (const { mac, errors, readAt } of data) {
+      const known = logged.get(mac) ?? { silent: false, errors: new Set<string>() }
+      logged.set(mac, known)
+      // Every pass reads the mail and the workspaces.
+      const silent = errors.length > 0 && readAt?.mail !== at && readAt?.chats !== at
+      if (silent !== known.silent) orca.log(silent ? `${mac} does not answer: ${errors[0]}` : `${mac} answers again`)
+      known.silent = silent
+      if (silent) continue
+      if (everything && errors.length === 0) known.errors.clear()
+      for (const error of errors.filter((e) => !known.errors.has(e))) orca.log(`${mac}: ${error}`)
+      for (const error of errors) known.errors.add(error)
+    }
   }
 
   /** The readings of the last hours and the starts of the workers outlive a restart: they are in the stored
@@ -380,13 +400,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       local.disk = disk()
     }
     data.forEach((d, i) => (d.mostWorkers = mostSet(mostWorkers, [d.mac, reading[i].mac, reading[i].environment])))
-    // An Orca's errors are logged when they change, not on every pass.
-    const errors = data
-      .filter((d) => d.errors.length > 0)
-      .map((d) => `${d.mac}: ${d.errors.join('; ')}`)
-      .join('\n')
-    if (errors && errors !== lastErrors) for (const line of errors.split('\n')) orca.log(line)
-    lastErrors = errors
+    logErrors(data, at, plan.directory)
     const unmeasured = data.flatMap((d) => (d.usageError && !d.unreached ? [`${d.mac}: ${d.usageError}`] : [])).join('; ')
     if (unmeasured && unmeasured !== usageErrors) orca.log(`could not measure how busy an Orca is: ${unmeasured}`)
     usageErrors = unmeasured

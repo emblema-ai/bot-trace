@@ -221,7 +221,9 @@ What to keep in mind:
   with a number there gets no more room than that, whatever the estimate says.
 - **Bot Trace only shows it.** It starts, stops and moves no worker, and your own rules about what may
   run where come first.
-- **A device that is not reachable** keeps its block, with since when, and is never called "room".
+- **A device that is not reachable** keeps its block, with since when, and is never called "room". What one
+  worker takes there is not shown until it answers again. The plugin's log says once that it stopped answering,
+  and once that it answers again.
 - **After an install or an update from an older version** it takes about 4 minutes until there are enough
   readings. A restart keeps them, and what was learned. With less than 5 hours of them, the block says how long it is.
 - **Windows** does not say what its load is, so a server on Windows is "not known". Its block still says how

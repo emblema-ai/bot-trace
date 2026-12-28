@@ -59,7 +59,8 @@ export type Room = {
   more: More | null
   /** How many more its memory has room for, whatever the processors say: known without a load too. */
   memoryFor: number | null
-  /** What one worker takes there, and how that is known. Null: never measured. */
+  /** What one worker takes there, and how that is known. Null: never measured, or not reachable now, as an
+   * old estimate would look fresh. */
   oneWorker: Takes | null
   /** The most workers it may have, if the settings say so. */
   mostWorkers: number | null
@@ -136,7 +137,7 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     error: null,
     more: null,
     memoryFor: null,
-    oneWorker: one,
+    oneWorker: reached ? one : null,
     mostWorkers,
     openWorkers: reached ? here.length : null,
     startedLately: reached ? startedLately : null,

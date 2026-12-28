@@ -46,6 +46,8 @@ type Fake = {
   load?: () => number
   /** Workers on Build Box with an open session, besides those of the sample. */
   started?: () => string[]
+  /** The workers of the sample run on this Orca, while their bots live on Build Box. */
+  workersHere?: boolean
   /** The worker each one goes on from. All of them began at 12:00 on the day before. */
   followUps?: Record<string, string>
 }
@@ -55,10 +57,14 @@ function withChat(w: Record<string, unknown>, atWork: Fake['atWork']): Record<st
   return since === undefined ? w : { ...w, agents: (w.agents as object[]).map((a) => ({ ...a, state: 'working', stateStartedAt: since, activity: { title: 'Home' } })) }
 }
 
-function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fake: Fake = {}): Runner {
+/** Whether a command fails, or with which words. */
+type Fail = (args: Call) => boolean | string
+
+function fakeCli(calls: Call[], fail: Fail = () => false, fake: Fake = {}): Runner {
   return async (args) => {
     calls.push(args)
-    if (fail(args)) throw new Error(`orca orchestration inbox failed: Could not reach ${BOX}`)
+    const why = fail(args)
+    if (why) throw new Error(why === true ? `orca orchestration inbox failed: Could not reach ${BOX}` : why)
     const key = args.slice(0, 2).join(' ')
     if (key === 'environment list') {
       const environments = (fake.servers ?? [SERVER]).map((s) => ({ ...s, createdAt: 0, endpoints: [] }))
@@ -93,7 +99,7 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
         : key === 'orchestration run-list'
           ? { runs: box ? sample.runs : [] }
           : key === 'orchestration worker-list'
-            ? { workers: !box ? [] : !args.includes('--terminal-state') ? workerRows : args.includes('active') ? [...sessions, ...more] : [] }
+            ? { workers: box === (fake.workersHere === true) || spare ? [] : !args.includes('--terminal-state') ? workerRows : args.includes('active') ? [...sessions, ...more] : [] }
             : key === 'worktree ps'
               ? { worktrees: box ? sample.worktrees.map((w) => withChat(w, fake.atWork)) : spare ? [] : localWorktrees }
               : key === 'bot list'
@@ -105,7 +111,7 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
 
 let clock = NOW
 
-async function start(calls: Call[], fail?: (args: Call) => boolean, host = mockHost(), fake: Fake = {}): Promise<TestWorker> {
+async function start(calls: Call[], fail?: Fail, host = mockHost(), fake: Fake = {}): Promise<TestWorker> {
   clock = NOW
   const openUrl = async (url: string) => {
     if (fake.openFails) throw new Error(fake.openFails)
@@ -792,6 +798,77 @@ test('a worker counts within a minute of its start, with the panel closed, befor
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a server that stops answering is logged once, and once when it answers again; until then it is not reachable, and nothing old is said of it', async () => {
+  const { root, host, folder } = orcaData('emblema-ai.bot-trace')
+  const line = () => roomIn(readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8'), BOX)
+  try {
+    let off = false
+    const w = await start([], (a) => off && environmentOf(a) === SERVER.id && `orca ${a[0]} ${a[1]} failed: Could not connect to the remote Orca runtime`, host, { userData: root })
+    const logs = () => w.logs.filter((l) => l.includes(BOX) || l.includes('Could not connect'))
+    const at = async (minute: number) => {
+      clock = NOW + minute * 60_000
+      await main.runDuePass()
+      return line()
+    }
+    await w.request('trace.list')
+    await w.request('panel.seen', { visible: false })
+    for (let minute = 1; minute <= 6; minute++) await at(minute)
+    assert.ok(line().startsWith('room for 2 more; '), line())
+    assert.deepEqual(logs(), [])
+    off = true
+    // Every kind of pass, over 40 minutes: the first one says it.
+    for (let minute = 7; minute <= 47; minute++) assert.match(await at(minute), /^not known: not reachable; 10 cores, 64 GB of memory, last reached 18:06$/)
+    assert.equal(logs().length, 1, logs().join('\n'))
+    assert.match(logs()[0], /^Build Box does not answer: orca [a-z]+ [a-z-]+ failed: Could not connect to the remote Orca runtime$/)
+    off = false
+    assert.ok((await at(48)).startsWith('not known: only 1 reading so far; '), line())
+    assert.deepEqual(logs().slice(1), ['Build Box answers again'])
+    for (let minute = 49; minute <= 56; minute++) await at(minute)
+    assert.ok(line().startsWith('room for 2 more; '), line())
+    off = true
+    await at(57)
+    assert.equal(logs().length, 3, 'the next time is said again')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a bot of a server that does not answer, with a worker elsewhere, adds nothing to the log', async () => {
+  let off = false
+  const w = await start([], (a) => off && environmentOf(a) === SERVER.id && `orca ${a[0]} ${a[1]} failed: Could not connect to the remote Orca runtime`, undefined, { workersHere: true })
+  const { snapshot } = await w.request('trace.list')
+  assert.deepEqual(snapshot!.liveWorkers.map((l) => [l.bot, l.mac]).sort(), [['Docs Bot', LOCAL_NAME], ['Infra Keeper', LOCAL_NAME]])
+  await w.request('panel.seen', { visible: false })
+  off = true
+  for (let minute = 1; minute <= 25; minute++) {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  assert.equal(w.logs.filter((l) => l.includes('Could not connect')).length, 1, w.logs.join('\n'))
+})
+
+test('one command that fails on a server that answers is logged once, and again only after it had worked', async () => {
+  let broken = true
+  const w = await start([], (a) => broken && environmentOf(a) === SERVER.id && a[1] === 'run-list' && 'orca orchestration run-list failed: no such table')
+  const logs = () => w.logs.filter((l) => l.startsWith(`${BOX}: `))
+  await w.request('trace.list')
+  await w.request('panel.seen', { visible: false })
+  const until = async (from: number, to: number) => {
+    for (let minute = from; minute <= to; minute++) {
+      clock = NOW + minute * 60_000
+      await main.runDuePass()
+    }
+  }
+  await until(1, 25)
+  assert.deepEqual(logs(), ['Build Box: orca orchestration run-list failed: no such table'])
+  broken = false
+  await until(26, 45)
+  broken = true
+  await until(46, 60)
+  assert.equal(logs().length, 2)
+  assert.ok(!w.logs.some((l) => l.includes('does not answer')))
 })
 
 test('the readings outlive a restart, and their hours are dropped after 5', async () => {

@@ -154,3 +154,15 @@ test('a device without load numbers shows its memory and what it has room for', 
   assert.ok(text.includes('not known it does not say what its load is its memory has room for 9 more One worker about 3 GB learned from 4 days with 0 to 3 workers Memory 38 of 64 GB free'), text)
   assert.ok(!card.includes('class="hours"'), 'nothing to draw')
 })
+
+test('a server that stopped answering says so and since when; what was learned there does not look fresh', () => {
+  const at = NOW - 4 * MINUTE
+  const off = readOrca('Cellar Box', { ok: false, reached: false, errors: ['Could not connect'], usage: usage(steady(1, 100), 0.9, at, 0, learned(72, 1, 2, undefined, at)), readAt: { mail: at, items: at, workers: at, sessions: at, chats: at } })
+  const snap: Snapshot = { ...five(), macs: ['Cellar Box', 'Laptop'], hosts: [off, readOrca('Laptop', { usage: usage(steady(14, 20), 0.6, NOW) })], liveWorkers: [], liveUnknown: [], notReached: [] }
+  const html = show(snap)
+  assert.deepEqual(names(html), ['Laptop', 'Cellar Box'], 'the one that is only busy comes first')
+  const text = words(cards(html)[1])
+  assert.ok(text.startsWith('Cellar Box measured 4m ago not known not reachable, last reached 4m ago Could not connect'), text)
+  for (const part of ['One worker', 'room for', 'cores and', 'learned']) assert.ok(!text.includes(part), part)
+  assert.ok(!topLine(html).includes('Cellar Box'))
+})
