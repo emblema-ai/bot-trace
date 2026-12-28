@@ -7,7 +7,7 @@
 // worker the first read opens them all once more.
 import type { HostSpec, Runner } from './cli'
 import { readHistory, serversMissing, type HeldItems } from './history'
-import { isClosed, metricsData, type MetricsData, type ServerRead } from './metrics'
+import { isClosed, itemsDone, metricsData, type ItemsDone, type MetricsData, type ServerRead } from './metrics'
 import type { MetricsStatus } from './protocol'
 import { readMetrics, writeMetrics, type StorageLike } from './store'
 
@@ -26,6 +26,8 @@ export type MetricsReader = {
   refresh(): Promise<MetricsStatus>
   /** The numbers, from storage after a restart; null when there are none yet. */
   data(): Promise<MetricsData | null>
+  /** The items done as the last numbers have them, without a read: for now.json. */
+  done(): Promise<ItemsDone | null>
   /** An open item among the numbers, by its key `<server>:<number>`, with its bot's id. */
   find(key: string): Promise<{ bot: string; mac: string; number: number; botId: string | null } | null>
 }
@@ -107,6 +109,10 @@ export function metricsReader(on: {
       return status()
     },
     data: known,
+    async done() {
+      const data = await known()
+      return data && itemsDone(data)
+    },
     async find(key) {
       const data = await known()
       const item = data?.items.find((i) => !isClosed(i) && `${i.server}:${i.number}` === key)

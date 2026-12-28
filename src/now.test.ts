@@ -6,12 +6,19 @@ import { CROWD_NOW, crowd, liveRow, readOrca, workItem, workTimes } from '../tes
 import { DEMO_NOW, demoList } from '../test/demo'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
 import { LIVE_NOW, liveSizeHosts } from '../test/live-size'
+import { demoMetrics } from '../test/demo-metrics'
 import { exampleSnapshot } from '../test/now-example'
+import { itemsDone } from './metrics'
 import { HOUR, buildModel, type NeedsYouItem, type StuckItem } from './model'
-import { MOST, nowOf, nowText } from './now'
+import { MOST, nowOf, nowText, type Counted } from './now'
 import { toSnapshot, type LiveRow, type Snapshot } from './snapshot'
 import { DEFAULT_UI, renderApp } from './view'
 
+/** The made-up metrics as if they were counted at that time, and pull requests of which only 24 hours are counted yet. */
+const demoCounted = (at: number): Counted => ({
+  items: { ...itemsDone(demoMetrics())!, at },
+  merged: { at: at - 0, '24h': { now: { prs: 12, commits: 71 }, before: { prs: 9, commits: 20 } }, '7d': null }
+})
 const textOf = (snap: Snapshot) => nowText(nowOf(snap))
 const bytes = (text: string) => new TextEncoder().encode(text).length
 const sum = (numbers: number[]) => numbers.reduce((a, b) => a + b, 0)
@@ -356,6 +363,25 @@ test('how long the bots worked: one short block, and the same in minutes in the 
   const many = section(textOf(busy()), 'WORKING TIME')[1]
   assert.match(many, new RegExp(`; ${30 - MOST.worked} more bots \\d+h( \\d+m)?\\. now\\.json`))
   assert.equal(many.split('; ').length, MOST.worked + 1)
+})
+
+test('what got done, as the Metrics tab counted it: with its time, its cautions, and nothing that is over a day old', () => {
+  const { items, merged } = demoCounted(CROWD_NOW - 10 * 60_000)
+  const done = nowOf(NOTHING, { items, merged }).done
+  assert.equal(done.items?.countedAt, new Date(CROWD_NOW - 10 * 60_000).toISOString())
+  assert.deepEqual([done.items?.last24Hours, done.items?.last7Days, done.items?.notComplete], [items!.day.all, items!.week.all, []])
+  assert.ok(done.items!.last7Days.now > 30)
+  const [first] = done.items!.bots
+  assert.deepEqual(first, { bot: items!.week.bots[0].bot, last24Hours: items!.day.bots.find((b) => b.bot === first.bot)!.done, last7Days: items!.week.bots[0].done })
+  assert.deepEqual(done.gitHub, { countedAt: '2026-12-14T15:50:00.000Z', last24Hours: { pullRequestsMerged: { now: 12, before: 9 }, commitsInThem: { now: 71, before: 20 } }, last7Days: null })
+  for (const words of ['up to countedAt and not up to now', 'Canceled ones do not count', 'account that gh is signed in with', 'not split by bot', 'says little about how much was done, as one pull request can have 1 or 45']) assert.ok(done.note.includes(words), words)
+  // Not counted, switched off, or old: null, never a 0.
+  assert.deepEqual([nowOf(NOTHING).done.items, nowOf(NOTHING).done.gitHub], [null, null])
+  const old = demoCounted(CROWD_NOW - 24 * HOUR - 1)
+  assert.deepEqual([nowOf(NOTHING, old).done.items, nowOf(NOTHING, old).done.gitHub], [null, null])
+  // A server whose items were not read is named; the text for a bot stays as it was.
+  assert.deepEqual(nowOf(NOTHING, { items: { ...items!, unread: ['Spare Box'] }, merged: null }).done.items?.notComplete, ['Spare Box'])
+  assert.equal(nowText(nowOf(NOTHING, { items, merged })), nowText(nowOf(NOTHING)))
 })
 
 test('the example in the README is what the code prints', () => {

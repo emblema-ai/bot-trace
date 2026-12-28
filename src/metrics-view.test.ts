@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { NOW, SECRET, ZONE, fakeOrca, type FakeOptions } from '../test/fixtures/report'
 import { METRICS_NOW, demoMetrics } from '../test/demo-metrics'
 import { readHistory } from './history'
+import type { GitHubStatus, MergedCounts } from './merged'
 import { metricsData, type MetricsData } from './metrics'
 import { NO_METRICS, reportFor, took, type MetricsState } from './metrics-view'
 import { DEFAULT_UI, normalizeUi, renderApp, type UiState } from './view'
@@ -119,6 +120,62 @@ test('what got done: five bots as bars, all in the fold; one bot has its number 
   assert.equal(done({}, { ...data, items: [] }), 'What got done 0 items done was 0')
   const many = Array.from({ length: 1234 }, (_, i) => ({ ...data.items[0], number: i, status: 'done', closedAt: METRICS_NOW - 5 }))
   assert.match(done({}, { ...data, items: many }), /^What got done 1,234 items done was 0 /)
+})
+
+const COUNTS: MergedCounts = { at: METRICS_NOW - 4 * 60_000, '24h': { now: { prs: 1, commits: 45 }, before: { prs: 0, commits: 0 } }, '7d': { now: { prs: 1064, commits: 4480 }, before: { prs: 41, commits: 505 } } }
+const github = (status: Partial<GitHubStatus> = {}): GitHubStatus => ({ on: true, reading: false, counts: COUNTS, error: null, ...status })
+const ITEMS = '37 items done was 29'
+const REST = 'Infra Keeper 7 Docs Bot 6 Data Loader 5 Inbox Sorter 5 Test Bench 4 Items done, all bots'
+// Under words on pull requests the bars say what they count.
+const BARS = `Items done by bot ${REST}`
+
+test('pull requests and commits: first what the button does, then the numbers, where they come from and the way to stop', () => {
+  const html = (status: GitHubStatus | null, ui: Partial<UiState> = {}) => tab({ data: demoMetrics(), github: status }, ui, { now: METRICS_NOW })
+  const done = (status: GitHubStatus | null, ui: Partial<UiState> = {}) => part(html(status, ui), 'done')
+  // Before the worker answered, and on the tab as a whole, nothing waits for them.
+  assert.equal(done(null), `What got done ${ITEMS} ${REST}`)
+  const off = github({ on: false, counts: null })
+  assert.equal(done(off), `What got done ${ITEMS} Pull requests and commits come from GitHub. If you count them, Bot Trace asks GitHub, with the login of gh on this computer, how many of your pull requests were merged and how many commits are in them, and sends nothing else. Count them ${BARS}`)
+  assert.match(html(off), /<button class="btn" data-action="github" data-on="yes">Count them<\/button>/)
+  const from = 'Pull requests and commits come from GitHub, asked 4m ago. Stop asking GitHub'
+  assert.equal(done(github()), `What got done ${ITEMS} 1,064 pull requests merged was 41 4,480 commits in them was 505 ${from} ${BARS}`)
+  assert.match(html(github()), /<button class="quiet" data-action="github" data-on="no">Stop asking GitHub<\/button>/)
+  assert.ok(done(github(), { window: '24h' }).includes(`1 pull request merged was 0 45 commits in it was 0 ${from}`))
+  assert.match(done(github({ reading: true })), /asked 4m ago and again now\. Stop/)
+  assert.equal(done(github({ reading: true, counts: null })), `What got done ${ITEMS} Asking GitHub for the pull requests and commits. The first time can take a minute. Stop asking GitHub ${BARS}`)
+  // The 24 hours are there first.
+  assert.match(done(github({ reading: true, counts: { ...COUNTS, '7d': null } })), /Asking GitHub/)
+})
+
+test('without an answer of GitHub there is one plain sentence and never a 0', () => {
+  const done = (status: Partial<GitHubStatus>, ui: Partial<UiState> = {}) => part(tab({ data: demoMetrics(), github: github(status) }, ui, { now: METRICS_NOW }), 'done')
+  for (const [error, why] of [
+    ['no-gh', 'the command gh of GitHub is not on this computer. Install it and sign in, and Bot Trace counts them.'],
+    ['signed-out', 'the command gh is not signed in to GitHub on this computer. Run "gh auth login" in a terminal, and Bot Trace counts them.'],
+    ['no-answer', 'GitHub did not give a complete answer. Bot Trace asks again after 15 minutes.']
+  ] as const) {
+    const said = why.replace(/"/g, '&quot;')
+    assert.equal(done({ error, counts: null }), `What got done ${ITEMS} Pull requests and commits are not counted: ${said} Stop asking GitHub ${BARS}`)
+    // Numbers from before stay, with their age and the reason.
+    assert.ok(done({ error, counts: { ...COUNTS, at: METRICS_NOW - 3 * 3600_000 } }).includes(`1,064 pull requests merged was 41 4,480 commits in them was 505 Pull requests and commits come from GitHub and are from 3h ago: ${said} Stop asking GitHub`))
+  }
+})
+
+test('with a bot or a server picked nobody can take the pull requests for theirs', () => {
+  const done = (status: Partial<GitHubStatus>, ui: Partial<UiState>) => part(tab({ data: demoMetrics(), github: github(status) }, ui, { now: METRICS_NOW }), 'done')
+  const left = 'Pull requests and commits are left out here. GitHub does not know which bot made a pull request, so these numbers are for all bots together only. Stop asking GitHub'
+  assert.equal(done({}, { bot: 'Docs Bot' }), `What got done 6 items done was 5 ${left}`)
+  assert.match(done({ error: 'no-gh', counts: null }, { mac: 'Laptop' }), new RegExp(`^What got done \\d+ items? done was \\d+ ${left} Items done by bot `))
+  // Switched off, nobody is asked to switch on what would not show.
+  assert.equal(done({ on: false, counts: null }, { bot: 'Docs Bot' }), 'What got done 6 items done was 5')
+  // Items that were not read say so; the numbers of GitHub stand on their own.
+  const data = { ...demoMetrics(), servers: demoMetrics().servers.map((s) => ({ ...s, items: null })) }
+  assert.match(part(tab({ data, github: github() }, {}, { now: METRICS_NOW }), 'done'), /^What got done Not read items done 1,064 pull requests merged was 41 /)
+})
+
+test('how these numbers are counted says whose pull requests, which commits, and what their number does not say', () => {
+  const how = part(tab({ data: demoMetrics() }, {}, { now: METRICS_NOW, folds: ['metrics how'] }), 'rest')
+  for (const words of ['the ones of the account that gh is signed in with on the computer Bot Trace runs on', 'Commits are the ones in those merged pull requests, no others.', 'says little about how much was done, as one pull request can have 1 or 45.', 'at most every 15 minutes']) assert.ok(how.includes(words), words)
 })
 
 test('the typical wait says how it changed', () => {

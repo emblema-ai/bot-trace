@@ -1,4 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
+import type { GitHubStatus } from './merged'
 import type { Packed } from './pieces'
 import type { BotName, HomeChat, OpenBotAnswer, SendAnswer, SendRequest, SendTargets } from './send'
 import type { Snapshot } from './snapshot'
@@ -41,6 +42,11 @@ declare module 'orca' {
     'metrics.refresh': { output: MetricsStatus }
     /** The numbers, a `MetricsData`; null when there are none yet. */
     'metrics.data': { output: Packed | null }
+    /** The pull requests merged and the commits in them, at once. Asks GitHub when the user has switched that
+     * on and the last time is over 15 minutes ago: the Metrics tab asks this while it shows, and nothing else does. */
+    'github.get': { output: GitHubStatus }
+    /** Switches it on or off, on the user's press. */
+    'github.turn': { input: { on: boolean }; output: GitHubStatus }
     /** Opens an item that is in Needs you, or open in the metrics, in Orca's item view, by the
      * item's key (`<mac>:<number>`): the worker finds the item and its bot itself, so nothing else
      * can be asked for. */
@@ -66,5 +72,7 @@ declare module 'orca' {
     'trace.updated': { generatedAt: number; changed: boolean }
     /** Posted when a read of the history is over, with or without new numbers. */
     'metrics.updated': MetricsStatus
+    /** Posted when a count of the pull requests is over, when a part of it can show, and when it is switched on or off. */
+    'github.updated': GitHubStatus
   }
 }

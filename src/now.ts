@@ -2,6 +2,8 @@
 // JSON. The worker writes both after every pass (now-file.ts). Every count comes from the functions
 // the panel counts with. Pure.
 import { DOING, buildGraph, compareRunning, devicesOf, graphMarks, liveCount, liveWords } from './graph'
+import { COMMITS_WORDS, PRS_WORDS, type MergedCounts } from './merged'
+import { ITEMS_DONE_WORDS, type DoneIn, type ItemsDone, type Periods } from './metrics'
 import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
 import { hhmm, plain, plural, span } from './parts'
 import { CAN_CHANGE, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
@@ -83,13 +85,23 @@ export type Now = {
     botUnknown: BotMinutes | null
     notRead: { server: string; last24Hours: number; last7Days: number }[]
   } | null
+  /** What got done, as the Metrics tab counted it when it was open last: `last24Hours` and `last7Days` end at
+   * `countedAt`, not now, and `before` is the same time before that. `note` says what counts, and what not to make of it.
+   * `notComplete`: servers whose items could not all be read. `gitHub`: only if the user has switched that on. Null: not
+   * counted in the last 24 hours. */
+  done: {
+    note: string
+    items: ({ countedAt: string; notComplete: string[]; bots: ({ bot: string } & InPeriods<Periods<number>>)[] } & InPeriods<Periods<number>>) | null
+    gitHub: ({ countedAt: string } & InPeriods<{ pullRequestsMerged: Periods<number>; commitsInThem: Periods<number> } | null>) | null
+  }
   /** `answered`: all that is left of it are handoffs that got a reply, accepted or done. */
   moving: { title: string; holder: string; since: string; bots: string[]; answered: boolean }[]
   questions: { from: string; to: string; subject: string; since: string }[]
 }
 
 type Minutes = { all: number; ownChats: number; workers: number; servers: { server: string; minutes: number }[] }
-type BotMinutes = { last24Hours: Minutes; last7Days: Minutes }
+type InPeriods<T> = { last24Hours: T; last7Days: T }
+type BotMinutes = InPeriods<Minutes>
 
 /** The panel as it opens, and with its period on 7 days, which has the old leftovers too. */
 const DAY: Filters = { mac: ALL, bot: ALL, window: '24h' }
@@ -118,7 +130,30 @@ function workingTimeOf(times: Snapshot['workTimes']): Now['workingTime'] {
   }
 }
 
-export function nowOf(snap: Snapshot): Now {
+/** What the Metrics tab counted. Older numbers would be taken for those of today, so they are left out. */
+export type Counted = { items: ItemsDone | null; merged: MergedCounts | null }
+const DONE_NOTE = `Counted when the Metrics tab of Bot Trace was open last, up to countedAt and not up to now. ${ITEMS_DONE_WORDS} ${PRS_WORDS} They are not split by bot. ${COMMITS_WORDS}`
+
+function doneOf({ items, merged }: Counted, at: number): Now['done'] {
+  const fresh = (x: { at: number } | null) => x !== null && at - x.at <= WINDOWS['24h']
+  const byBot = (all: DoneIn) => new Map(all.bots.map((b) => [b.bot, b.done]))
+  const zero = { now: 0, before: 0 }
+  const of = (n: MergedCounts['24h']) => n && { pullRequestsMerged: { now: n.now.prs, before: n.before.prs }, commitsInThem: { now: n.now.commits, before: n.before.commits } }
+  const [day, week] = items ? [byBot(items.day), byBot(items.week)] : []
+  return {
+    note: DONE_NOTE,
+    items: items && fresh(items) ? {
+      countedAt: iso(items.at),
+      notComplete: items.unread.map(say),
+      last24Hours: items.day.all,
+      last7Days: items.week.all,
+      bots: items.week.bots.map(({ bot }) => ({ bot: say(bot), last24Hours: day?.get(bot) ?? zero, last7Days: week?.get(bot) ?? zero }))
+    } : null,
+    gitHub: merged && fresh(merged) ? { countedAt: iso(merged.at), last24Hours: of(merged['24h']), last7Days: of(merged['7d']) } : null
+  }
+}
+
+export function nowOf(snap: Snapshot, counted: Counted = { items: null, merged: null }): Now {
   const at = snap.generatedAt
   const graph = buildGraph(snap, DAY, at)
   const day = graphMarks(graph)
@@ -204,6 +239,7 @@ export function nowOf(snap: Snapshot): Now {
     },
     atWork: snap.workingBots.map(say),
     workingTime: workingTimeOf(snap.workTimes),
+    done: doneOf(counted, at),
     moving: filterMoving(snap.traces, DAY, at).map((t) => ({ title: say(t.label), holder: say(t.holderLabel), since: iso(t.heldSince), bots: t.bots.map(say), answered: t.answered })),
     questions: week.links.filter((l) => l.open).map((l) => ({ from: say(l.from), to: say(l.to), subject: say(l.subject), since: iso(l.at) }))
   }

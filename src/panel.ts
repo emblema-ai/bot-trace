@@ -1,15 +1,16 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
 // It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
-// and `metrics.get`, `metrics.refresh` and `metrics.data` while the Metrics tab shows; what is long comes in
+// and `metrics.get`, `metrics.refresh`, `metrics.data` and `github.get` while the Metrics tab shows; what is long comes in
 // pieces, `answer.piece`) and, when the user presses
 // the button for it, to open an item or a bot in Orca (`item.open`, `bot.open`) or to send the numbers to a new chat or
-// to a bot (`analyze.send`); it keeps its tab, filters and selection in the plugin's storage.
+// to a bot (`analyze.send`), or to switch on or off that the worker asks GitHub (`github.turn`); it keeps its tab, filters and selection in the plugin's storage.
 // Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts
 // and graph.ts; this file puts the HTML on the page and turns clicks into state.
 import './protocol'
 import { analysisData, analysisText, type AnalysisData } from './analyze'
 import { NO_ANALYSIS, PROMPTS, type AnalyzeState, type Picked } from './analyze-view'
 import { DEVICE_FOLDS } from './devices-view'
+import { mergedFor, type GitHubStatus } from './merged'
 import type { TraceDetail } from './model'
 import { normalizeMetrics } from './metrics'
 import { VERSION, isNewer } from './news'
@@ -117,7 +118,8 @@ function render(): void {
   try {
     const { data } = metrics
     const f = filtersOf(ui)
-    analysis = analyze.step === 'preview' && data ? analysisData(reportFor(data, f, TIME_ZONE), pickedOnly(data, f)) : null
+    const only = data ? pickedOnly(data, f) : null
+    analysis = analyze.step === 'preview' && data && only ? analysisData(reportFor(data, f, TIME_ZONE), only, mergedFor(metrics.github, f.window, only.server !== null || only.bot !== null)) : null
     root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, news, metrics, analyze, analysis, timeZone: TIME_ZONE })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
@@ -218,12 +220,18 @@ async function loadList(refresh = false): Promise<void> {
 
 const onMetrics = () => ui.tab === 'metrics' && !ui.trace
 
+/** The rows as they were stored. It waits before it takes `metrics`, as other answers may change that meanwhile. */
+async function readRows(): Promise<void> {
+  const data = await readMetrics(orca.storage)
+  if (data) metrics = { ...metrics, data }
+}
+
 /** Where the numbers stand, and the numbers themselves when they are not the ones shown. */
 async function takeMetrics({ readAt, reading, error }: MetricsStatus): Promise<void> {
   try {
     const packed = readAt !== null && readAt !== metrics.data?.readAt ? await orca.plugin.request('metrics.data', undefined, TIMEOUT) : null
     const data = packed && normalizeMetrics(await whole(packed))
-    metrics = { data: data ?? metrics.data, reading, error }
+    metrics = { ...metrics, data: data ?? metrics.data, reading, error }
   } catch (err) {
     metrics = { ...metrics, reading, error: message(err) }
   }
@@ -231,13 +239,13 @@ async function takeMetrics({ readAt, reading, error }: MetricsStatus): Promise<v
 
 /** Shows the last numbers at once and has the worker read the history when they are old, or now. */
 async function loadMetrics(refresh = false): Promise<void> {
+  void loadGitHub(() => orca.plugin.request('github.get', undefined, TIMEOUT))
   if (refresh) metrics = { ...metrics, reading: true }
   render()
   try {
     if (!metrics.data) {
-      const data = await readMetrics(orca.storage)
-      metrics = { ...metrics, data }
-      if (data) render()
+      await readRows()
+      if (metrics.data) render()
     }
     const ask = refresh ? orca.plugin.request('metrics.refresh', undefined, TIMEOUT) : orca.plugin.request('metrics.get', undefined, TIMEOUT)
     await takeMetrics(await ask)
@@ -245,6 +253,24 @@ async function loadMetrics(refresh = false): Promise<void> {
     metrics = { ...metrics, reading: false, error: message(err) }
   }
   render()
+}
+
+/** The pull requests and commits stand on their own: nothing waits for them, and without an answer what shows
+ * stays. */
+async function loadGitHub(ask: () => Promise<GitHubStatus>): Promise<void> {
+  try {
+    const github = await ask()
+    metrics = { ...metrics, github }
+  } catch {
+    return
+  }
+  if (onMetrics()) render()
+}
+
+/** Switches them on or off. The button that had the focus is gone then: the other one gets it. */
+async function turnGitHub(on: boolean): Promise<void> {
+  await loadGitHub(() => orca.plugin.request('github.turn', { on }, TIMEOUT))
+  if (document.activeElement === document.body) root.querySelector<HTMLElement>('[data-action="github"]')?.focus({ preventScroll: true })
 }
 
 async function loadDetail(id: string): Promise<void> {
@@ -514,6 +540,7 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'copy') void copyCommand(data.text ?? '')
   else if (data.action === 'news') showNews(data.at === 'top' ? { at: 'top', since: ui.known } : news?.at === 'foot' ? null : { at: 'foot' })
   else if (data.action === 'news-close') showNews(null)
+  else if (data.action === 'github') void turnGitHub(data.on === 'yes')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
   else if (data.action === 'analyze-bot') void showAnalyzePreview({ kind: 'bot', server: data.server ?? '', bot: data.name ?? '' })
@@ -638,6 +665,10 @@ setInterval(() => (onMetrics() && showing() ? void loadMetrics() : render()), 60
 orca.plugin.on('metrics.updated', (status) => {
   if (!status || !onMetrics()) return
   void takeMetrics(status).then(render)
+})
+
+orca.plugin.on('github.updated', (status) => {
+  if (status) void loadGitHub(async () => status)
 })
 
 // After each pass: reload what changed, or only move "read … ago" on (unless the last reload

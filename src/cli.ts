@@ -65,7 +65,7 @@ const MOST_FOLLOW_UPS = 200
 const SHOW_AGAIN = 10 * 60_000
 const KEEP_START = 24 * HOUR
 
-function executable(path: string): boolean {
+export function executable(path: string): boolean {
   try {
     accessSync(path, constants.X_OK)
     return true

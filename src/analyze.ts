@@ -4,7 +4,8 @@
 // The data holds counts, times, bot and server names and item titles, never the text of a message,
 // an item or an error, nor a mail's subject. Names and titles are written by anyone who can write
 // to a bot, so they go in as JSON strings that cannot end the block they stand in.
-import type { AskCounts, Periods, Report, Share } from './metrics'
+import { ALL_BOTS_ONLY, COMMITS_WORDS, GITHUB_WHY, PRS_WORDS, type MergedFor } from './merged'
+import { ITEMS_DONE_WORDS, type AskCounts, type Periods, type Report, type Share } from './metrics'
 import { CONTROL, INVISIBLE } from './parts'
 
 /** The prompt as the user first sees it; they can change every word. */
@@ -24,6 +25,7 @@ Do not claim more than the numbers say:
 - Look at "servers", "notRead" and "notes" first. If a server was not read, or its mail begins inside a period, do not compare that part, and tell me in one sentence. null means not known, never zero.
 - A bot that is asked a lot is not a problem by itself. Look at what it is asked before you suggest moving work to another bot. The data does not say that, but you may read the newest mail with "orca orchestration inbox --limit 100 --json". If you cannot, suggest that I look, not that I move work.
 - Handoffs often only bring news. Do not add them to the questions.
+- Items done, merged pull requests and commits are counts, not amounts of work: an item can take minutes or days, and one pull request can have 1 commit or 45. Do not call a period or a bot better or worse by them alone, and by the number of commits never.
 - A wait that a bot ended may be one I answered in its chat. Do not count it against me.
 
 Rules:
@@ -37,7 +39,7 @@ export const BOT_PROMPT = ANALYZE_PROMPT.replace('\n\n', '\n\nThis is for you to
 export type Only = { server: string | null; bot: string | null }
 
 /** The longest lists that go along; the data says how many more there are. */
-const TOP = { waiting: 12, unchanged: 12, bots: 25, pairs: 15 }
+const TOP = { waiting: 12, unchanged: 12, bots: 25, pairs: 15, done: 25 }
 const TITLE_MAX = 120
 
 const clip = (text: string) => (text.length > TITLE_MAX ? `${text.slice(0, TITLE_MAX - 1)}…` : text)
@@ -51,8 +53,19 @@ const top = <T>(rows: readonly T[], max: number) => ({ list: rows.slice(0, max),
 
 export type AnalysisData = Record<string, unknown>
 
+/** The pull requests and commits, or in words why they are not known: never a 0. */
+function fromGitHub(merged: MergedFor): unknown {
+  if (merged.kind === 'numbers') {
+    const { at, merged: n } = merged
+    return { countedAt: new Date(at).toISOString(), pullRequestsMerged: pair(n, (x) => x.prs), commitsInThem: pair(n, (x) => x.commits), note: `${PRS_WORDS} ${COMMITS_WORDS}` }
+  }
+  if (merged.kind === 'off') return 'not known: I have not switched on that Bot Trace asks GitHub'
+  if (merged.kind === 'filtered') return `not known: ${ALL_BOTS_ONLY}`
+  return `not known: ${merged.kind === 'failed' ? GITHUB_WHY[merged.error].why : 'not counted yet'}`
+}
+
 /** The report's numbers in a compact form, with what could not be read. */
-export function analysisData(r: Report, only: Only): AnalysisData {
+export function analysisData(r: Report, only: Only, merged: MergedFor): AnalysisData {
   const part = (s: { complete: boolean; unread: string[] }) => (s.complete ? {} : { notComplete: s.unread })
   const notRead = new Map<string, { server: string; part: string; reads: number }>()
   for (const { server, part } of r.missing) {
@@ -92,6 +105,15 @@ export function analysisData(r: Report, only: Only): AnalysisData {
       count: waits.openNow.count,
       oldest: waits.openNow.oldestMinutes,
       ...top(waits.openNow.items.map((i) => ({ item: i.item, title: clip(i.title), bot: i.bot, server: i.server, waiting: i.waitingMinutes })), TOP.waiting)
+    },
+    whatGotDone: {
+      itemsDone: items && {
+        ...part(items),
+        count: counts(items.done.all),
+        note: ITEMS_DONE_WORDS,
+        ...top(items.done.bots.filter((b) => b.done.now + b.done.before > 0).map((b) => ({ bot: b.bot, count: counts(b.done) })), TOP.done)
+      },
+      fromGitHub: fromGitHub(merged)
     },
     asksBetweenBots: mail && {
       ...part(mail),

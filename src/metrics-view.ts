@@ -8,8 +8,9 @@
 //      period before under each number, and how it is all counted
 // A read that failed is said at the top and on each group it touches, never only inside a part.
 import { edgeId } from './graph'
+import { ALL_BOTS_ONLY, COMMITS_WORDS, GITHUB_ASKS, GITHUB_WHY, PRS_WORDS, mergedFor, type GitHubStatus, type MergedFor } from './merged'
 import { ITEMS_DONE_WORDS, STILL_STUCK_DAYS, UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
-import { attr, esc, icon, openButton, plural, type OpenState } from './parts'
+import { attr, esc, icon, openButton, plural, span, type OpenState } from './parts'
 import { ALL, type Filters } from './snapshot'
 
 /** What the panel knows of the metrics. */
@@ -18,8 +19,10 @@ export type MetricsState = {
   /** The worker reads the history now. */
   reading: boolean
   error: string | null
+  /** The pull requests and commits; null until the worker said where they stand. */
+  github: GitHubStatus | null
 }
-export const NO_METRICS: MetricsState = { data: null, reading: false, error: null }
+export const NO_METRICS: MetricsState = { data: null, reading: false, error: null, github: null }
 
 /** The hours that count as night, as in the report command. */
 export const NIGHT = { from: 23, to: 8 }
@@ -174,10 +177,40 @@ function bars(rows: readonly { bot: string; n: number }[]): string {
   return `<ol class="bars">${rows.map(bar).join('')}</ol>`
 }
 
-function doneGroup(r: Report, period: Period, folds: Folds, oneBot: boolean): string {
+/** Beside the items: the pull requests and commits, or before they are switched on what the button does. */
+function mergedSums(m: MergedFor): string {
+  if (m.kind === 'numbers') {
+    const { now, before } = m.merged
+    const it = now.prs === 1 ? 'it' : 'them'
+    return sum({ now: now.prs, before: before.prs }, 'pull request merged', 'pull requests merged') + sum({ now: now.commits, before: before.commits }, `commit in ${it}`, `commits in ${it}`, 'less')
+  }
+  if (m.kind !== 'off') return ''
+  return `<div class="ask"><p>Pull requests and commits come from GitHub.</p><p class="soft">${esc(GITHUB_ASKS)}</p><button class="btn" data-action="github" data-on="yes">Count them</button></div>`
+}
+
+/** Once it is on: where the two numbers come from or why they are not there, and the way to switch it off. */
+function mergedFrom(m: MergedFor, reading: boolean, now: number): string {
+  if (m.kind === 'unknown' || m.kind === 'off') return ''
+  const why = (error: keyof typeof GITHUB_WHY) => `${GITHUB_WHY[error].why}. ${GITHUB_WHY[error].hint}`
+  const says =
+    m.kind === 'numbers'
+      ? m.error ? `Pull requests and commits come from GitHub and are from ${span(now - m.at)} ago: ${why(m.error)}` : `Pull requests and commits come from GitHub, asked ${span(now - m.at)} ago${reading ? ' and again now' : ''}.`
+      : m.kind === 'failed' ? `Pull requests and commits are not counted: ${why(m.error)}`
+      : m.kind === 'filtered' ? `Pull requests and commits are left out here. ${ALL_BOTS_ONLY}`
+      : 'Asking GitHub for the pull requests and commits. The first time can take a minute.'
+  return `<div class="from"><p${m.kind === 'failed' || (m.kind === 'numbers' && m.error) ? ' class="unread"' : ''}>${esc(says)}</p><button class="quiet" data-action="github" data-on="no">Stop asking GitHub</button></div>`
+}
+
+function doneGroup(r: Report, period: Period, folds: Folds, only: { server: string | null; bot: string | null }, status: GitHubStatus | null, window: Filters['window'], now: number): string {
   const { items } = r
+  const oneBot = only.bot !== null
+  const filtered = oneBot || only.server !== null
+  const merged = mergedFor(status, window, filtered)
   const head = '<section class="group done" data-metric="done"><h2>What got done</h2>'
-  if (!items) return `${head}<div class="sums"><div>${NOT_READ}<span>items done</span></div></div></section>`
+  // Nobody is asked to switch on what would not show here.
+  const beside = merged.kind === 'off' && filtered ? '' : mergedSums(merged)
+  const from = mergedFrom(merged, status?.reading === true, now)
+  if (!items) return `${head}<div class="sums"><div>${NOT_READ}<span>items done</span></div>${beside}</div>${from}</section>`
   const { all, bots } = items.done
   const some = bots.filter((b) => any(b.done))
   const none = bots.length - some.length
@@ -185,9 +218,9 @@ function doneGroup(r: Report, period: Period, folds: Folds, oneBot: boolean): st
     list('By the bot an item belongs to', some.map((b) => line(b.bot, counted(b.done)))) +
     (none > 0 ? `<p class="meta">${esc(`${plural(none, 'more bot')} with ${items.complete ? 'none' : 'none found'} in ${period.now} or in ${period.before}.`)}</p>` : '')
   return (
-    `${head}${gaps(r, items)}<div class="sums">${sum(all, 'item done', 'items done')}</div>` +
-    // For one bot the number above is all there is to say.
-    (oneBot || all.now === 0 ? '' : bars(some.filter((b) => b.done.now > 0).slice(0, BOTS_SHOWN).map((b) => ({ bot: b.bot, n: b.done.now })))) +
+    `${head}${gaps(r, items)}<div class="sums">${sum(all, 'item done', 'items done')}${beside}</div>${from}` +
+    // For one bot the number above is all there is to say. Under words on pull requests the bars say what they count.
+    (oneBot || all.now === 0 ? '' : (beside || from ? '<h3>Items done by bot</h3>' : '') + bars(some.filter((b) => b.done.now > 0).slice(0, BOTS_SHOWN).map((b) => ({ bot: b.bot, n: b.done.now })))) +
     (oneBot || some.length === 0 ? '' : opens('metrics done', 'Items done, all bots', '', part, folds, 'more')) +
     '</section>'
   )
@@ -346,6 +379,9 @@ const hour = (h: number) => `${String(h).padStart(2, '0')}:00`
 const howCounted = (period: Period): string[] => [
   `"was" is the number of ${period.before}.`,
   ITEMS_DONE_WORDS,
+  `Pull requests and commits come from GitHub, only once you have pressed "Count them". ${PRS_WORDS}`,
+  COMMITS_WORDS,
+  'GitHub is asked while this tab is open, at most every 15 minutes, so its numbers can be that much older than the others.',
   'An ask, a wait or a stuck worker counts in the period it began in, so the latest ones may still get their answer.',
   `Still stuck now counts every worker that got stuck in the last ${STILL_STUCK_DAYS} days and has not moved on, whatever period is chosen.`,
   'Typical is the median: half took less. The slowest quarter took longer than the time shown.',
@@ -380,11 +416,12 @@ export type MetricsView = {
   timeZone: string
   opens: Readonly<Record<string, OpenState>>
   folds: ReadonlySet<string>
+  now: number
   /** Analyze it: its button goes beside what waits for the user, its preview right under that. */
   analyze?: { button: string; preview: string }
 }
 
-export function renderMetricsTab({ state, filters, timeZone, opens: states, folds, analyze }: MetricsView): string {
+export function renderMetricsTab({ state, filters, timeZone, opens: states, folds, now, analyze }: MetricsView): string {
   const { data, reading, error } = state
   if (!data) {
     if (!reading) return `<p class="muted">${error ? 'No numbers yet. Refresh tries again.' : 'Looking for the last numbers…'}</p>`
@@ -395,7 +432,7 @@ export function renderMetricsTab({ state, filters, timeZone, opens: states, fold
   }
   const r = reportFor(data, filters, timeZone)
   const period = PERIOD[filters.window]
-  return `<div class="metrics">${answersGroup(r, period, folds, analyze?.button ?? '')}${analyze?.preview ?? ''}${doneGroup(r, period, folds, pickedOnly(data, filters).bot !== null)}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
+  return `<div class="metrics">${answersGroup(r, period, folds, analyze?.button ?? '')}${analyze?.preview ?? ''}${doneGroup(r, period, folds, pickedOnly(data, filters), state.github, filters.window, now)}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
 }
 
 // Greys carry the order: the lead has the strongest surface and the largest number, what got done and
@@ -424,12 +461,20 @@ export const METRICS_CSS = `
 .metrics .now h2 { font-size: 16px; font-weight: 500; line-height: 1.3; }
 .metrics .typical { margin-top: 14px; font-size: 15px; line-height: 1.35; }
 .metrics .done h2 { margin-bottom: 10px; }
-.metrics .sums { display: grid; grid-template-columns: 5fr 5fr 4fr; column-gap: 16px; }
+.metrics .sums { display: grid; grid-template-columns: 5fr 5fr 4fr; grid-template-rows: auto auto 1fr; column-gap: 16px; }
 .metrics .sums > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; align-items: baseline; }
 .metrics .sums .main { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; }
 .metrics .sums span { line-height: 1.3; }
 .metrics .sums .was { font-size: 12px; }
+.metrics .sums .less .main { font-size: 22px; color: var(--soft); }
+.metrics .sums .less span:not(.was) { color: var(--soft); }
+.metrics .sums > .ask { grid-column: span 2; display: block; }
+.metrics .ask .soft { margin: 3px 0 9px; font-size: 12px; }
+.metrics .from { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-top: 10px; }
+.metrics .from p { flex: 1 1 16em; font-size: 12px; color: var(--soft); }
+.metrics .from .quiet { margin: 0 -6px; white-space: nowrap; color: var(--soft); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--orca-foreground) 26%, transparent); text-underline-offset: 3px; }
 .metrics .done .bars { margin-top: 14px; }
+.metrics .done h3 + .bars { margin-top: 0; }
 .metrics .load .total { margin: 2px 0 10px; color: var(--soft); }
 .metrics .load .main { font-size: 22px; line-height: 1.2; color: var(--orca-foreground); }
 .metrics .bars, .metrics .busiest, .metrics .waiting-list { list-style: none; margin: 0; padding: 0; }
@@ -438,7 +483,7 @@ export const METRICS_CSS = `
 .metrics .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .metrics .track i { display: block; height: 8px; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--orca-foreground) 46%, var(--orca-background)); }
 .metrics .n { min-width: 2ch; text-align: right; }
-.metrics .load h3 { margin: 14px 0 3px; font-weight: 500; }
+.metrics :is(.load, .done) h3 { margin: 14px 0 3px; font-weight: 500; }
 .metrics .busiest li { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 3px 0; }
 .metrics .pair { font: inherit; text-align: left; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; overflow-wrap: anywhere; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--orca-foreground) 26%, transparent); text-underline-offset: 3px; }
 .metrics .pair:hover { text-decoration-color: currentColor; }
@@ -482,6 +527,8 @@ export const METRICS_CSS = `
   .metrics .now .main { font-size: 40px; }
   .metrics .sums { column-gap: 10px; }
   .metrics .sums .main { font-size: 27px; }
+  .metrics .sums .less .main { font-size: 20px; }
+  .metrics .sums > .ask { grid-column: 1 / -1; grid-row: auto; margin-top: 12px; }
   .metrics .stack thead tr, .metrics .stack tbody tr { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 0 8px; }
   .metrics .stack thead td { display: none; }
   .metrics .stack tbody th { grid-column: 1 / -1; grid-row: 1; padding-bottom: 0; }

@@ -15,7 +15,8 @@
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // Each pass that reads both which workers have an open session and what the chats do, so one a minute, also adds up
 // how long the bots worked (worktime.ts).
-// The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
+// The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts). So are the pull
+// requests and commits, for which it asks GitHub through the user's `gh`, once they have switched that on (github.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
 // a setting changes. It only reads, apart from three buttons, each only when the user presses it:
 // Open item hands Orca's orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item;
@@ -31,6 +32,7 @@ import {
   collectHost,
   diskAt,
   execRunner,
+  executable,
   findOrcaCli,
   hostsToRead,
   itemLink,
@@ -47,6 +49,9 @@ import {
   type ServerSettings,
   type UrlOpener
 } from './cli'
+import { findGh, ghRunner, githubReader } from './github'
+import type { MergedCounts } from './merged'
+import type { ItemsDone } from './metrics'
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type Reading, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
@@ -160,6 +165,8 @@ type Options = {
   retryWaitMs?: number
   /** Replaces macOS `open` for Orca's orca://bot/ link; tests record the URL. */
   openUrl?: UrlOpener
+  /** Replaces the `gh` command; null: there is none. Without it a replaced `runner` has none, so no test asks GitHub. */
+  gh?: () => Runner | null
   /** Replaces the folder of Orca's data. Without it a replaced `runner` writes no file. */
   userData?: string
   /** Replaces the look at this computer's own disk. Without it a replaced `runner` has none. */
@@ -287,12 +294,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   /** On every pass, also when nothing changed: its times say how old the picture is. */
-  function saveNow(snapshot: Snapshot): void {
+  function saveNow(snapshot: Snapshot, done: { items: ItemsDone | null; merged: MergedCounts | null }): void {
     if (!userData) return
     try {
       nowFolder ??= ownFolder(userData, storedAt)
       if (!nowFolder) throw new Error("Orca's folder for this plugin was not found")
-      writeNow(nowFolder, nowOf(snapshot))
+      writeNow(nowFolder, nowOf(snapshot, done))
       nowError = ''
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -486,7 +493,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         orca.log(`could not store the snapshot: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
-    saveNow(snapshot)
+    saveNow(snapshot, { items: await metrics.done(), merged: await github.counts().catch(() => null) })
     await updateStatusBar()
     orca.panels.post('trace.updated', { generatedAt: at, changed })
   }
@@ -565,6 +572,25 @@ export default function activate(orca: OrcaWorkerApi): void {
     return data && packed.pack(data)
   })
   orca.panels.handle('answer.piece', async (input) => packed.piece(input))
+
+  const github = githubReader({
+    gh: options.gh ?? (options.runner === undefined ? foundGh : () => null),
+    now,
+    storage: orca.storage,
+    done: (status) => orca.panels.post('github.updated', status),
+    log: (line) => orca.log(line)
+  })
+  function foundGh(): Runner | null {
+    const bin = findGh(process.env, executable)
+    if (!bin) return null
+    const run = ghRunner(bin, process.env)
+    return (args) => {
+      stats.calls['gh search'] = (stats.calls['gh search'] ?? 0) + 1
+      return run(args)
+    }
+  }
+  orca.panels.handle('github.get', () => github.get())
+  orca.panels.handle('github.turn', (input) => github.turn((input as { on?: unknown } | null)?.on === true))
 
   const analyze = analyzeSender({
     read: counted,

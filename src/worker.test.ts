@@ -4,10 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHost, type TestWorker } from 'orca/testing'
+import { fakeGitHub, mergedIn, mergesEvery } from '../test/fixtures/github'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
 import { readDetail, readList } from '../test/whole'
 import { hostsToRead, itemLink, mostSet, serverSettings, type Runner } from './cli'
 import { renderDevicesTab } from './devices-view'
+import type { GitHubStatus } from './merged'
 import { BOT_ID, THIS_ORCA } from './model'
 import { nowOf, nowText, type Now } from './now'
 import { NOW_JSON, NOW_TEXT } from './now-file'
@@ -43,6 +45,8 @@ type Fake = {
   openFails?: string
   /** The folder of Orca's data, where the worker looks for its own. */
   userData?: string
+  /** What stands in for the `gh` command; without it there is none. */
+  gh?: Runner
   /** The bots of Build Box whose Home chat works, and since when. */
   atWork?: Map<string, number>
   /** The load of every computer now, of 10 cores and 64 GB with half of it available; 4 by default. */
@@ -123,7 +127,7 @@ async function start(calls: Call[], fail?: Fail, host = mockHost(), fake: Fake =
     if (fake.openFails) throw new Error(fake.openFails)
     fake.urls?.push(url)
   }
-  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores })
+  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores, gh: () => fake.gh ?? null })
   worker = await mountWorker(main, { host })
   return worker
 }
@@ -1059,6 +1063,60 @@ test('while the storage cannot be read nothing is counted, and that is logged on
   broken = false
   await pass(3)
   assert.equal((await times())?.since, 5)
+})
+
+test('GitHub is asked only once the user has switched it on, while the Metrics tab asks, and never by a pass', async () => {
+  const github = fakeGitHub(mergesEvery(60, NOW - 20 * 86_400_000, NOW + 86_400_000))
+  const { root, host, folder } = orcaData('local.bot-trace')
+  const inNow = () => (JSON.parse(readFileSync(join(folder('local.bot-trace'), NOW_JSON), 'utf8')) as Now).done.gitHub
+  try {
+    const w = await start([], undefined, host, { userData: root, gh: github.run })
+    const updates = () => w.posts.filter((p) => p.event === 'github.updated').map((p) => p.payload as GitHubStatus)
+    const over = async () => {
+      for (let i = 0; i < 2000 && updates().at(-1)?.reading !== false; i++) await new Promise((go) => setTimeout(go, 1))
+      return updates().at(-1)!
+    }
+    const passes = async (from: number, to: number) => {
+      for (let minute = from; minute <= to; minute++) {
+        clock = NOW + minute * 60_000
+        await main.runDuePass()
+      }
+    }
+    await w.request('panel.seen', { visible: true })
+    const off = { on: false, reading: false, counts: null, error: null }
+    assert.deepEqual(await w.request('github.get'), off)
+    await passes(1, 20)
+    assert.deepEqual([await w.request('github.get'), github.calls, inNow()], [off, [], null])
+    // Only a real yes switches it on.
+    for (const odd of [undefined, null, {}, { on: 'yes' }, { on: 1 }]) assert.equal((await w.request('github.turn', odd as never)).on, false)
+    assert.equal((await w.request('github.turn', { on: true })).reading, true)
+    const status = await over()
+    assert.deepEqual([status.error, status.counts?.['24h'], github.most], [null, { now: mergedIn(github.merges, clock - 86_400_000, clock), before: mergedIn(github.merges, clock - 2 * 86_400_000, clock - 86_400_000) }, 1])
+    // An hour of passes, and Refresh on another tab: none of them asks GitHub. now.json has what was counted.
+    const calls = github.calls.length
+    await passes(21, 80)
+    assert.deepEqual(inNow()?.last24Hours?.pullRequestsMerged, { now: 24, before: 24 })
+    assert.equal(inNow()?.countedAt, new Date(NOW + 20 * 60_000).toISOString())
+    await w.request('trace.refresh')
+    assert.equal(github.calls.length, calls)
+    assert.equal((await w.request('github.get')).reading, true)
+    await over()
+    assert.ok(github.calls.length > calls)
+    assert.deepEqual(await w.request('github.turn', { on: false }), off)
+    assert.ok(!Object.keys(host.data().storage).some((key) => key.startsWith('github')))
+    await passes(81, 81)
+    assert.equal(inNow(), null)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('a replaced runner alone has no gh, so no other test can ask GitHub', async () => {
+  main.configure({ runner: fakeCli([]), now: () => clock, timer: false })
+  worker = await mountWorker(main, { host: mockHost() })
+  await worker.request('github.turn', { on: true })
+  for (let i = 0; i < 100 && !worker.posts.some((p) => (p.payload as GitHubStatus).error); i++) await new Promise((go) => setTimeout(go, 1))
+  assert.equal((await worker.request('github.get')).error, 'no-gh')
 })
 
 test('since when a worker is open is asked for once, also over a restart, and a follow-up keeps it', async () => {

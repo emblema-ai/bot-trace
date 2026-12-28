@@ -866,7 +866,7 @@ export function renderApp(input: ViewInput): string {
       const filters = filtersOf(input.ui)
       const { analyze: a = NO_ANALYSIS, analysis, folds = new Set<string>(), timeZone = HERE } = input
       const analyze = { button: analyzeButton(a), preview: state.data && analysis ? analyzePreview(a, analysis, analyzedPart(state.data, filters), folds.has(DATA_FOLD)) : '' }
-      return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, analyze })}</main>${foot}</div>`
+      return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, now: input.now, analyze })}</main>${foot}</div>`
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     const head = renderHeader(v, snap, graph)

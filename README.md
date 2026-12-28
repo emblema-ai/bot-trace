@@ -36,7 +36,7 @@ blocked), and **who has the ball**: for each piece of bot work, who was handed i
 when.
 
 And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
-take, which bots get asked most, and what stands still**.
+take, what got done, which bots get asked most, and what stands still**.
 
 A bot cannot see the panel. It can read [the same picture as text](#for-a-bot-right-now-as-text).
 
@@ -52,8 +52,10 @@ Bot Trace reads. It does three things more, each only when you ask for it:
   uses your own agent and its tokens. Opening Analyze it sends nothing: only **Start the chat** or
   **Send to** the bot does. See [Analyze it](#analyze-it).
 
-Everything else uses no language model, and nothing needs an API key or a network service: what Bot
-Trace shows comes from the `orca` CLI on your machine.
+Everything else uses no language model, and what Bot Trace shows comes from the `orca` CLI on your machine.
+There is one exception, which is **off until you switch it on**: with **Count them** on the Metrics tab, Bot
+Trace asks GitHub how many of your pull requests were merged and how many commits are in them. See
+[Pull requests and commits](#pull-requests-and-commits).
 
 ## What you see
 
@@ -327,7 +329,7 @@ It asks for:
 | `agent:read` | To read the new mail and which chats work soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
 | `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
-| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout, order of the bots and the last version whose news you know. In the same folder it keeps the picture of right now as text, for a bot. |
+| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout, order of the bots and the last version whose news you know. Once you have pressed **Count them**, also that, and the numbers of GitHub. In the same folder it keeps the picture of right now as text, for a bot. |
 | `settings:own` | To read its own settings: which Orcas to read, and the most workers a device may have. |
 
 ### The commands it runs
@@ -360,6 +362,13 @@ The Metrics tab reads the history with these four, and with the ones above for r
 | `orca orchestration worker-list --json --limit 100` | which worker works in which workspace |
 | `orca bot item list --all --json --limit 100 --bot <name>` | every item of a bot, closed ones too |
 | `orca bot item show --json <number>` | when the status of an item changed, for the items that changed in the last 14 days or are in Needs you |
+
+One command asks GitHub, and only after you have pressed **Count them** (`src/github.ts`). GitHub is the only
+service outside Orca that Bot Trace asks. See [Pull requests and commits](#pull-requests-and-commits):
+
+| Command | Used for |
+| --- | --- |
+| `gh api graphql -f query=<query> -f q='author:@me is:pr is:merged merged:<from>..<to>'` | how many of your pull requests were merged in that time, and how many commits each has; with `-f after=<cursor>` for the next 100 |
 
 For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number>`, to macOS `open`
 (no shell), and Orca shows the item. For **Open chat** it hands over `orca://bot/<bot-id>` the same
@@ -398,14 +407,16 @@ chats and the workers of each bot worked, by server and hour, for the last 7 day
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
-item's history. All of a plugin's storage together may have 5 MB. So of a very long list only the newest part is
-stored, at most 1.7 MB, about 2,800 pieces of work, and numbers of the Metrics tab over 2.6 MB are not stored but read
-anew after a restart. The panel gets all of it either way.
+item's history. Of GitHub's answers it stores two numbers for each day of the last two weeks, their sums and when it asked,
+under 1 KB, and nothing at all while that is off. All of a plugin's storage together may have 5 MB. So of a very long list
+only the newest part is stored, at most 1.7 MB, about 2,800 pieces of work, and numbers of the Metrics tab over 2.6 MB are
+not stored but read anew after a restart. The panel gets all of it either way.
 
 Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
 of bots, servers and workspaces, the titles of items, pieces of work, workers' tasks and bots' own
 chats at work, pull request links, the subjects of questions without an answer, the short reasons of stuck
-workers, how long each bot worked, how busy each server is, and when it was read. Only your own
+workers, how long each bot worked, how many items each got done, the numbers of GitHub if you count them, how busy
+each server is, and when it was read. Only your own
 user can read them. An update or turning Bot Trace off leaves them; removing it deletes them, with
 everything else it stores.
 
@@ -453,6 +464,9 @@ numbers are over 10 minutes old, every 10 minutes while it stays open, and on Re
 the last numbers with their time until the new ones are in, and runs four commands at a time, so that
 the other tabs do not wait for it. The first read opens every item that changed in 14 days and can
 take half a minute or more; a later one opens only what changed since.
+
+GitHub is asked only after you have pressed **Count them**, only while the Metrics tab shows, and at most every 15
+minutes, one request at a time. The rest of the tab never waits for it.
 
 Item reads are one CLI call per bot, so with many bots they are most of the calls. The titles of the
 workers' tasks are one call for each bot with a live worker, at most four at a time on one Orca. With the panel
@@ -502,6 +516,11 @@ everything it had is still there. The last 5 hours, which decide nothing, are on
 **New in 0.18.0: how long each bot worked.** The text has one short block for the last 24 hours. In `now.json`,
 `workingTime` is new: for each bot the minutes of its own chats and of its workers, by server, in the last 24 hours and
 the last 7 days, since when they are counted, and how long a server was not read. The rest is as it was.
+
+**New in 0.19.0: what got done.** In `now.json`, `done` is new: the items done, by bot, and the pull requests merged with
+their commits if you [count them](#pull-requests-and-commits), for the last 24 hours and 7 days and the same time before.
+They are counted while the Metrics tab is open, so they have their own time, `countedAt`, and after a day without the tab
+they are `null`. A `note` says what they do not tell. The text has none of this, and the rest is as it was.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
@@ -608,6 +627,7 @@ The **Metrics** tab, and the report command below, count the same way with the s
 | --- | --- |
 | Your answers | from an item entering Needs you until your answer: the typical wait, what the slowest quarter took at least, by day and at night, and how many wait now. Waits a bot ended, waits you ended without an answer and open ones are counted apart |
 | What got done | the items in the state done, by the time they were closed; canceled ones do not count. The bots with the most of them as bars, and all of them in the fold |
+| Pull requests merged, commits in them | only if you count them, from GitHub: see [Pull requests and commits](#pull-requests-and-commits) |
 | Who gets asked | the questions each bot got from other bots, its share of all questions, and its typical time to a first reply; the handoffs it got stand apart, as many only bring news |
 | Busiest pairs | questions and handoffs from one bot to another, the most questions first; click a pair to see it on the graph |
 | Items | opened, closed and open now. The open ones without a change for 7 days unfold by bot, each with **Open item** |
@@ -625,6 +645,29 @@ What to keep in mind:
 - Orca does not record when a stuck worker moved on, so those times are estimated from its later mail.
 - Asks whose bot is not known, and a bot's mail with its own workers, are left out.
 - A server that could not be read shows as not read, never as zero.
+
+### Pull requests and commits
+
+**New in 0.19.0.** Orca knows only some of your pull requests, so these two numbers come from GitHub. They are **off
+until you press Count them** on the Metrics tab. **Stop asking GitHub**, in the same place, switches them off again and
+deletes what was counted.
+
+- **What it needs.** GitHub's own command [`gh`](https://cli.github.com), signed in, on the computer that runs Bot
+  Trace. Bot Trace never reads or shows its login. Without `gh`, without a login or without an answer the tab says so,
+  and never shows a 0.
+- **What it sends.** One search: your merged pull requests between two times. Nothing of your bots, items or
+  messages goes to GitHub, and Bot Trace changes nothing there.
+- **What it asks for, and keeps.** How many there are, and the number of commits of each. It asks for no title, link or name of a
+  repository. It keeps the sums of each day.
+- **When.** While the Metrics tab shows, at most every 15 minutes. The first time it asks for 14 days, day by day, which can
+  take a minute. After that it asks again only for today and for the days in which a period begins.
+- **Whose they are.** Those of the account that `gh` is signed in with, in every repository, whoever worked on them. If
+  you sign in with another account, press **Stop asking GitHub** and **Count them** again: the days that are over are
+  still those of the old one.
+- **All bots together only.** GitHub does not know which bot made a pull request. With a server or a bot picked, the two
+  numbers are left out.
+- **What they do not tell.** The commits are the ones in those pull requests, no others. Their number says little about how much
+  was done, as one pull request can have 1 or 45.
 
 ### Analyze it
 
@@ -653,6 +696,7 @@ each press. The answer comes in that chat, not in Bot Trace, and uses that agent
 | the numbers of the tab for the server, bot and period you picked, and of the period before | the text of a message or of an item |
 | the names of your bots and servers | the subject of a message |
 | the titles of the items that wait for you or have not changed for 7 days, at most 12 of each | the reason a read failed |
+| the pull requests and commits, if you count them | |
 | which reads failed, on which server | |
 
 It goes to the agent as any chat does, so to the company that runs its model. The whole text is an
@@ -675,8 +719,8 @@ bun tools/report.ts --days 7 --json   # everything, with each ask listed
 bun tools/report.ts --help            # night hours, servers to leave out, writing to files
 ```
 
-It runs the read commands of the first two tables above, except the ones for new mail, open items, a bot's work and open sessions. It
-names the servers it read, the first day their mail covers, and every read that failed. The report
+It runs the read commands of the first two tables above, except the ones for new mail, open items, a bot's work and open sessions, and
+never asks GitHub. It names the servers it read, the first day their mail covers, and every read that failed. The report
 holds the names of your bots, subjects and item titles, but no text of a message or an item. Keep it
 out of any repository; `--out` refuses to write into one.
 
@@ -694,7 +738,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, working time, live list, devices, store, Orca's limits, metrics, analyze, picture for a bot, panel view, what's new and report tests
+orca plugin test . --json      # model, CLI, worker, graph, working time, live list, devices, store, Orca's limits, metrics, GitHub, analyze, picture for a bot, panel view, what's new and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -707,7 +751,8 @@ tests check that every stored value stays under Orca's 256 KiB cap; for the Metr
 tests measure every answer to the panel as Orca does (`test/orca-limits.ts`). `test/fixtures/report.ts` makes up the mail and items for the metrics,
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
 pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
-is replaced can start nothing.
+is replaced can start nothing. No test asks GitHub either: `test/fixtures/github.ts` stands in for it, and such a
+worker has no `gh`.
 
 The picture for a bot goes to the folder whose `storage.json` has what the worker has just stored, so a
 check or a test, whose storage is a stand-in, never writes one. Loaded from a folder, Bot Trace has its
