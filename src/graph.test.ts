@@ -2,36 +2,34 @@
 // panel, and the SVG it writes.
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
+import { layoutCircle } from './circle'
 import {
-  NODE_R,
-  ROW_H,
   YOU,
   buildGraph,
-  edgeGeometry,
   edgeId,
   findEdge,
   graphMarks,
-  fitLabel,
   graphSvg,
   isQuiet,
-  layoutGraph,
   levelOf,
   liveCount,
   liveWords,
   nodeMarks,
   nodeTitle,
   pairId,
-  ringOrder,
   standsOut,
   strokeFor,
   type Graph,
   type Level
 } from './graph'
 import type { BotLink, NeedsYouItem, StuckItem } from './model'
+import { newRing } from './ring'
 import type { Filters, Snapshot } from './snapshot'
 
 const ALL7: Filters = { mac: 'all', bot: 'all', window: '7d' }
 const snap = (): Snapshot => fixtureList().snapshot!
+/** The graph as the default layout draws it. */
+const layoutOf = (g: Graph, s: Snapshot, width = 456) => layoutCircle(g, width, newRing(s, g.now))
 
 test('the graph has every bot and You; lines count handoffs and questions; items point at You', () => {
   const g = buildGraph(snap(), ALL7, FIXTURE_NOW)
@@ -113,56 +111,10 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
   return { snap: snapshot, now }
 }
 
-test('about 20 bots fit a narrow panel: rows apart, labels inside, nothing on top of anything', () => {
-  const { snap: s, now } = bigSnapshot()
-  const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  assert.equal(g.nodes.length, 21)
-  for (const width of [320, 380, 520, 900]) {
-    const layout = layoutGraph(g, width, s.macs)
-    assert.equal(layout.nodes.size, 21)
-    const placed = [...layout.nodes.values()]
-    const you = layout.nodes.get(YOU)!
-    assert.deepEqual([you.x, you.y], [layout.cx, layout.cy])
-    for (const p of placed) {
-      assert.ok(p.y - p.r >= 0 && p.y + p.r <= layout.height, `${p.id} fits top to bottom at ${width}`)
-      // The label, at 6.6 px a character, stays inside the panel.
-      const text = Math.max(...p.lines.map((l) => l.length)) * 6.6
-      if (p.side === 'right') assert.ok(p.x + p.r + 6 + text <= layout.width + 2, `${p.id}'s label fits at ${width}`)
-      if (p.side === 'left') assert.ok(p.x - p.r - 6 - text >= -2, `${p.id}'s label fits at ${width}`)
-      assert.ok(p.lines.length <= 2)
-    }
-    for (const a of placed)
-      for (const b of placed) {
-        if (a.id >= b.id) continue
-        assert.ok(Math.hypot(a.x - b.x, a.y - b.y) >= a.r + b.r + 6, `${a.id} and ${b.id} overlap at ${width}`)
-        // Two bots on one side are a full row apart, so their labels never touch.
-        if (a.side === b.side && a.side !== 'center') assert.ok(Math.abs(a.y - b.y) >= ROW_H - 0.01, `${a.id} and ${b.id} share a row at ${width}`)
-      }
-  }
-})
-
-test('bots that mail each other sit close: the busiest pair face each other in the top row', () => {
-  const { snap: s, now } = bigSnapshot()
-  const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  const order = ringOrder(g, s.macs)
-  assert.deepEqual(order.slice(0, 2).sort(), ['App Builder', 'Bridge Bot'])
-  const layout = layoutGraph(g, 380, s.macs)
-  const a = layout.nodes.get('App Builder')!
-  const b = layout.nodes.get('Bridge Bot')!
-  assert.equal(a.y, b.y)
-  assert.notEqual(a.side, b.side)
-  // The seven bots with mail come first; then those without, this Orca's before Build Box's.
-  const busy = new Set(g.nodes.filter((n) => n.traffic > 0).map((n) => n.id))
-  assert.equal(busy.size, 7)
-  assert.ok(order.slice(0, 7).every((id) => busy.has(id)))
-  assert.deepEqual(order.slice(7, 10), ['Design Desk', 'Inbox Sorter', 'Performance Coach'])
-})
-
 test('the SVG draws badges, red rings, live dots and lines that grow with the count', () => {
   const { snap: s, now } = bigSnapshot()
   const g: Graph = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  const layout = layoutGraph(g, 380, s.macs)
-  const svg = graphSvg(g, layout, { macs: s.macs, period: 'the last 24 hours' })
+  const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs, period: 'the last 24 hours' })
   assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'))
   assert.equal(svg.match(/data-node="/g)?.length, 21)
   assert.equal(svg.match(/data-edge="/g)?.length, g.edges.length)
@@ -188,7 +140,7 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
   const idle = (snap: Snapshot) => buildGraph(snap, all, now).nodes.filter((n) => n.idle).map((n) => n.id)
   const draw = (snap: Snapshot) => {
     const g = buildGraph(snap, all, now)
-    return graphSvg(g, layoutGraph(g, 380, snap.macs), { macs: snap.macs })
+    return graphSvg(g, layoutOf(g, snap), { macs: snap.macs })
   }
   assert.deepEqual(idle(s), ['Release Desk', 'Test Bench'])
   const svg = draw(s)
@@ -213,7 +165,7 @@ test('the marks are counted as they are drawn, and a stuck worker of an unknown 
   const all = { mac: 'all', bot: 'all', window: '24h' } as const
   const g = buildGraph(s, all, now)
   const marks = graphMarks(g)
-  const drawn = (cls: string) => graphSvg(g, layoutGraph(g, 380, s.macs), { macs: s.macs }).split(`class="${cls}"`).length - 1
+  const drawn = (cls: string) => graphSvg(g, layoutOf(g, s), { macs: s.macs }).split(`class="${cls}"`).length - 1
   // Test Bench would be idle too, but its ring is red.
   assert.deepEqual([marks.idle, marks.stuck], [['Release Desk'], ['Test Bench']])
   assert.equal(marks.idle.length, drawn('idle-ring'))
@@ -257,28 +209,10 @@ test('a chat of its own at work is a small ring under its bot, beside a dot for 
   assert.deepEqual([liveWords(count), liveWords({ all: 1, workers: 0, chats: 1 }), liveWords({ all: 0, workers: 0, chats: 0 })], ['10 live: 7 workers, 3 bot chats', '1 live: 0 workers, 1 bot chat', '0 live'])
 })
 
-test('a line runs from rim to rim, with an arrowhead at each end that got mail', () => {
-  const a = { id: 'a', x: 0, y: 0, r: 13, side: 'left' as const, lines: ['a'] }
-  const b = { id: 'b', x: 200, y: 0, r: 13, side: 'right' as const, lines: ['b'] }
-  const nums = (d: string) => d.match(/-?[\d.]+/g)!.map(Number)
-  const from = (p: { x: number; y: number }, x: number, y: number) => Math.hypot(x - p.x, y - p.y)
-  const near = (value: number, want: number) => assert.ok(Math.abs(value - want) < 0.2, `${value} is not ${want}`)
-  const one = edgeGeometry(a, b, ['b'], 10)
-  const [sx, sy, , , ex, ey] = nums(one.d)
-  // It leaves a's rim and ends inside the arrowhead, whose point is at b's rim.
-  near(from(a, sx, sy), 15)
-  near(from(b, ex, ey), 22)
-  assert.equal(one.tips.length, 1)
-  near(from(b, ...(nums(one.tips[0]).slice(0, 2) as [number, number])), 15)
-  const both = edgeGeometry(a, b, ['b', 'a'], 10)
-  assert.deepEqual(both.tips.map((d) => Math.round(from(a, ...(nums(d).slice(0, 2) as [number, number])))), [15, 185])
-  assert.deepEqual([both.mx, both.my], [one.mx, one.my], 'the number stays where it is')
-})
-
 test('a selected bot stands out with its lines and their bots, a selected line with its two', () => {
   const { snap: s, now } = bigSnapshot()
   const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  const layout = layoutGraph(g, 380, s.macs)
+  const layout = layoutOf(g, s)
   const node = graphSvg(g, layout, { selection: { kind: 'node', id: 'Release Desk' }, macs: s.macs })
   const near = (svg: string, attr: string) => [...svg.matchAll(new RegExp(`class="[^"]* near[^"]*" ${attr}="([^"]+)"`, 'g'))].map((m) => m[1]).sort()
   assert.match(node, /class="bt-graph focus"/)
@@ -310,7 +244,7 @@ function mailed(...mail: ['a' | 'b', number, ('question' | 'open')?][]): { snap:
 const line = (m: { snap: Snapshot; now: number }, f = DAY24, later = 0) => findEdge(buildGraph(m.snap, f, m.now + later).edges, pairId('Desk Keeper', 'Release Desk'))!
 const drawn = (m: { snap: Snapshot; now: number }, f = DAY24) => {
   const g = buildGraph(m.snap, f, m.now)
-  const svg = graphSvg(g, layoutGraph(g, 380, m.snap.macs), { macs: m.snap.macs, period: 'the last 24 hours' })
+  const svg = graphSvg(g, layoutOf(g, m.snap), { macs: m.snap.macs, period: 'the last 24 hours' })
   return /<g class="edge [^"]*" data-edge="Desk Keeper→Release Desk".*?<\/g>/.exec(svg)![0]
 }
 
@@ -363,7 +297,7 @@ test('two bots share one line: an arrowhead at each end that got mail, one numbe
   // On the whole graph: a line for each pair, a head for each way of one, and one for each dashed line.
   const { snap: s, now } = bigSnapshot()
   const g = buildGraph(s, DAY24, now)
-  const svg = graphSvg(g, layoutGraph(g, 380, s.macs), { macs: s.macs })
+  const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs })
   const mail = g.edges.filter((e) => e.kind === 'mail')
   assert.equal(mail.length, new Set(s.links.map((l) => pairId(l.from, l.to))).size)
   assert.equal(mail.reduce((n, e) => n + e.count, 0), g.links.length)
@@ -375,23 +309,18 @@ test('brighter lines are drawn over fainter ones, whatever their count', () => {
   // The busiest pair wrote last 8 hours ago; one message is new.
   const links = s.links.map((l) => ({ ...l, at: l.from === 'Voice Builder' ? now : l.from === 'Release Desk' ? now - 3 * H : now - 8 * H }))
   const g = buildGraph({ ...s, links }, DAY24, now)
-  const levels = [...graphSvg(g, layoutGraph(g, 380, s.macs), {}).matchAll(/<g class="edge ([\w-]+)"/g)].map((m) => m[1])
+  const levels = [...graphSvg(g, layoutOf(g, s), {}).matchAll(/<g class="edge ([\w-]+)"/g)].map((m) => m[1])
   assert.deepEqual([...new Set(levels)], ['faint', 'medium', 'needs-you', 'bright'])
   assert.deepEqual(levels, [...levels].sort((a, b) => ['faint', 'medium', 'needs-you', 'bright'].indexOf(a) - ['faint', 'medium', 'needs-you', 'bright'].indexOf(b)))
 })
 
-test('names are escaped and long ones break onto two lines', () => {
+test('names are escaped', () => {
   const { snap: s, now } = bigSnapshot()
   const evil = '<img src=x onerror="alert(1)"> & co'
   s.botHomes.push({ name: evil, mac: 'Build Box', id: null })
   s.links.push({ key: 'x', at: now - 1000, type: 'handoff', from: evil, to: 'Release Desk', mac: 'Build Box', subject: 's', traceId: 't', open: false })
   const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  const svg = graphSvg(g, layoutGraph(g, 380, s.macs), { macs: s.macs })
+  const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs })
   assert.ok(!svg.includes('<img'), 'no markup from a name gets through')
   assert.ok(svg.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'))
-  assert.deepEqual(fitLabel('Night Shift Release Captain', 18), ['Night Shift', 'Release Captain'])
-  assert.deepEqual(fitLabel('Docs Bot', 18), ['Docs Bot'])
-  assert.deepEqual(fitLabel('Supercalifragilisticexpialidocious', 10), ['Supercali…'])
-  assert.equal(fitLabel('Survey builder and more words here', 12).length, 2)
-  assert.ok(NODE_R > 0)
 })

@@ -509,14 +509,13 @@ test('Open chat says beside its own button that it is opening, then a short line
 const menu = (html: string) => /<select data-filter="layout"[^>]*>(.*?)<\/select>/.exec(html)?.[1]
 
 test('Layout is the last choice of the filter row, on the Graph tab only, and Circle is the default', () => {
-  const ORDER = ['Graph', 'Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
+  const ORDER = ['Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
   const names = [...menu(view())!.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)</g)].map((m) => ({ value: m[1], picked: m[2] !== undefined, label: m[3] }))
   assert.deepEqual(names.map((n) => n.label), ORDER)
   assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
   assert.deepEqual([...view().matchAll(/data-filter="(\w+)"/g)].map((m) => m[1]).slice(-1), ['layout'])
   assert.equal(menu(view({ tab: 'ball' })), undefined)
   assert.equal(menu(view({ tab: 'metrics' })), undefined)
-  assert.match(menu(view({ layout: 'graph' }))!, /<option value="graph" selected>Graph</)
 })
 
 test('who has not picked a layout sees Circle: with nothing stored, and with what 0.11.0 stored', () => {
@@ -525,13 +524,22 @@ test('who has not picked a layout sees Circle: with nothing stored, and with wha
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
   assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null })
   assert.match(view(normalizeUi(old)), /<option value="circle" selected>/)
-  // Who picked Graph since then keeps it.
-  assert.equal(normalizeUi(JSON.parse(JSON.stringify({ ...old, layout: 'graph' }))).layout, 'graph')
+})
+
+test('who still has the removed layout "graph" stored sees Circle, picked in the menu, and keeps all the rest', () => {
+  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'graph', ring: null, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
+  const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
+  assert.deepEqual(ui, { ...old, layout: 'circle' })
+  assert.equal(view(ui), view({ ...ui, layout: 'circle' }))
+  assert.deepEqual([...menu(view(ui))!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
+  assert.ok(!menu(view(ui))!.includes('"graph"'))
+  // The tab keeps its name.
+  assert.match(view(ui), /data-tab="graph" aria-selected="true">Graph<\/button>/)
 })
 
 test('the picked layout is remembered, and one it does not know falls back to Circle', () => {
   for (const layout of Object.keys(LAYOUTS)) assert.equal(normalizeUi(JSON.parse(JSON.stringify({ ...DEFAULT_UI, layout }))).layout, layout)
-  for (const layout of ['spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'circle', String(layout))
+  for (const layout of ['graph', 'spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'circle', String(layout))
   assert.equal(normalizeUi({ ring: { talk: 'x' } }).ring, null)
   const ring = { talk: ['Docs Bot'], quiet: ['Release Desk'], at: 5 }
   assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify({ ring }))).ring, ring)

@@ -210,9 +210,9 @@ export type Placed = {
   lean?: number
   dots?: number
   side: 'left' | 'right' | 'center'
-  /** The label, broken into at most two lines that fit beside the node. */
+  /** The label, broken into at most two lines. */
   lines: string[]
-  /** Where the label is, when it is not just beside the node: its near end (or, for `center`, its middle) and its middle line. */
+  /** Where the label of a bot is: its near end (or, for `center`, its middle) and its middle line. */
   label?: { x: number; y: number; width: number; height: number; leader: string | null }
 }
 
@@ -229,98 +229,13 @@ export type Layout = {
   cx: number
   cy: number
   nodes: Map<string, Placed>
-  /** How thick the lines are drawn, beside those of the Graph. */
+  /** How thick the lines are drawn: 1 is as `strokeFor` says. */
   thickness: number
   line: (e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number) => Line
 }
 
 export const NODE_R = 13
 export const YOU_R = 22
-/** Room each bot needs, top to bottom: the node, its live-worker dots and a two-line label. */
-export const ROW_H = 40
-/** Width of one character of the 12 px label font, for fitting labels without measuring. */
-const CHAR_W = 6.6
-
-/**
- * The order bots are placed in (see layoutGraph): a chain that always takes the bot most tied to
- * the last one placed, then to any placed one, so that bots that mail each other sit close. Bots
- * with no mail in the period follow, grouped by Orca.
- */
-export function ringOrder(g: Graph, macs: readonly string[]): string[] {
-  const bots = g.nodes.filter((n) => n.kind === 'bot')
-  const weight = new Map<string, number>()
-  const key = (a: string, b: string) => (a < b ? `${a}\n${b}` : `${b}\n${a}`)
-  const tie = (a: string, b: string) => weight.get(key(a, b)) ?? 0
-  for (const e of g.edges) if (e.kind === 'mail') weight.set(key(e.from, e.to), tie(e.from, e.to) + e.count)
-  const macRank = (mac: string | null) => {
-    const i = mac ? macs.indexOf(mac) : -1
-    return i >= 0 ? i : macs.length
-  }
-  const byTraffic = (a: GraphNode, b: GraphNode) =>
-    b.traffic - a.traffic || macRank(a.mac) - macRank(b.mac) || b.needsYou - a.needsYou || a.id.localeCompare(b.id)
-  const left = bots.filter((n) => n.traffic > 0).sort(byTraffic)
-  const order: string[] = []
-  while (left.length > 0) {
-    const last = order[order.length - 1]
-    let pick = 0
-    let best = 0
-    if (last !== undefined)
-      left.forEach((n, i) => {
-        const w = tie(last, n.id) * 1000 + order.reduce((sum, id) => sum + tie(id, n.id), 0)
-        if (w > best) {
-          best = w
-          pick = i
-        }
-      })
-    order.push(left.splice(pick, 1)[0].id)
-  }
-  const idle = bots.filter((n) => n.traffic === 0).sort((a, b) => macRank(a.mac) - macRank(b.mac) || b.needsYou - a.needsYou || a.id.localeCompare(b.id))
-  return [...order, ...idle.map((n) => n.id)]
-}
-
-/** Breaks a label into at most two lines of `max` characters, at spaces when it can. */
-export function fitLabel(label: string, max: number): string[] {
-  if (label.length <= max) return [label]
-  const cut = (text: string) => (text.length <= max ? text : `${text.slice(0, Math.max(1, max - 1)).trimEnd()}…`)
-  const words = label.split(' ')
-  let first = ''
-  while (words.length > 0 && (first ? `${first} ${words[0]}` : words[0]).length <= max) first = first ? `${first} ${words.shift()}` : (words.shift() ?? '')
-  if (!first) return [cut(label)]
-  return words.length > 0 ? [first, cut(words.join(' '))] : [first]
-}
-
-/**
- * Bots sit in two facing columns round You, one row apart, so every label has its own row beside
- * its node and the panel can stay narrow. The ring order alternates sides row by row: bots that
- * mail each other face each other and their lines cross the open middle instead of running
- * along a column. The columns bow outwards (a convex ring), so a line between two bots on one
- * side passes inside the others, not through them.
- */
-export function layoutGraph(g: Graph, width: number, macs: readonly string[] = []): Layout {
-  const w = Math.max(280, Math.round(width))
-  const order = ringOrder(g, macs)
-  const rows = Math.max(1, Math.ceil(order.length / 2))
-  const labelW = Math.min(170, Math.max(84, w * 0.27))
-  const ry = Math.max(110, (rows * ROW_H) / 2)
-  const rx = Math.min(Math.max(48, w / 2 - labelW - NODE_R - 8), ry * 1.3)
-  const top = 34
-  const cx = w / 2
-  const cy = top + ry
-  const height = Math.round(cy + ry + 34)
-  const maxChars = Math.floor(labelW / CHAR_W)
-  const nodes = new Map<string, Placed>()
-  order.forEach((id, i) => {
-    const side = i % 2 === 0 ? 'right' : 'left'
-    const y = cy - ry + (Math.floor(i / 2) + 0.5) * ((2 * ry) / rows)
-    const t = (y - cy) / ry
-    const dx = rx * (0.45 + 0.55 * Math.sqrt(Math.max(0, 1 - t * t)))
-    const node = g.nodes.find((n) => n.id === id)
-    nodes.set(id, { id, x: side === 'right' ? cx + dx : cx - dx, y, r: NODE_R, side, lines: fitLabel(node?.label ?? id, maxChars) })
-  })
-  if (g.nodes.some((n) => n.id === YOU)) nodes.set(YOU, { id: YOU, x: cx, y: cy, r: YOU_R, side: 'center', lines: ['You'] })
-  return { width: w, height, cx, cy, nodes, thickness: 1, line: (_, a, b, heads, size) => edgeGeometry(a, b, heads, size) }
-}
-
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
@@ -336,38 +251,6 @@ export function arrowhead(x: number, y: number, ux: number, uy: number, size: nu
   const back = { x: x + ux * size, y: y + uy * size }
   const half = size / 2
   return `M${n1(x)},${n1(y)} L${n1(back.x - uy * half)},${n1(back.y + ux * half)} L${n1(back.x + uy * half)},${n1(back.y - ux * half)} z`
-}
-
-/**
- * A slightly bent line from node to node, with an arrowhead of `size` at the ends in `heads`. The
- * line ends inside its arrowheads, so that a thick one never shows beside a tip.
- */
-export function edgeGeometry(a: Placed, b: Placed, heads: readonly string[], size: number): Line {
-  const bend = 0.06
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const len = Math.hypot(dx, dy) || 1
-  const cxp = (a.x + b.x) / 2 + (-dy / len) * bend * len
-  const cyp = (a.y + b.y) / 2 + (dx / len) * bend * len
-  const toward = (p: Placed, gap: number) => {
-    const ux = cxp - p.x
-    const uy = cyp - p.y
-    const l = Math.hypot(ux, uy) || 1
-    return { x: p.x + (ux / l) * (p.r + gap), y: p.y + (uy / l) * (p.r + gap), ux: ux / l, uy: uy / l }
-  }
-  const end = (p: Placed) => toward(p, heads.includes(p.id) ? 2 + size * 0.7 : 2)
-  const tip = (p: Placed) => {
-    const t = toward(p, 2)
-    return arrowhead(t.x, t.y, t.ux, t.uy, size)
-  }
-  const s = end(a)
-  const e = end(b)
-  return {
-    d: `M${n1(s.x)},${n1(s.y)} Q${n1(cxp)},${n1(cyp)} ${n1(e.x)},${n1(e.y)}`,
-    tips: [a, b].filter((p) => heads.includes(p.id)).map(tip),
-    mx: n1((a.x + 2 * cxp + b.x) / 4),
-    my: n1((a.y + 2 * cyp + b.y) / 4)
-  }
 }
 
 export type Selection = { kind: 'node' | 'edge'; id: string } | null
@@ -563,23 +446,17 @@ export function placeNumbers(edges: readonly GraphEdge[], along: (e: GraphEdge) 
 }
 
 /** The label, and one target for it and the dot, so that pointing does not stop in the gap between. */
-function nodeLabel(n: GraphNode, p: Placed): { hit: string; text: string } {
+function nodeLabel(p: Placed, at: NonNullable<Placed['label']>): { hit: string; text: string } {
   const right = p.side !== 'left'
   const middle = p.side === 'center'
-  const at = p.label
-  const reach = p.r + 10 + Math.max(...p.lines.map((l) => l.length)) * CHAR_W
-  const hit = at
-    ? `<circle class="node-hit" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 6}"/>` +
-      `<rect class="node-hit" x="${n1(middle ? at.x - at.width / 2 - 3 : right ? at.x - 6 : at.x - at.width)}" y="${n1(at.y - at.height / 2)}" width="${n1(at.width + 6)}" height="${n1(at.height)}"/>` +
-      (at.leader ? `<path class="leader" d="${at.leader}"/>` : '')
-    : `<rect class="node-hit" x="${n1(right ? p.x : p.x - reach)}" y="${n1(p.y - 16)}" width="${n1(reach)}" height="32"/>`
-  const gap = p.r + (n.stuck > 0 || n.idle ? 10 : 6)
-  const x = n1(at ? at.x : right ? p.x + gap : p.x - gap)
-  const y = (at ? at.y : p.y) + (p.lines.length > 1 ? -3 : 4)
+  const x = n1(at.x)
   return {
-    hit,
+    hit:
+      `<circle class="node-hit" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 6}"/>` +
+      `<rect class="node-hit" x="${n1(middle ? at.x - at.width / 2 - 3 : right ? at.x - 6 : at.x - at.width)}" y="${n1(at.y - at.height / 2)}" width="${n1(at.width + 6)}" height="${n1(at.height)}"/>` +
+      (at.leader ? `<path class="leader" d="${at.leader}"/>` : ''),
     text:
-      `<text class="node-label" x="${x}" y="${n1(y)}" text-anchor="${middle ? 'middle' : right ? 'start' : 'end'}">` +
+      `<text class="node-label" x="${x}" y="${n1(at.y + (p.lines.length > 1 ? -3 : 4))}" text-anchor="${middle ? 'middle' : right ? 'start' : 'end'}">` +
       p.lines.map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : 13}">${esc(line)}</tspan>`).join('') +
       '</text>'
   }
@@ -617,7 +494,8 @@ export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): stri
     const p = layout.nodes.get(n.id)
     if (!p) return ''
     if (n.kind === 'you') return nodeGroup(pen, n, `${nodeDot(n, p)}<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>${nodeMarks(n, p)}`)
-    const label = nodeLabel(n, p)
+    if (!p.label) return ''
+    const label = nodeLabel(p, p.label)
     return nodeGroup(pen, n, label.hit + nodeDot(n, p) + label.text + nodeMarks(n, p))
   })
   // The nodes lie over the lines.

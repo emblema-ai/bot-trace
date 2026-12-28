@@ -3,7 +3,7 @@
 // (graph.ts); a layout says where everything goes and how the mail between two bots looks.
 import { layoutCircle } from './circle'
 import { drawCloser } from './closer'
-import { graphSvg, layoutGraph, type DrawOptions, type Graph } from './graph'
+import { graphSvg, type DrawOptions, type Graph } from './graph'
 import { drawHubs } from './hubs'
 import { drawLines } from './lines'
 import type { Ring } from './ring'
@@ -11,7 +11,6 @@ import { drawThreads } from './threads'
 import { drawTimeline } from './timeline'
 
 export const LAYOUTS = {
-  graph: 'Graph',
   circle: 'Circle',
   lines: 'Lines',
   closer: 'Closer to you',
@@ -29,15 +28,13 @@ export function isLayout(value: unknown): value is LayoutName {
 }
 
 /**
- * `length`: how long the picked period is. `timeZone`: for the hours of the Timeline. `ring`: the order of the bots in every layout but the
- * Graph, worked out only when one of them shows.
+ * `length`: how long the picked period is. `timeZone`: for the hours of the Timeline. `ring`: the order
+ * of the bots.
  */
 export type LayoutInput = DrawOptions & { width: number; length: number; timeZone: string; macs: readonly string[]; ring: () => Ring }
 
 export function drawLayout(name: LayoutName, g: Graph, input: LayoutInput): string {
   switch (name) {
-    case 'graph':
-      return graphSvg(g, layoutGraph(g, input.width, input.macs), input)
     case 'circle':
       return graphSvg(g, layoutCircle(g, input.width, input.ring()), input)
     case 'lines':

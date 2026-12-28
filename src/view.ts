@@ -39,7 +39,7 @@ export type UiState = {
   window: Window
   /** How the Graph tab draws the bots. */
   layout: LayoutName
-  /** The order of the bots in every layout but the Graph, kept so that nobody moves: see keepRing. */
+  /** The order of the bots, kept so that nobody moves: see keepRing. */
   ring: Ring | null
   selection: Selection
   /** The trace open as a swimlane, if any. */
@@ -221,7 +221,6 @@ function macLine(snap: Snapshot, graph: Graph): string {
 
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
-  graph: '',
   circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',

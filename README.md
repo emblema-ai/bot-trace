@@ -7,7 +7,7 @@ it has saved.
 ## What it tells you at a glance
 
 1. **The whole picture.** Every bot is on one graph with You, in a circle around you unless you pick
-   one of six other layouts, and lines show who hands work to whom. A bright line is what happens
+   one of five other layouts, and lines show who hands work to whom. A bright line is what happens
    now, or a question that still has no answer; a faint one is old. Point at a bot to see only its
    lines, and click a bot for its work, or a line for the messages behind it.
 2. **How your bots are spread over your devices.** A bot's colour is the device it lives on, so if
@@ -91,13 +91,12 @@ everything again.
 
 ### The layouts
 
-The **Layout** menu on the Graph tab has seven. They show the same bots, items and mail, and Bot Trace
+The **Layout** menu on the Graph tab has six. They show the same bots, items and mail, and Bot Trace
 keeps the one you pick.
 
 | Layout | How it shows your bots |
 | --- | --- |
 | **Circle**, the default | In a ring around You: bots that write to each other most sit side by side, and those without mail at the bottom. |
-| **Graph** | In two columns with You between them: bots that write to each other face each other. |
 | **Lines** | One row for each bot: on the left bows for the mail between them, on the right what each asks you. |
 | **Closer to you** | You are the bar, and the longer a bot waits for you, the closer it stands. |
 | **Timeline** | One row for each bot, with time from left to right: how long each item waits, and when each message went. |
@@ -108,8 +107,8 @@ In Lines, Timeline, Threads and Hubs the bots that need you are at the top, the 
 Circle a bot keeps its place while mail comes in, and in Closer to you its row; at most once a day
 the order is worked out again.
 
-**New in 0.12.0: Circle comes first.** If you update from an older version, you see Circle too. To
-have the old picture back, choose **Graph** in the Layout menu; it stays that way.
+**New in 0.16.0: one layout less.** The layout **Graph** is gone from the menu. If you had picked it,
+you see Circle now. The tab keeps its name.
 
 ### Open chat
 

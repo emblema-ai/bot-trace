@@ -129,6 +129,7 @@ test('names are escaped in every layout', () => {
 
 test('only the names of the menu are layouts', () => {
   assert.ok(NAMES.every(isLayout))
-  for (const other of ['', 'Graph', 'spiral', 'toString', '__proto__', null, 1, ['graph']]) assert.equal(isLayout(other), false, String(other))
-  assert.equal(NAMES[0], 'graph')
+  // "graph" is the one that 0.16.0 removed.
+  for (const other of ['', 'graph', 'Circle', 'spiral', 'toString', '__proto__', null, 1, ['circle']]) assert.equal(isLayout(other), false, String(other))
+  assert.deepEqual(NAMES, ['circle', 'lines', 'closer', 'timeline', 'threads', 'hubs'])
 })
