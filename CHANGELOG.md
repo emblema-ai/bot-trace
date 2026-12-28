@@ -1,0 +1,77 @@
+# What's new in Bot Trace
+
+## 0.17.1 (2026-12-28)
+
+- In the Devices tab, the details of a device are open from the start. If you close them, they stay closed.
+
+## 0.17.0 (2026-12-28)
+
+- New tab "Devices": it names the computer that should take the next worker, and says how many more fit on each one. A bot can read the same before it starts a worker.
+- Bot Trace learns what a worker takes on each of your computers from what it measures there, so the numbers get better over the first days.
+- A disk that is nearly full, too little memory and a computer that does not answer show at once.
+- A click on "live" now opens one list of all workers, with the one that is open the longest at the top.
+- New setting "Most workers per device", if you want a limit of your own.
+
+## 0.16.0 (2026-12-28)
+
+- Click "live" to see every worker and chat that runs now, and the item it works on.
+- Workers on your other servers count too. Some of them were missing before.
+- A second row over the graph shows how many workers run on each server.
+- The list also names the items in progress that no worker is working on.
+- The layout "Graph" is gone. If you had picked it, you see "Circle" now.
+
+## 0.15.0 (2026-12-25)
+
+- "live" also counts a bot's own chats while they work. On the graph, each is a small green ring beside the dots of the workers.
+- Click a bot to see which of its own chats are at work.
+
+## 0.14.0 (2026-12-25)
+
+- Workers that run for days count as live too. They were missing before.
+- Work that is finished no longer counts as moving.
+- The text for your bots says what each worker works on, since when, and whether it works, waits or rests.
+
+## 0.13.0 (2026-12-25)
+
+- Your bots can read what the panel shows, as text and with one command: what needs you, what is stuck and what runs.
+- The text says when it was made, and names each server that could not be read.
+
+## 0.12.0 (2026-12-24)
+
+- New Layout menu with seven ways to draw your bots. "Circle" comes first: bots that write to each other most sit side by side.
+- "Open chat" brings you to a bot's chat in Orca. A double click on a bot does the same.
+- "needs you" now counts the items that wait for you, and "live" the workers. Before, both counted bots.
+
+## 0.11.0 (2026-12-23)
+
+- Two bots share one line on the graph. It is bright while their mail is new or a question has no answer, and then it fades.
+- Point at a bot to see only its own lines.
+
+## 0.10.0 (2026-12-23)
+
+- New button "Analyze it" in the Metrics tab: it sends the numbers to a new chat with your own agent, or to one of your bots. You see first what goes along, and nothing is sent before you press the button.
+- This version asks for one new permission, to start that chat or send that message.
+
+## 0.9.0 (2026-12-22)
+
+- New tab "Metrics": how long your answers take, which bots get asked most and what stands still.
+- It compares the last 24 hours or 7 days with the time before.
+
+## 0.8.0 (2026-12-22)
+
+- The marks over the graph now have numbers: how many bots need you, are idle, are stuck or have live workers.
+- A bar shows how your bots are spread over your servers.
+
+## 0.7.0 (2026-12-22)
+
+- An orange ring marks a bot that sits idle until you answer.
+- Items and stuck workers are cards now, with the question and its answers first and a wide button to open the item.
+
+## 0.6.1 (2026-12-14)
+
+- The page of the plugin has pictures now. The panel is the same as in 0.6.0.
+
+## 0.6.0 (2026-12-14)
+
+- The first version: a graph of your bots and the mail between them, on this Orca and on every paired server.
+- It shows what waits for you, which workers are stuck and why, and who has to act next.

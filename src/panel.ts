@@ -10,6 +10,8 @@ import { analysisData, analysisText, type AnalysisData } from './analyze'
 import { NO_ANALYSIS, PROMPTS, type AnalyzeState, type Picked } from './analyze-view'
 import { DEVICE_FOLDS } from './devices-view'
 import type { TraceDetail } from './model'
+import { VERSION, isNewer } from './news'
+import type { OpenNews } from './news-view'
 import type { ListAnswer, MetricsStatus } from './protocol'
 import type { HomeChat, SendRequest, SendTargets } from './send'
 import { ALL, normalizeSnapshot } from './snapshot'
@@ -51,6 +53,8 @@ let drawing = false
 const folds = new Set<string>()
 /** The device in the large card of the Devices tab, forgotten too. Null: the one that should take the next worker. */
 let device: string | null = null
+/** Where What's new is open; shut again when the panel closes. */
+let news: OpenNews = null
 
 const style = document.createElement('style')
 style.textContent = PANEL_CSS
@@ -111,7 +115,7 @@ function render(): void {
     const { data } = metrics
     const f = filtersOf(ui)
     analysis = analyze.step === 'preview' && data ? analysisData(reportFor(data, f, TIME_ZONE), pickedOnly(data, f)) : null
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, metrics, analyze, analysis, timeZone: TIME_ZONE })
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, news, metrics, analyze, analysis, timeZone: TIME_ZONE })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -454,8 +458,17 @@ async function copyCommand(text: string): Promise<void> {
   if (status) status.textContent = says
 }
 
-/** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
+/** Opens What's new where it was asked for, or shuts it. Either way the line after an update has done its work, and
+ * does not come back for this version, nor for an older one that is installed again. */
+function showNews(next: OpenNews): void {
+  const atFoot = (next ?? news)?.at === 'foot'
+  news = next
+  update({ known: isNewer(ui.known, VERSION) ? ui.known : VERSION })
+  // The button that had the focus is gone, but for the one at the foot.
+  if (!atFoot) root.querySelector<HTMLElement>(next ? '.news-box .news' : '.tab[aria-selected="true"]')?.focus({ preventScroll: true })
+}
 
+/** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
 function jump(name: string): void {
   const find = () => root.querySelector(`[data-section="${CSS.escape(name)}"]`)
   if (!find()) update({ selection: null })
@@ -475,6 +488,8 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'device-details') update({ deviceDetails: !ui.deviceDetails })
   else if (data.action === 'copy') void copyCommand(data.text ?? '')
+  else if (data.action === 'news') showNews(data.at === 'top' ? { at: 'top', since: ui.known } : news?.at === 'foot' ? null : { at: 'foot' })
+  else if (data.action === 'news-close') showNews(null)
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
   else if (data.action === 'analyze-bot') void showAnalyzePreview({ kind: 'bot', server: data.server ?? '', bot: data.name ?? '' })
@@ -633,7 +648,10 @@ if (typeof ResizeObserver === 'function') new ResizeObserver(() => reportSeen())
 
 async function start(): Promise<void> {
   try {
-    ui = normalizeUi(await orca.storage.get(UI_KEY))
+    const stored = await orca.storage.get(UI_KEY)
+    ui = normalizeUi(stored)
+    // From now on it is known which version was here, also if nobody touches anything.
+    if ((stored as Partial<UiState> | null)?.known !== ui.known) save()
     // The worker's last snapshot, so the panel does not open blank; null if it is of an older
     // version, half written or unreadable.
     const cached = await readSnapshot(orca.storage)

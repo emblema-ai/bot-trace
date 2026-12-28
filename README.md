@@ -287,6 +287,15 @@ stuck workers. A double click on a bot does the same. Its limits:
 - If macOS cannot open the link, the reason shows beside the button. Orca does not report back, so Bot
   Trace cannot tell you whether the chat came up.
 
+### What's new
+
+After an update, one quiet line says so: **Updated to 0.18.0 · What's new**. A click on it opens what changed in
+each version since the one you had, the newest first. Open it or close it, and it is gone until the next
+update. It stands under the number of what needs you, in every tab. If you are new to Bot Trace, there is no line.
+
+The small line at the bottom of each tab says which version you have, and opens the same for all versions at any
+time. They are in [CHANGELOG.md](CHANGELOG.md) too.
+
 ## What it asks for, and why
 
 Bot Trace runs code (a worker) on your machine, so Orca asks you to approve it when you install it.
@@ -303,7 +312,7 @@ It asks for:
 | `agent:read` | To read the new mail and which chats work soon after an agent changes status, while the panel shows. |
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
 | `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
-| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout and order of the bots. In the same folder it keeps the picture of right now as text, for a bot. |
+| `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout, order of the bots and the last version whose news you know. In the same folder it keeps the picture of right now as text, for a bot. |
 | `settings:own` | To read its own settings: which Orcas to read, and the most workers a device may have. |
 
 ### The commands it runs
@@ -661,7 +670,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, working time, live list, devices, store, metrics, analyze, picture for a bot, panel view and report tests
+orca plugin test . --json      # model, CLI, worker, graph, working time, live list, devices, store, metrics, analyze, picture for a bot, panel view, what's new and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -678,6 +687,11 @@ is replaced can start nothing.
 The picture for a bot goes to the folder whose `storage.json` has what the worker has just stored, so a
 check or a test, whose storage is a stand-in, never writes one. Loaded from a folder, Bot Trace has its
 own: `plugins-data/local.bot-trace`.
+
+What is new in a version is written once, in `src/news.ts`, for the people who use Bot Trace. The panel shows
+it, `bun tools/changelog.ts` writes `CHANGELOG.md` from it, and `bun tools/changelog.ts 0.18.0` prints one
+entry as the text of its release. A test fails when the version in `orca-plugin.json` has no entry, or when
+the file and the panel differ.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that

@@ -11,6 +11,8 @@ import { STUCK_LABEL, WINDOWS, clip, type Lane, type NeedsYouItem, type StuckIte
 import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
 import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
+import { VERSION, knownVersion } from './news'
+import { NEWS_CSS, newsFoot, newsTop, type OpenNews } from './news-view'
 import type { ListAnswer } from './protocol'
 import { countedSince, hours, notRead, partsOf, timeByBot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
@@ -54,6 +56,8 @@ export type UiState = {
   explain: boolean
   /** The details of the device in the card of the Devices tab: open until somebody closes them. */
   deviceDetails: boolean
+  /** Up to which version the user knows what is new (news.ts). */
+  known: string
 }
 
 export const DEFAULT_UI: UiState = {
@@ -67,7 +71,8 @@ export const DEFAULT_UI: UiState = {
   trace: null,
   showStatus: false,
   explain: false,
-  deviceDetails: true
+  deviceDetails: true,
+  known: VERSION
 }
 
 /** A stored UI state, with anything missing or malformed set back to its default. */
@@ -87,7 +92,8 @@ export function normalizeUi(value: unknown): UiState {
     showStatus: v.showStatus === true,
     explain: v.explain === true,
     // What a version before 0.17.1 stored does not have it.
-    deviceDetails: v.deviceDetails !== false
+    deviceDetails: v.deviceDetails !== false,
+    known: knownVersion(value)
   }
 }
 
@@ -142,6 +148,8 @@ export type ViewInput = {
   /** Analyze it: how far the user is with it, and the numbers that would go along. */
   analyze?: AnalyzeState
   analysis?: AnalysisData | null
+  /** Where What's new is open. */
+  news?: OpenNews
   /** For the hours of the Timeline and of the night; this computer's own time zone when left out. */
   timeZone?: string
 }
@@ -354,6 +362,7 @@ function metricsHeader(v: ViewInput, m: MetricsState): string {
     (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }) : '') +
     (m.error ? `<div class="callout danger">${esc(`The last read failed: ${m.error}`)}</div>` : '') +
     (m.data ? metricsWarnings(m.data) : '') +
+    newsTop(v.ui.known, v.news ?? null) +
     '</header>'
   )
 }
@@ -390,6 +399,7 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
   }
   if (v.requestError) out.push(`<div class="callout danger">${esc(v.requestError)}</div>`)
   if (v.answer?.error) out.push(`<div class="callout danger">${esc(v.answer.error)}</div>`)
+  if (!ui.trace) out.push(newsTop(ui.known, v.news ?? null))
   return `<header class="top">${out.join('')}</header>`
 }
 
@@ -843,13 +853,14 @@ export function renderApp(input: ViewInput): string {
   const gone = snap !== null && input.ui.mac !== ALL && !snap.macs.includes(input.ui.mac)
   const v: ViewInput = gone ? { ...input, ui: { ...input.ui, mac: ALL } } : input
   current = openContext(snap, v.opens, v.folds)
+  const foot = v.ui.trace ? '' : newsFoot(v.news ?? null)
   try {
     if (input.ui.tab === 'metrics' && !input.ui.trace) {
       const state = input.metrics ?? NO_METRICS
       const filters = filtersOf(input.ui)
       const { analyze: a = NO_ANALYSIS, analysis, folds = new Set<string>(), timeZone = HERE } = input
       const analyze = { button: analyzeButton(a), preview: state.data && analysis ? analyzePreview(a, analysis, analyzedPart(state.data, filters), folds.has(DATA_FOLD)) : '' }
-      return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, analyze })}</main></div>`
+      return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, analyze })}</main>${foot}</div>`
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     const head = renderHeader(v, snap, graph)
@@ -858,7 +869,7 @@ export function renderApp(input: ViewInput): string {
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
     else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, { folds: current.folds, details: v.ui.deviceDetails, picked: v.device, nowFile: v.answer?.nowFile })
     else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
-    return `<div class="bt">${head}<main>${body}</main></div>`
+    return `<div class="bt">${head}<main>${body}</main>${foot}</div>`
   } finally {
     current = NO_OPENS
   }
@@ -1102,4 +1113,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
-${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}`
+${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}${NEWS_CSS}`

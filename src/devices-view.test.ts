@@ -295,7 +295,7 @@ test('two small links: how it is worked out, closed at first, and the command th
   const at = (nowFile: string) => command({ answer: { snapshot: five(), refreshing: false, error: null, nowFile } })
   assert.equal(at('/home/sam/.config/orca/plugins-data/local.bot-trace/now.txt'), "date -u; cat '/home/sam/.config/orca/plugins-data/local.bot-trace/now.txt'")
   assert.equal(at("/data/Sam's/now.txt"), "date -u; cat '/data/Sam'\\''s/now.txt'")
-  assert.ok(words(show(five())).endsWith('How this is worked out Copy for a bot'))
+  assert.ok(words(between(show(five()), '<main>', '</main>')).endsWith('How this is worked out Copy for a bot'))
   const html = show(five(), {}, open('how'))
   assert.equal(plain(/<code>(.*?)<\/code>/.exec(html)![1]), nowCommand())
   assert.match(plain(words(html)), /Room for so many more: [^]* Not known: [^]* What one worker takes is learned [^]* it decides nothing\. The plugin's settings can set the most workers of a device\. For a bot on Laptop: the same numbers as text, to decide with\. date -u/)
@@ -308,7 +308,7 @@ test('keyboard and screen reader: real buttons that say what is open, and each i
   assert.equal(new Set(ids).size, ids.length)
   for (const [, list] of html.matchAll(/aria-(?:controls|describedby|labelledby)="(.*?)"/g)) for (const id of list.split(' ')) assert.ok(ids.includes(id), id)
   // What is closed is not on the page, so nothing points there.
-  const closed = show(five(), { deviceDetails: false })
+  const closed = between(show(five(), { deviceDetails: false }), '<main>', '</main>')
   assert.ok(!closed.includes('aria-controls'))
   assert.equal([...closed.matchAll(/aria-expanded="false"/g)].length, 2)
   // The panel finds the focus again by the tag and the data attributes.

@@ -1,0 +1,159 @@
+// What changed for the people who use Bot Trace: an entry for each version, the newest first, in plain
+// text. It is written only here. The panel shows it (news-view.ts), and tools/changelog.ts makes CHANGELOG.md
+// and the text of a release from it. Pure.
+export type Entry = {
+  version: string
+  /** The day of its tag. */
+  date: string
+  lines: readonly string[]
+}
+
+export const NEWS: readonly Entry[] = [
+  {
+    version: '0.17.1',
+    date: '2026-12-28',
+    lines: ['In the Devices tab, the details of a device are open from the start. If you close them, they stay closed.']
+  },
+  {
+    version: '0.17.0',
+    date: '2026-12-28',
+    lines: [
+      'New tab "Devices": it names the computer that should take the next worker, and says how many more fit on each one. A bot can read the same before it starts a worker.',
+      'Bot Trace learns what a worker takes on each of your computers from what it measures there, so the numbers get better over the first days.',
+      'A disk that is nearly full, too little memory and a computer that does not answer show at once.',
+      'A click on "live" now opens one list of all workers, with the one that is open the longest at the top.',
+      'New setting "Most workers per device", if you want a limit of your own.'
+    ]
+  },
+  {
+    version: '0.16.0',
+    date: '2026-12-28',
+    lines: [
+      'Click "live" to see every worker and chat that runs now, and the item it works on.',
+      'Workers on your other servers count too. Some of them were missing before.',
+      'A second row over the graph shows how many workers run on each server.',
+      'The list also names the items in progress that no worker is working on.',
+      'The layout "Graph" is gone. If you had picked it, you see "Circle" now.'
+    ]
+  },
+  {
+    version: '0.15.0',
+    date: '2026-12-25',
+    lines: [
+      '"live" also counts a bot\'s own chats while they work. On the graph, each is a small green ring beside the dots of the workers.',
+      'Click a bot to see which of its own chats are at work.'
+    ]
+  },
+  {
+    version: '0.14.0',
+    date: '2026-12-25',
+    lines: [
+      'Workers that run for days count as live too. They were missing before.',
+      'Work that is finished no longer counts as moving.',
+      'The text for your bots says what each worker works on, since when, and whether it works, waits or rests.'
+    ]
+  },
+  {
+    version: '0.13.0',
+    date: '2026-12-25',
+    lines: [
+      'Your bots can read what the panel shows, as text and with one command: what needs you, what is stuck and what runs.',
+      'The text says when it was made, and names each server that could not be read.'
+    ]
+  },
+  {
+    version: '0.12.0',
+    date: '2026-12-24',
+    lines: [
+      'New Layout menu with seven ways to draw your bots. "Circle" comes first: bots that write to each other most sit side by side.',
+      '"Open chat" brings you to a bot\'s chat in Orca. A double click on a bot does the same.',
+      '"needs you" now counts the items that wait for you, and "live" the workers. Before, both counted bots.'
+    ]
+  },
+  {
+    version: '0.11.0',
+    date: '2026-12-23',
+    lines: [
+      'Two bots share one line on the graph. It is bright while their mail is new or a question has no answer, and then it fades.',
+      'Point at a bot to see only its own lines.'
+    ]
+  },
+  {
+    version: '0.10.0',
+    date: '2026-12-23',
+    lines: [
+      'New button "Analyze it" in the Metrics tab: it sends the numbers to a new chat with your own agent, or to one of your bots. You see first what goes along, and nothing is sent before you press the button.',
+      'This version asks for one new permission, to start that chat or send that message.'
+    ]
+  },
+  {
+    version: '0.9.0',
+    date: '2026-12-22',
+    lines: [
+      'New tab "Metrics": how long your answers take, which bots get asked most and what stands still.',
+      'It compares the last 24 hours or 7 days with the time before.'
+    ]
+  },
+  {
+    version: '0.8.0',
+    date: '2026-12-22',
+    lines: [
+      'The marks over the graph now have numbers: how many bots need you, are idle, are stuck or have live workers.',
+      'A bar shows how your bots are spread over your servers.'
+    ]
+  },
+  {
+    version: '0.7.0',
+    date: '2026-12-22',
+    lines: [
+      'An orange ring marks a bot that sits idle until you answer.',
+      'Items and stuck workers are cards now, with the question and its answers first and a wide button to open the item.'
+    ]
+  },
+  {
+    version: '0.6.1',
+    date: '2026-12-14',
+    lines: ['The page of the plugin has pictures now. The panel is the same as in 0.6.0.']
+  },
+  {
+    version: '0.6.0',
+    date: '2026-12-14',
+    lines: [
+      'The first version: a graph of your bots and the mail between them, on this Orca and on every paired server.',
+      'It shows what waits for you, which workers are stuck and why, and who has to act next.'
+    ]
+  }
+]
+
+/** The version this is: a test holds it to the one in orca-plugin.json. */
+export const VERSION = NEWS[0].version
+
+const isVersion = (v: unknown): v is string => typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v)
+
+/** Whether version `a` came after version `b`. */
+export function isNewer(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number))
+  const at = x.findIndex((n, i) => n !== y[i])
+  return at >= 0 && x[at] > y[at]
+}
+
+/** The entries of all versions after this one, the newest first. */
+export const newsSince = (version: string, news: readonly Entry[] = NEWS): Entry[] => news.filter((e) => isNewer(e.version, version))
+
+/**
+ * Up to which version somebody knows what is new, by what their panel has stored. Nothing at all: they are
+ * new here, so there is no update to tell. Something without a version, as before 0.18.0: only the newest entry
+ * is news to them.
+ */
+export function knownVersion(stored: unknown, news: readonly Entry[] = NEWS): string {
+  if (stored === null || stored === undefined) return news[0].version
+  const { known } = stored as { known?: unknown }
+  return isVersion(known) ? known : news[1].version
+}
+
+/** An entry as plain text, which is Markdown too: the text of a release. */
+export const entryText = (entry: Entry): string => entry.lines.map((line) => `- ${line}`).join('\n')
+
+/** CHANGELOG.md. */
+export const changelog = (news: readonly Entry[] = NEWS): string =>
+  `# What's new in Bot Trace\n\n${news.map((e) => `## ${e.version} (${e.date})\n\n${entryText(e)}\n`).join('\n')}`

@@ -7,6 +7,7 @@ import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
 import { YOU, buildGraph, devicesOf, edgeId } from './graph'
 import { DEFAULT_LAYOUT, LAYOUTS, type LayoutName } from './layouts'
 import { normalizeItems, type HostData, type StuckItem } from './model'
+import { NEWS, VERSION } from './news'
 import type { ListAnswer } from './protocol'
 import type { Snapshot, TraceRow } from './snapshot'
 import {
@@ -291,7 +292,7 @@ test('clicking a line lists the messages between the two bots; You lists every i
   assert.match(both, /16:00 UTC · Question · <b>Docs Bot<\/b> → Release Desk <span class="tag open">No answer yet<\/span>/)
   assert.equal(count(both, 'class="tag open"'), 1)
   // Up to 0.10.0 each way had its own line: a selection stored then, by either, is this one.
-  for (const id of ['Docs Bot→Release Desk', 'Release Desk→Docs Bot']) assert.equal(view(normalizeUi({ selection: { kind: 'edge', id }, window: '7d' })), both)
+  for (const id of ['Docs Bot→Release Desk', 'Release Desk→Docs Bot']) assert.equal(view({ ...normalizeUi({ selection: { kind: 'edge', id }, window: '7d' }), known: VERSION }), both)
   // A selection the filters no longer show is dropped, not left hanging.
   const gone = view({ selection: { kind: 'node', id: 'Release Desk' }, mac: LOCAL_NAME, bot: 'Inbox Sorter' })
   assert.ok(!gone.includes('class="block pick"'))
@@ -364,7 +365,7 @@ test('text read from Orca is escaped everywhere', () => {
 
 test('the remembered UI state falls back to defaults for anything unknown', () => {
   assert.deepEqual(normalizeUi(null), DEFAULT_UI)
-  assert.deepEqual(normalizeUi({ tab: 'nope', window: 'year', selection: { kind: 'x', id: 1 }, explain: 'yes' }), DEFAULT_UI)
+  assert.deepEqual(normalizeUi({ tab: 'nope', window: 'year', selection: { kind: 'x', id: 1 }, explain: 'yes', known: DEFAULT_UI.known }), DEFAULT_UI)
   assert.deepEqual(normalizeUi({ tab: 'ball', mac: BOX, bot: 'Release Desk', window: '7d', selection: { kind: 'edge', id: 'a→b' }, trace: 'tr_1', showStatus: true, explain: true }), {
     tab: 'ball',
     mac: BOX,
@@ -376,7 +377,8 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     trace: 'tr_1',
     showStatus: true,
     explain: true,
-    deviceDetails: true
+    deviceDetails: true,
+    known: NEWS[1].version
   })
   // 0.6.0 stored its legend open for everybody: that is not somebody who asked for this one.
   assert.equal(normalizeUi({ legend: true }).explain, false)
@@ -528,14 +530,14 @@ test('who has not picked a layout sees Circle: with nothing stored, and with wha
   assert.deepEqual([DEFAULT_LAYOUT, DEFAULT_UI.layout, normalizeUi(null).layout, normalizeUi({}).layout], ['circle', 'circle', 'circle', 'circle'])
   // All that 0.11.0 kept, which had no layouts: the rest stays as the user left it.
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
-  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true })
+  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true, known: NEWS[1].version })
   assert.match(view(normalizeUi(old)), /<option value="circle" selected>/)
 })
 
 test('who still has the removed layout "graph" stored sees Circle, picked in the menu, and keeps all the rest', () => {
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'graph', ring: null, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
   const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
-  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true })
+  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true, known: NEWS[1].version })
   assert.equal(view(ui), view({ ...ui, layout: 'circle' }))
   assert.deepEqual([...menu(view(ui))!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
   assert.ok(!menu(view(ui))!.includes('"graph"'))
