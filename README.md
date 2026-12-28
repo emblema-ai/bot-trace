@@ -130,7 +130,7 @@ and all its workers together, on every server. **A full ring is the bot that wor
 none worked that long. The busiest, up to six, say their time beside their name, such as "5h 20m", from 10
 hours on in whole hours. Point at a bot, or click it, to see how much of it was its own chats and how much its
 workers; the details also say on which server. The mail steps back, and what needs you is as strong as in the
-Circle.
+Circle: the number of items that wait on you stands in the middle of the ring here, so that it covers none of it.
 
 One measure holds for all: half a ring is half the time of a full one. Under 3% is drawn as 3%, so that it can
 be seen. A bot that is faint as a whole did not work, or less than half a percent of a full ring. Two workers

@@ -1071,6 +1071,9 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .bt-graph .idle-ring { fill: none; stroke: #f59e0b; stroke-width: 2.5; }
 .bt-graph .badge { fill: #f59e0b; stroke: var(--orca-background); stroke-width: 1.5; }
 .bt-graph .badge-count { fill: #1f1300; font-size: 10px; font-weight: 700; text-anchor: middle; pointer-events: none; }
+.bt-graph .badge.middle { stroke: none; }
+.bt-graph .badge-count.middle { font-size: 8.5px; }
+.bt-graph .badge-count.long { font-size: 7.5px; }
 .bt-graph .live-dot { fill: #22c55e; }
 .bt-graph .live-ring { fill: var(--orca-background); stroke: var(--bt-green); stroke-width: 1.4; }
 .bt-graph .live-more { fill: #22c55e; font-size: 9px; }

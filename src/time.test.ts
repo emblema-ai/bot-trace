@@ -177,7 +177,7 @@ test('a short line says since when it is counted, until the period is covered', 
 
 test('what needs you is drawn as in the Circle, and nothing in the styles of this layout touches it', () => {
   const snap = crowd({ bots: 24, items: 12, pairs: 30, worked: (i) => i * 20 })
-  const marks = (html: string, cls: string) => [...html.matchAll(new RegExp(`<(circle|text) class="${cls}"`, 'g'))].length
+  const marks = (html: string, cls: string) => [...html.matchAll(new RegExp(`<(circle|text) class="${cls}[ "]`, 'g'))].length
   const [time, circle] = [view(snap), view(snap, { layout: 'circle' })]
   for (const cls of ['badge', 'badge-count', 'idle-ring', 'stuck-ring', 'live-dot', 'live-ring']) assert.equal(marks(time, cls), marks(circle, cls), cls)
   const dashed = (html: string) => [...html.matchAll(/<g class="(edge needs-you[^"]*)"[^>]*>[^]*?stroke-width="([\d.]+)"/g)].map((m) => [m[1], m[2]])
@@ -188,6 +188,30 @@ test('what needs you is drawn as in the Circle, and nothing in the styles of thi
   // A bot with something in Needs you keeps its name as strong as the busy ones.
   for (const [, cls] of time.matchAll(/<g class="(node mac-[^"]*)"/g)) assert.equal(/\b(busy|some|none)\b/.test(cls), true, cls)
   assert.equal([...time.matchAll(/<g class="node mac-[^"]* asks"/g)].length, new Set(snap.items.map((i) => i.bot)).size)
+})
+
+test('the badge of a bot stands in the middle of its ring with a clear gap all around; that of You stays where it is', () => {
+  for (const [bots, width] of [[6, 1000], [24, 420], [40, 300]]) {
+    const snap = crowd({ bots, items: bots * 2, pairs: bots, worked: (i) => i * 20 })
+    // One bot with more than nine.
+    snap.items.push(...Array.from({ length: 12 }, (_, i) => ({ ...snap.items[0], key: `more ${i}`, number: 900 + i })))
+    let [seen, long] = [0, 0]
+    for (const [html, id] of view(snap, {}, width).matchAll(/data-node="([^"]*)"[^]*?<\/g>/g)) {
+      const badge = /<circle class="badge([^"]*)" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/.exec(html)
+      if (!badge) continue
+      assert.equal(badge[1], id === YOU ? '' : ' middle', id)
+      if (id === YOU) continue
+      const rest = /class="time-rest" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)" stroke-width="([\d.]+)"/.exec(html)!
+      const between = Number(rest[3]) - Number(rest[4]) / 2 - Number(badge[4]) - Math.hypot(Number(badge[2]) - Number(rest[1]), Number(badge[3]) - Number(rest[2]))
+      // Not much less than the gap round the dot of the others: half of the ring's own width at least.
+      assert.ok(between > Number(rest[4]) / 2 && between < Number(rest[4]), `${id}: ${between} between badge and ring, ${bots} bots at ${width}`)
+      const count = /class="badge-count middle( long)?"[^>]*>(\d+)</.exec(html)!
+      assert.equal(count[1] !== undefined, Number(count[2]) > 9, id)
+      seen++
+      if (count[1]) long++
+    }
+    assert.ok(seen > 3 && long > 0, `${seen}, ${long}`)
+  }
 })
 
 test('a snapshot from before 0.18.0 has no working time, and one that is odd is read as far as it goes', () => {

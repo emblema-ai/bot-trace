@@ -57,7 +57,7 @@ test('every other answer and event stays small too, and so does what is stored',
   const w = await start()
   await numbersRead(w)
   const { snapshot } = await readList(w)
-  const answers = { list: await w.request('trace.list'), detail: await w.request('trace.detail', { id: snapshot!.traces[0].id }), status: await w.request('metrics.get'), numbers: await w.request('metrics.data'), targets: await w.request('analyze.targets'), refresh: await w.request('trace.refresh') }
+  const answers = { list: await w.request('trace.list'), detail: await w.request('trace.detail', { id: snapshot!.traces[0].id }), status: await w.request('metrics.get'), numbers: await w.request('metrics.data'), targets: await w.request('analyze.targets'), turned: await w.request('github.turn', { on: true }), github: await w.request('github.get'), refresh: await w.request('trace.refresh') }
   for (const [name, answer] of Object.entries(answers)) assert.ok(measure(answer).objects < 100, `${name}: ${measure(answer).objects} objects and lists`)
   for (const answer of Object.values(answers)) fits(answer)
   for (const { payload } of w.posts) fits(payload, { ...ANSWER_MAX, bytes: 1000 })

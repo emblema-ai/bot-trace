@@ -259,6 +259,8 @@ export type Placed = {
   /** A class of the layout's own for this bot, and what its tooltip says besides. */
   as?: string
   note?: string
+  /** The radius of its badge where that is in the middle of the bot, as its layout draws one with room there. */
+  middle?: number
   /** Where the label of a bot is: its near end (or, for `center`, its middle) and its middle line. */
   label?: { x: number; y: number; width: number; height: number; leader: string | null }
 }
@@ -421,7 +423,7 @@ export function nodeGroup(pen: Pen, n: GraphNode, inner: string, { as = '', note
   return `<g class="${cls}" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${title}"><title>${title}</title>${inner}</g>`
 }
 
-type Dot = Pick<Placed, 'x' | 'y' | 'r' | 'lean' | 'dots'>
+type Dot = Pick<Placed, 'x' | 'y' | 'r' | 'lean' | 'dots' | 'middle'>
 
 /** A bot's dot in its server's colour, or its `own` drawing, inside a red ring (a stuck worker) or an orange one (idle). */
 export function nodeDot(n: GraphNode, p: Dot, own?: string): string {
@@ -453,7 +455,10 @@ export function nodeMarks(n: GraphNode, p: Dot): string {
     shown.forEach(({ kind }, i) => parts.push(`<circle class="live-${kind === 'chat' ? 'ring' : 'dot'}" cx="${n1(x0 + i * 7)}" cy="${n1(p.y + p.r + 6)}" r="${kind === 'chat' ? 2.3 : 2.6}"/>`))
     if (n.live.length > shown.length) parts.push(`<text class="live-more" x="${n1(x0 + shown.length * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown.length}</text>`)
   }
-  if (n.needsYou > 0) {
+  if (n.needsYou > 0 && p.middle) {
+    const at = [n1(p.x), n1(p.y)]
+    parts.push(`<circle class="badge middle" cx="${at[0]}" cy="${at[1]}" r="${p.middle}"/><text class="badge-count middle${n.needsYou > 9 ? ' long' : ''}" x="${at[0]}" y="${at[1]}" dy="${n.needsYou > 9 ? 2.7 : 3}">${n.needsYou}</text>`)
+  } else if (n.needsYou > 0) {
     const bx = n1(p.x + p.r * 0.72)
     const by = n1(p.y - p.r * 0.72)
     parts.push(`<circle class="badge" cx="${bx}" cy="${by}" r="8"/><text class="badge-count" x="${bx}" y="${by}" dy="3.5">${n.needsYou}</text>`)
@@ -468,7 +473,7 @@ export const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right 
 export function markBoxes(n: GraphNode, p: Dot): Box[] {
   const r = p.r + (n.stuck > 0 || n.idle ? 5.5 : 1)
   const boxes = [{ left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r }]
-  if (n.needsYou > 0) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
+  if (n.needsYou > 0 && !p.middle) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
   if (n.live.length > 0) {
     const shown = Math.min(p.dots ?? MAX_DOTS, n.live.length)
     const half = (shown - 1) * 3.5 + 3

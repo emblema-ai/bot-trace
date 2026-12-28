@@ -16,7 +16,8 @@ export const NEWS: readonly Entry[] = [
       'New in the Metrics tab: what got done. You see how many items your bots finished, how many it was in the period before, and which bots finished most.',
       'It can also count your merged pull requests and the commits in them. Orca knows only some of those, so Bot Trace asks GitHub, and only after you press "Count them".',
       'It then uses the login of the command gh on your computer, asks at most every 15 minutes while the Metrics tab shows, and sends nothing but that search. "Stop asking GitHub" switches it off.',
-      'The new numbers also go along with "Analyze it", and your bots can read them.'
+      'The new numbers also go along with "Analyze it", and your bots can read them.',
+      'In the layout "Working time", the number of items that need you now stands inside the ring, so you always see how much of the ring is full.'
     ]
   },
   {

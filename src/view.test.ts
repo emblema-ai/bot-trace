@@ -70,7 +70,7 @@ test('the panel opens on the graph, with filters, counts, the legend and what wa
 test('needs you counts items: its chip is the number on You, in every layout, period, server and bot', () => {
   const show = (snapshot: Snapshot, ui: Partial<UiState> = {}) => {
     const html = view(ui, { answer: { snapshot, refreshing: false, error: null }, now: CROWD_NOW })
-    const badges = new Map([...html.matchAll(/ data-node="([^"]*)"[^]*?<\/g>/g)].map(([group, id]) => [id, Number(/class="badge-count"[^>]*>(\d+)</.exec(group)?.[1] ?? 0)]))
+    const badges = new Map([...html.matchAll(/ data-node="([^"]*)"[^]*?<\/g>/g)].map(([group, id]) => [id, Number(/class="badge-count[^>]*>(\d+)</.exec(group)?.[1] ?? 0)]))
     const you = badges.get(YOU)
     badges.delete(YOU)
     return {

@@ -100,6 +100,11 @@ export function timeDot({ x, y, r }: Pick<Placed, 'x' | 'y' | 'r'>, part: number
   return circle('time-back', r + 1) + circle('time-rest', middle, stroke) + full + circle('time-dot', (r * 4.9) / 10.5)
 }
 
+/** The badge of a bot that needs you takes the place of its dot, inside the ring: beside it, it would lie on the
+ * start of the ring, and a bot that worked little would look like one that did not work. It is only a little larger
+ * than the dot, so that the edge of the ring stays clear of it too. */
+const badgeIn = (r: number) => n2((r * 5.6) / 10.5)
+
 type Times = ReadonlyMap<string | null, BotTime> | null
 
 export function layoutTime(g: Graph, width: number, ring: Ring, times: Times): Layout {
@@ -113,6 +118,7 @@ export function layoutTime(g: Graph, width: number, ring: Ring, times: Times): L
     if (!p || n.kind === 'you') continue
     const time = times?.get(n.id)
     p.as = `${said.has(n.id) ? 'busy' : partOf(timeOf(n.id), longest) > 0 ? 'some' : 'none'}${n.needsYou > 0 ? ' asks' : ''}`
+    p.middle = badgeIn(p.r)
     if (times) p.note = time ? `worked ${hours(time.all)}: ${partsOf(time)}` : 'no work counted'
   }
   return { ...layout, name: 'time', thickness: 0.5, dot: (p) => timeDot(p, partOf(timeOf(p.id), longest)) }

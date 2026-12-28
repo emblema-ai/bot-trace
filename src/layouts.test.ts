@@ -55,7 +55,7 @@ test('in every layout a bot keeps its server colour, its live marks, its badge a
         assert.equal(rings + dots + more, n.live.length, where)
         assert.ok(rings + dots <= 5 && rings + dots >= Math.min(3, n.live.length), where)
         for (const [kind, drawn] of [['chat', rings], ['worker', dots]] as const) assert.equal(drawn > 0, n.live.some((l) => l.kind === kind), `${kind}: ${where}`)
-        assert.equal(/class="badge-count"[^>]*>(\d+)</.exec(html)?.[1] ?? '0', String(n.needsYou), where)
+        assert.equal(/class="badge-count[^>]*>(\d+)</.exec(html)?.[1] ?? '0', String(n.needsYou), where)
         assert.equal(html.includes('class="stuck-ring"'), n.stuck > 0, where)
         assert.equal(html.includes('class="idle-ring"'), n.idle && n.stuck === 0, where)
       }
