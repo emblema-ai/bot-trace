@@ -272,6 +272,15 @@ export type OwnChat = {
   since: number | null
 }
 
+/**
+ * What a chat does now, as the Orca it is on (`mac`) says: a row for each chat, and for each open worker
+ * without one. The working time is added up from these (worktime.ts). `key`: the chat, which stays the
+ * same over all follow-ups in it, or the worker where no chat is known. `kind`: a worker, or one of its
+ * bot's own; null: neither, as far as is known. `works`: it works, or waits for a command of its own.
+ * `since`: since when it does, or does not.
+ */
+export type ChatState = { key: string; mac: string; bot: string | null; kind: 'worker' | 'chat' | null; works: boolean; since: number | null }
+
 /** What `orca bot work list` printed for each bot with a live worker; `error`: why its last read
  * failed, and the rows are the ones from before. It is Orca's own word on which bot a worker is of. */
 export type WorkLists = Map<string, { rows: Obj[]; error: string | null }>
@@ -303,6 +312,7 @@ export type Model = {
   otherChats: { bot: string; chats: number }[]
   /** Bots with any chat at work right now: their own, a worker's, or another one in a workspace of theirs. */
   workingBots: string[]
+  chatStates: ChatState[]
   /** Handoffs and questions from one bot to another, newest last (7 days). */
   links: BotLink[]
   /** Messages per type, by window and then by Orca (`all` counts each message once). */
@@ -1308,7 +1318,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       live: true
     })
   }
-  const { sessions, ...live } = liveWorkersOf(hosts, dir, work)
+  const { sessions, open, endedBot, ...live } = liveWorkersOf(hosts, dir, work)
   const chats = chatsAtWork(hosts, now, sessions)
   for (const { bot, mac } of [...items, ...live.openItems, ...chats.ownChats]) {
     botNames.add(bot)
@@ -1328,6 +1338,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     botHomes: homesOf(hosts, botMac),
     ...live,
     ...chats,
+    chatStates: chatStatesOf(hosts, open, endedBot),
     links,
     counts,
     macs: hosts.map((h) => h.mac),
@@ -1492,6 +1503,11 @@ const agreed = (all: Iterable<string | null>): string | null => {
 type Live = Pick<Model, 'liveWorkers' | 'liveUnknown' | 'notReached' | 'noWorker' | 'workerUnseen' | 'openItems'> & {
   /** The bot of each open worker by the chat it is, also of those that cannot be read now. */
   sessions: Map<string, string | null>
+  /** What the open workers do. */
+  open: ChatState[]
+  /** The bot of the worker that this chat of an Orca was last, when that one has ended; null: not known.
+   * Undefined: it was none that is listed. */
+  endedBot: (host: HostData, session: string) => string | null | undefined
 }
 
 /**
@@ -1549,16 +1565,32 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
   const liveWorkers: LiveWorker[] = []
   const liveUnknown: Model['liveUnknown'] = []
   const sessions = new Map<string, string | null>()
+  const open: ChatState[] = []
   const notReached = new Map<string, Model['notReached'][number]>()
   /** The items with an open worker, and the dispatches known to run or to have run on an Orca read now. */
   const busy = new Set<WorkItem>()
   const seen = new Set<string>()
   const counted = new Set<string>()
   const endedElsewhere = new Set(rows.filter((r) => r.remote && !r.host.unreached && !isOpen(r.w)).map((r) => r.id))
-  for (const host of hosts) {
-    const own = rows.filter((r) => r.host === host && !r.remote)
+  /** The workers that ran before this one in its terminal, and also those in its workspace. */
+  const before = (own: typeof rows) => {
     const inTerminal = byKey(own, (r) => (str(r.w.terminal) === null ? [] : [String(r.w.terminal)]))
     const inPlace = byKey(own, (r) => (str(r.w.workspace) === null ? [] : [String(r.w.workspace)]))
+    return ({ w, id }: (typeof rows)[number]) => {
+      const others = (of: typeof inPlace, place: string | null) => (place === null ? [] : (of.get(place) ?? []).map((r) => r.id).filter((d): d is string => d !== null && d !== id))
+      const sameTerminal = others(inTerminal, str(w.terminal))
+      return { sameTerminal, earlier: [...new Set([...sameTerminal, ...others(inPlace, str(w.workspace))])] }
+    }
+  }
+  const ownRows = new Map(hosts.map((host) => [host, rows.filter((r) => r.host === host && !r.remote)]))
+  const endedBot: Live['endedBot'] = (host, session) => {
+    const own = ownRows.get(host) ?? []
+    const last = own.find((r) => r.id !== null && str(r.w.session) === session)
+    return last && botOf(withRefs(last.id as string), before(own)(last).earlier, host.mac)
+  }
+  for (const host of hosts) {
+    const own = ownRows.get(host) ?? []
+    const beforeIt = before(own)
     const chats = new Map(host.worktrees.flatMap((w) => (Array.isArray(w.agents) ? (w.agents as Obj[]) : [])).map((a) => [str(a.orcaSessionId), a]))
     for (const row of own) {
       const { w, id } = row
@@ -1571,9 +1603,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       const places = [session && `chat ${session}`, terminal && `terminal ${host.mac} ${terminal}`].filter((p): p is string => !!p)
       if (places.some((p) => counted.has(p))) continue
       for (const p of places) counted.add(p)
-      const before = (of: Map<string, typeof own>, place: string | null) => (place === null ? [] : (of.get(place) ?? []).map((r) => r.id).filter((d): d is string => d !== null && d !== id))
-      const sameTerminal = before(inTerminal, terminal)
-      const earlier = [...new Set([...sameTerminal, ...before(inPlace, str(w.workspace))])]
+      const { sameTerminal, earlier } = beforeIt(row)
       const ids = withRefs(id)
       const bot = botOf(ids, earlier, host.mac)
       if (session !== null) sessions.set(session, bot)
@@ -1590,6 +1620,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       const doing = chatDoing === null || (listDoing === 'command' && chatDoing === 'resting') ? listDoing : chatDoing
       const mac = macOf(row)
       const since = chatDoing === null ? null : Number(chat?.stateStartedAt) || null
+      open.push({ key: session ?? id, mac: host.mac, bot, kind: 'worker', works: doing === 'working' || doing === 'command', since })
       if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began: beganAt(id, host, since) })
       else
         liveWorkers.push({
@@ -1645,7 +1676,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
     if (away || isNew) workerUnseen.push({ ...item, on: away?.mac ?? null })
     else noWorker.push(item)
   }
-  return { liveWorkers, liveUnknown, notReached: [...notReached.values()], noWorker, workerUnseen, openItems: items, sessions }
+  return { liveWorkers, liveUnknown, notReached: [...notReached.values()], noWorker, workerUnseen, openItems: items, sessions, open, endedBot }
 }
 
 /**
@@ -1682,6 +1713,31 @@ function chatsAtWork(hosts: HostData[], now: number, workers: ReadonlyMap<string
     otherChats: [...others].map(([bot, chats]) => ({ bot, chats })).sort((a, b) => a.bot.localeCompare(b.bot)),
     workingBots: [...working].sort()
   }
+}
+
+/**
+ * Every chat once, as the Orca it is on lists it: what another Orca lists of it can be older. A worker's chat
+ * that goes on after its work was done, as when the owner writes there, still works for the bot of that
+ * worker.
+ */
+function chatStatesOf(hosts: HostData[], open: ChatState[], endedBot: Live['endedBot']): ChatState[] {
+  const seen = new Set(open.map((o) => o.key))
+  const out = [...open]
+  for (const host of hosts)
+    for (const w of host.worktrees) {
+      if (!isHere(str(w.hostId))) continue
+      const bot = str(w.bot)
+      for (const a of Array.isArray(w.agents) ? (w.agents as Obj[]) : []) {
+        const key = str(a.orcaSessionId)
+        if (key === null || seen.has(key)) continue
+        seen.add(key)
+        const works = str(a.state) === 'working'
+        const own = w.botHome === true && bot !== null
+        const was = works && !own ? endedBot(host, key) : undefined
+        out.push({ key, mac: host.mac, bot: own ? bot : (was ?? null), kind: own ? 'chat' : was !== undefined ? 'worker' : null, works, since: Number(a.stateStartedAt) || null })
+      }
+    }
+  return out
 }
 
 export const STUCK_LABEL: Record<StuckKind, string> = {

@@ -5,6 +5,7 @@
 // and the worker read, and the tests check every value against the cap.
 import { normalizeMetrics, type MetricsData } from './metrics'
 import { SNAPSHOT_VERSION, normalizeSnapshot, type Snapshot } from './snapshot'
+import { packTime, unpackTime, type StoredTime, type WorkTime } from './worktime'
 
 /** Orca's limit for one storage value: its JSON, in UTF-8 bytes. */
 export const STORAGE_VALUE_MAX = 262_144
@@ -155,3 +156,39 @@ export const readSnapshot = (storage: StorageLike): Promise<Snapshot | null> => 
 export const readMetrics = (storage: StorageLike): Promise<MetricsData | null> => read(METRICS, storage)
 export const writeSnapshot = (storage: StorageLike, snapshot: Snapshot): Promise<number> => write(SNAPSHOT, storage, snapshot)
 export const writeMetrics = (storage: StorageLike, data: MetricsData): Promise<number> => write(METRICS, storage, data)
+
+/** The head of the counted working time (worktime.ts); the sums of each day follow as `worktime.v1.<day>`. */
+export const TIME_KEY = 'worktime.v1'
+const dayKey = (day: number) => `${TIME_KEY}.${day}`
+/** The days as they are stored, by their key, so that only one that changed is written again. */
+export type StoredDays = Map<string, string>
+
+/** The counting so far; null when there is none yet. It throws when the storage does, as nothing makes these
+ * numbers anew: to begin again then would lose them. */
+export async function readWorkTime(storage: StorageLike, held: StoredDays): Promise<WorkTime | null> {
+  const head = await storage.get(TIME_KEY)
+  const days = new Map<number, unknown>()
+  for (const day of (head as Partial<StoredTime> | null)?.days ?? []) {
+    days.set(day, await storage.get(dayKey(day)))
+    held.set(dayKey(day), JSON.stringify(days.get(day)) ?? '')
+  }
+  return unpackTime(head, (day) => days.get(day))
+}
+
+/** The head goes first: if the rest does not follow, a minute is lost, but none counts twice. */
+export async function writeWorkTime(storage: StorageLike, time: WorkTime, held: StoredDays): Promise<void> {
+  const { head, days } = packTime(time)
+  await storage.set(TIME_KEY, head as never)
+  const values = new Map([...days].map(([day, value]) => [dayKey(day), value]))
+  for (const [key, value] of values) {
+    const json = JSON.stringify(value)
+    if (held.get(key) === json) continue
+    await storage.set(key, value as never)
+    held.set(key, json)
+  }
+  for (const key of [...held.keys()])
+    if (!values.has(key)) {
+      await storage.delete?.(key)
+      held.delete(key)
+    }
+}

@@ -3,6 +3,7 @@
 // always give the same crowd.
 import { HOUR, type BotLink, type Hour, type NeedsYouItem, type StuckItem, type Usage, type WorkItem } from '../src/model'
 import type { LiveRow, Snapshot } from '../src/snapshot'
+import type { WorkTimes } from '../src/worktime'
 
 export const CROWD_NOW = Date.parse('2026-12-14T16:00:00Z')
 
@@ -44,6 +45,15 @@ export const steady = (load: number, minutes: number): number[] => Array.from({ 
 /** An Orca that was read just now, unless `more` says otherwise. */
 export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, mostWorkers: null, disk: null, starts: [], ...more })
 
+/** Working times as they are counted, by minutes: a bot (null: not known), a server, its own chats and its workers in the
+ * last 24 hours, and how many times that in 7 days. Counted for 30 days, unless `since` says otherwise. */
+export const workTimes = (rows: readonly (readonly [bot: string | null, server: string, own: number, workers: number, week?: number])[], more: Partial<WorkTimes> = {}): WorkTimes => ({
+  since: CROWD_NOW - 30 * 24 * HOUR,
+  bots: rows.map(([bot, server, own, workers, week = 5]) => ({ bot, server, in: { '24h': { own: own * 60_000, workers: workers * 60_000 }, '7d': { own: own * week * 60_000, workers: workers * week * 60_000 } } })),
+  notRead: [],
+  ...more
+})
+
 export type CrowdOptions = {
   bots: number
   items?: number
@@ -51,9 +61,11 @@ export type CrowdOptions = {
   pairs?: number
   /** Every bot has every mark: two chats at work, seven live workers, items and a ring. For the least room. */
   full?: boolean
+  /** How many minutes each bot worked in the last 24 hours, by its number: a fifth of it in its own chats. Nothing is counted when left out. */
+  worked?: (index: number) => number
 }
 
-export function crowd({ bots, items = 0, pairs = bots, full = false }: CrowdOptions): Snapshot {
+export function crowd({ bots, items = 0, pairs = bots, full = false, worked }: CrowdOptions): Snapshot {
   let seed = 11
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
   const names = NAMES.slice(0, bots)
@@ -95,6 +107,7 @@ export function crowd({ bots, items = 0, pairs = bots, full = false }: CrowdOpti
     otherChats: [],
     workLists: [],
     workingBots: [],
+    workTimes: worked ? workTimes(names.map((name, i) => [name, home(name), Math.round(worked(i) / 5), Math.round(worked(i)) - Math.round(worked(i) / 5)] as const).filter(([, , own, workers]) => own + workers > 0)) : null,
     links,
     counts: { '24h': { all: {} }, '7d': { all: {} } },
     macs: ['Laptop', 'Build Box'],

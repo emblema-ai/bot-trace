@@ -13,6 +13,8 @@
 // works for a minute or two only, and counts as live just then. And whichever pass is due 2 minutes
 // after the last time measures how busy each Orca's computer is (room.ts).
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
+// Each pass that reads both which workers have an open session and what the chats do, so one a minute, also adds up
+// how long the bots worked (worktime.ts).
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
 // a setting changes. It only reads, apart from three buttons, each only when the user presses it:
@@ -53,7 +55,8 @@ import { RULE, workersOn } from './room'
 import { hoursOf } from './learn'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
-import { readSnapshot, writeSnapshot } from './store'
+import { readSnapshot, readWorkTime, writeSnapshot, writeWorkTime, type StoredDays } from './store'
+import { countWork, newWorkTime, workTimes, type WorkTime } from './worktime'
 
 export const FAST_GAP_MS = 10_000
 export const SLOW_EVERY_MS = 60_000
@@ -222,6 +225,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   let restored = false
   /** The most workers a server may have, as far as the settings say so. */
   let mostWorkers: ServerSettings['mostWorkers'] = new Map()
+  /** How long the bots worked, from the storage at first; undefined until that could be read. */
+  let time: WorkTime | undefined
+  const storedDays: StoredDays = new Map()
+  let timeError = ''
   let snapshot: Snapshot | null = null
   let error: string | null = runner ? null : 'Bot Trace cannot find the orca CLI on this machine.'
   /** The Orcas the last pass read, and whether to list the servers and read the settings again. */
@@ -380,6 +387,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  /** Adds up how long the bots worked since the last time, and keeps it. */
+  async function countTime(data: readonly HostData[], from: Model, at: number): Promise<void> {
+    try {
+      time ??= (await readWorkTime(orca.storage, storedDays)) ?? newWorkTime(at)
+      countWork(time, data, from, at)
+      await writeWorkTime(orca.storage, time, storedDays)
+      timeError = ''
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (message !== timeError) orca.log(`could not ${time ? 'store' : 'read'} the working time: ${message}`)
+      timeError = message
+    }
+  }
+
   async function runPass(pass: Pass, plan: ReadPlan, at: number): Promise<void> {
     if (!counted) return
     stats.passes[pass] = (stats.passes[pass] ?? 0) + 1
@@ -428,7 +449,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       last.workers = workersOn(model, mac).length
       usage.hours = hoursOf(usage, RULE.keepFor, at)
     }
-    snapshot = toSnapshot(model, at, work)
+    if (plan.sessions) await countTime(data, model, at)
+    snapshot = toSnapshot(model, at, work, time ? workTimes(time, at) : null)
     error = null
     const signature = JSON.stringify({ ...snapshot, generatedAt: 0 })
     const changed = signature !== lastSignature

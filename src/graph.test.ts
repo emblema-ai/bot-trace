@@ -108,6 +108,7 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
     otherChats: [],
     workLists: [],
     workingBots: [],
+    workTimes: null,
     links,
     counts: { '24h': { all: {} }, '7d': { all: {} } },
     macs: ['Laptop', 'Build Box'],

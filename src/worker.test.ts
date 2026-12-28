@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
+import { afterEach, assert, mockHost, mountWorker, test, type MockHost, type TestWorker } from 'orca/testing'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
 import { hostsToRead, itemLink, mostSet, serverSettings, type Runner } from './cli'
 import { BOT_ID, THIS_ORCA } from './model'
@@ -906,6 +906,75 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   assert.ok(last.readings.length >= 149 && last.readings.length <= 153, String(last.readings.length))
   assert.ok(last.readings.every((r) => r.at > NOW + 98 * 60_000))
   assert.ok(storedBytes(last) < 10_000, String(storedBytes(last)))
+})
+
+test('the working time adds up with every read of the minute, panel open or closed, goes on after a restart, and costs no command', async () => {
+  const atWork = new Map([['Release Desk', NOW - 5 * 60_000]])
+  const host = mockHost()
+  const calls: Call[] = []
+  const w = await start(calls, undefined, host, { atWork })
+  const first = (await w.request('trace.list')).snapshot!
+  assert.deepEqual([first.workTimes?.since, first.workTimes?.bots], [NOW, []], 'nothing from before the first start')
+  const before = calls.length
+  const worked = async (of: TestWorker, bot: string) => (await of.request('trace.list')).snapshot!.workTimes!.bots.filter((b) => b.bot === bot).map((b) => [b.server, b.in['24h'].own / 60_000, b.in['24h'].workers / 60_000])
+  const pass = async (minute: number) => {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  await w.request('panel.seen', { visible: true })
+  for (let minute = 1; minute <= 5; minute++) await pass(minute)
+  await w.request('panel.seen', { visible: false })
+  for (let minute = 6; minute <= 9; minute++) await pass(minute)
+  // It stops half a minute into the next one.
+  atWork.clear()
+  await pass(10)
+  assert.deepEqual(await worked(w, 'Release Desk'), [[BOX, 9, 0]])
+  // One worker of the sample waits for a command of its own, which is work; the other one rests.
+  assert.deepEqual(await worked(w, 'Docs Bot'), [[BOX, 0, 10]])
+  assert.deepEqual(await worked(w, 'Infra Keeper'), [])
+  const kindsOf = new Set(calls.slice(before).map((a) => a.slice(0, 2).join(' ')))
+  for (const kind of kindsOf) assert.ok(READS.includes(kind), kind)
+  const stored = JSON.parse(JSON.stringify(host.data().storage))
+  assert.ok(stored['worktime.v1'] && Object.keys(stored).filter((k) => k.startsWith('worktime.v1.')).length === 1)
+  await w.deactivate()
+
+  const again = await start([], undefined, mockHost({ storage: stored }))
+  clock = NOW + 70 * 60_000
+  await main.runDuePass()
+  assert.deepEqual(await worked(again, 'Docs Bot'), [[BOX, 0, 10]], 'the hour without Orca is no work')
+  await pass(71)
+  await pass(72)
+  assert.deepEqual(await worked(again, 'Docs Bot'), [[BOX, 0, 12]])
+  const { workTimes } = (await again.request('trace.list')).snapshot!
+  assert.equal(workTimes?.since, NOW)
+  assert.deepEqual(workTimes?.notRead.map((n) => [n.server, n.in['24h'] / 60_000]).sort(), [[BOX, 60], [LOCAL_NAME, 60]].sort())
+})
+
+test('while the storage cannot be read nothing is counted, and that is logged once; the count is not begun anew over the old one', async () => {
+  let broken = true
+  const host: MockHost = mockHost({
+    storage: { 'worktime.v1': { version: 1, since: 5, bots: [], servers: [], atWork: [], gaps: [], days: [] } },
+    results: {
+      'storage.get': ({ key }: { key: string }) => {
+        if (broken && key.startsWith('worktime')) throw new Error('disk is away')
+        return { value: host.data().storage[key] ?? null }
+      }
+    }
+  })
+  const w = await start([], undefined, host)
+  const times = async () => (await w.request('trace.list')).snapshot!.workTimes
+  assert.equal(await times(), null)
+  await w.request('panel.seen', { visible: false })
+  const pass = async (minute: number) => {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  await pass(1)
+  await pass(2)
+  assert.deepEqual(w.logs.filter((l) => l.includes('working time')), ['could not read the working time: disk is away'])
+  broken = false
+  await pass(3)
+  assert.equal((await times())?.since, 5)
 })
 
 test('since when a worker is open is asked for once, also over a restart, and a follow-up keeps it', async () => {

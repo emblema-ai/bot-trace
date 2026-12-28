@@ -21,6 +21,7 @@ import {
   type WorkLists,
   oldestOf
 } from './model'
+import type { WorkTimes } from './worktime'
 import { plural } from './parts'
 
 export type TraceRow = Pick<
@@ -60,6 +61,8 @@ export type Snapshot = {
   ownChats: Model['ownChats']
   otherChats: Model['otherChats']
   workingBots: Model['workingBots']
+  /** How long each bot worked. Null: not counted yet. */
+  workTimes: WorkTimes | null
   /** Handoffs and questions between bots in the last 7 days. */
   links: BotLink[]
   counts: Model['counts']
@@ -109,7 +112,7 @@ function countAway(away: Model['notReached']): Snapshot['notReached'] {
 }
 
 /** `work`: what the bots' lists of work say, for the live workers. */
-export function toSnapshot(model: Model, now: number, work: WorkLists = new Map()): Snapshot {
+export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(), workTimes: WorkTimes | null = null): Snapshot {
   const since = now - WINDOWS['7d']
   const traces = model.traces
     .filter((t) => t.lastAt >= since || t.items.length > 0)
@@ -142,6 +145,7 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
     ownChats: model.ownChats,
     otherChats: model.otherChats,
     workingBots: model.workingBots,
+    workTimes,
     links: model.links.filter((l) => l.at >= since),
     counts: model.counts,
     macs: model.macs,
@@ -194,6 +198,17 @@ const workItems = (v: unknown): WorkItem[] =>
       status: text(i.status),
       changedAt: num(i.changedAt)
     }))
+/** Up to 0.17.0 nothing was counted. */
+const workTimesOf = (v: unknown): WorkTimes | null => {
+  if (!isObj(v) || num(v.since) <= 0) return null
+  const by = <T>(of: unknown, one: (v: unknown) => T) => ({ '24h': one(isObj(of) ? of['24h'] : null), '7d': one(isObj(of) ? of['7d'] : null) })
+  const worked = (w: unknown) => ({ own: num(isObj(w) ? w.own : 0), workers: num(isObj(w) ? w.workers : 0) })
+  return {
+    since: num(v.since),
+    bots: rows(v.bots).map((b) => ({ bot: textOrNull(b.bot), server: text(b.server), in: by(b.in, worked) })),
+    notRead: rows(v.notRead).map((n) => ({ server: text(n.server), in: by(n.in, num) }))
+  }
+}
 const STUCK_KINDS: readonly StuckItem['kind'][] = ['permission', 'usage-limit', 'stopped', 'error', 'mail', 'blocked']
 
 /**
@@ -295,6 +310,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       .map((c) => ({ bot: c.bot as string, mac: text(c.mac), title: textOrNull(c.title), since: numOrNull(c.since) })),
     otherChats: rows(raw.otherChats).map((c) => ({ bot: text(c.bot), chats: num(c.chats) })),
     workingBots: texts(raw.workingBots),
+    workTimes: workTimesOf(raw.workTimes),
     links,
     counts: { '24h': window('24h'), '7d': window('7d') },
     macs: texts(raw.macs),
