@@ -1,13 +1,14 @@
 // The Metrics tab's HTML. It counts with `buildReport`, as the report command does, so the two
 // cannot disagree; this file only says the numbers, in order of what they ask of the reader:
 //   1. what waits for them now, and how long they usually take: one large number
-//   2. where the load sits: who gets asked, and by whom
-//   3. what stands still: a line each for unchanged items and stuck workers
-//   4. everything else, each part under the line that opens it: the tables with the number of the
+//   2. what got done: the items, and the bots with the most of them
+//   3. where the load sits: who gets asked, and by whom
+//   4. what stands still: a line each for unchanged items and stuck workers
+//   5. everything else, each part under the line that opens it: the tables with the number of the
 //      period before under each number, and how it is all counted
 // A read that failed is said at the top and on each group it touches, never only inside a part.
 import { edgeId } from './graph'
-import { STILL_STUCK_DAYS, UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
+import { ITEMS_DONE_WORDS, STILL_STUCK_DAYS, UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
 import { attr, esc, icon, openButton, plural, type OpenState } from './parts'
 import { ALL, type Filters } from './snapshot'
 
@@ -159,7 +160,40 @@ function answersPart(w: NonNullable<Report['waits']>): string {
   )
 }
 
-// 2. Where the load sits
+// 2. What got done
+
+/** Of the numbers side by side: the count, what it counts, and the one of the period before. */
+const sum = (n: Periods<number>, one: string, many: string, cls = '') =>
+  `<div${cls && ` class="${cls}"`}><b class="main">${n.now.toLocaleString('en-US')}</b><span>${n.now === 1 ? one : many}</span><span class="was">was ${n.before.toLocaleString('en-US')}</span></div>`
+
+/** A bar for each bot with its number, the most first; the longest fills the line. */
+function bars(rows: readonly { bot: string; n: number }[]): string {
+  const max = Math.max(1, ...rows.map((r) => r.n))
+  const bar = ({ bot, n }: (typeof rows)[number]) =>
+    `<li><span class="nm"${attr('title', bot)}>${esc(bot)}</span><span class="track" aria-hidden="true"><i style="width:${((n / max) * 100).toFixed(1)}%"></i></span><span class="n">${n}</span></li>`
+  return `<ol class="bars">${rows.map(bar).join('')}</ol>`
+}
+
+function doneGroup(r: Report, period: Period, folds: Folds, oneBot: boolean): string {
+  const { items } = r
+  const head = '<section class="group done" data-metric="done"><h2>What got done</h2>'
+  if (!items) return `${head}<div class="sums"><div>${NOT_READ}<span>items done</span></div></div></section>`
+  const { all, bots } = items.done
+  const some = bots.filter((b) => any(b.done))
+  const none = bots.length - some.length
+  const part = () =>
+    list('By the bot an item belongs to', some.map((b) => line(b.bot, counted(b.done)))) +
+    (none > 0 ? `<p class="meta">${esc(`${plural(none, 'more bot')} with ${items.complete ? 'none' : 'none found'} in ${period.now} or in ${period.before}.`)}</p>` : '')
+  return (
+    `${head}${gaps(r, items)}<div class="sums">${sum(all, 'item done', 'items done')}</div>` +
+    // For one bot the number above is all there is to say.
+    (oneBot || all.now === 0 ? '' : bars(some.filter((b) => b.done.now > 0).slice(0, BOTS_SHOWN).map((b) => ({ bot: b.bot, n: b.done.now })))) +
+    (oneBot || some.length === 0 ? '' : opens('metrics done', 'Items done, all bots', '', part, folds, 'more')) +
+    '</section>'
+  )
+}
+
+// 3. Where the load sits
 
 type Direction = { from: string; to: string } & AskCounts
 const asks = (d: AskCounts, period: 'now' | 'before') => d.questions[period] + d.handoffs[period]
@@ -182,9 +216,6 @@ function loadGroup(r: Report, period: Period, folds: Folds): string {
     .filter((d) => asks(d, 'now') + asks(d, 'before') > 0)
     .sort((a, b) => b.questions.now - a.questions.now || b.handoffs.now - a.handoffs.now || asks(b, 'before') - asks(a, 'before') || pairName(a).localeCompare(pairName(b)))
   const { questions } = mail.asks
-  const max = Math.max(1, ...bots.map(({ q }) => q.now.count))
-  const bar = ({ bot, q }: (typeof bots)[number]) =>
-    `<li><span class="nm"${attr('title', bot)}>${esc(bot)}</span><span class="track" aria-hidden="true"><i style="width:${((q.now.count / max) * 100).toFixed(1)}%"></i></span><span class="n">${q.now.count}</span></li>`
   const busiest = pairs.filter((d) => d.questions.now > 0).slice(0, PAIRS_SHOWN)
   const part = () =>
     remarks(r) +
@@ -199,14 +230,14 @@ function loadGroup(r: Report, period: Period, folds: Folds): string {
   return (
     `${head}${gaps(r, mail)}` +
     `<p class="total"><b class="main">${questions.now}</b> ${questions.now === 1 ? 'question' : 'questions'} between bots</p>` +
-    (questions.now > 0 ? `<ol class="bars">${bots.filter(({ q }) => q.now.count > 0).slice(0, BOTS_SHOWN).map(bar).join('')}</ol>` : '') +
+    (questions.now > 0 ? bars(bots.filter(({ q }) => q.now.count > 0).slice(0, BOTS_SHOWN).map(({ bot, q }) => ({ bot, n: q.now.count }))) : '') +
     (busiest.length > 0 ? `<h3>Busiest pairs</h3><ul class="busiest">${busiest.map((d) => `<li>${pairLink(d)}<span class="n">${d.questions.now}</span></li>`).join('')}</ul>` : '') +
     (bots.length > 0 ? opens('metrics load', 'All bots and pairs, first reply, handoffs', '', part, folds, 'more') : `<p class="soft">${mail.complete ? `None in ${period.before} either.` : 'None found in the period before either.'}</p>`) +
     '</section>'
   )
 }
 
-// 3. What stands still
+// 4. What stands still
 
 const statusWord = (status: string) => (status === 'needs_you' ? 'needs you' : status.replace(/_/g, ' '))
 
@@ -285,7 +316,7 @@ function stuckPart(kinds: Stuck['kinds'], still: Stuck['stillStuckNow'], period:
   )
 }
 
-// 4. The rest
+// 5. The rest
 
 function restGroup(r: Report, period: Period, folds: Folds): string {
   const { items } = r
@@ -314,6 +345,7 @@ function restGroup(r: Report, period: Period, folds: Folds): string {
 const hour = (h: number) => `${String(h).padStart(2, '0')}:00`
 const howCounted = (period: Period): string[] => [
   `"was" is the number of ${period.before}.`,
+  ITEMS_DONE_WORDS,
   'An ask, a wait or a stuck worker counts in the period it began in, so the latest ones may still get their answer.',
   `Still stuck now counts every worker that got stuck in the last ${STILL_STUCK_DAYS} days and has not moved on, whatever period is chosen.`,
   'Typical is the median: half took less. The slowest quarter took longer than the time shown.',
@@ -363,11 +395,11 @@ export function renderMetricsTab({ state, filters, timeZone, opens: states, fold
   }
   const r = reportFor(data, filters, timeZone)
   const period = PERIOD[filters.window]
-  return `<div class="metrics">${answersGroup(r, period, folds, analyze?.button ?? '')}${analyze?.preview ?? ''}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
+  return `<div class="metrics">${answersGroup(r, period, folds, analyze?.button ?? '')}${analyze?.preview ?? ''}${doneGroup(r, period, folds, pickedOnly(data, filters).bot !== null)}${loadGroup(r, period, folds)}${stillGroup(r, data, period, states, folds)}${restGroup(r, period, folds)}</div>`
 }
 
-// Greys carry the order: the lead has the strongest surface and the largest number, the load a
-// quieter surface and a smaller number, what stands still no large number, the rest no surface.
+// Greys carry the order: the lead has the strongest surface and the largest number, what got done and
+// the load a quieter surface and smaller numbers, what stands still no large number, the rest no surface.
 // Colour is only for what waits for the owner, is stuck, or was not read. Lines are only in tables.
 // Every rule stays inside the tab, so the other tabs cannot change with it.
 export const METRICS_CSS = `
@@ -391,6 +423,13 @@ export const METRICS_CSS = `
 .metrics .now .main.due { color: var(--bt-amber); }
 .metrics .now h2 { font-size: 16px; font-weight: 500; line-height: 1.3; }
 .metrics .typical { margin-top: 14px; font-size: 15px; line-height: 1.35; }
+.metrics .done h2 { margin-bottom: 10px; }
+.metrics .sums { display: grid; grid-template-columns: 5fr 5fr 4fr; column-gap: 16px; }
+.metrics .sums > div { display: grid; grid-row: span 3; grid-template-rows: subgrid; align-items: baseline; }
+.metrics .sums .main { font-size: 34px; line-height: 1.1; letter-spacing: -.02em; }
+.metrics .sums span { line-height: 1.3; }
+.metrics .sums .was { font-size: 12px; }
+.metrics .done .bars { margin-top: 14px; }
 .metrics .load .total { margin: 2px 0 10px; color: var(--soft); }
 .metrics .load .main { font-size: 22px; line-height: 1.2; color: var(--orca-foreground); }
 .metrics .bars, .metrics .busiest, .metrics .waiting-list { list-style: none; margin: 0; padding: 0; }
@@ -441,6 +480,8 @@ export const METRICS_CSS = `
 @media (max-width: 400px) {
   .metrics { --side: 12px; gap: 20px; }
   .metrics .now .main { font-size: 40px; }
+  .metrics .sums { column-gap: 10px; }
+  .metrics .sums .main { font-size: 27px; }
   .metrics .stack thead tr, .metrics .stack tbody tr { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 0 8px; }
   .metrics .stack thead td { display: none; }
   .metrics .stack tbody th { grid-column: 1 / -1; grid-row: 1; padding-bottom: 0; }

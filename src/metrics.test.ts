@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { NOW, SECRET, ZONE, fakeOrca, type FakeOptions } from '../test/fixtures/report'
 import { readHistory, type History } from './history'
-import { buildReport, clock, isNight, metricsData, quantile, waitsOf, type Report } from './metrics'
+import { buildReport, clock, doneIn, isNight, itemsDone, metricsData, type ItemRow, quantile, waitsOf, type Report } from './metrics'
 import { renderText } from '../tools/text'
 
 const DAY = 86_400_000
@@ -113,6 +113,38 @@ test('items: opened, closed, open now, and open without a change for 7 days', as
   assert.deepEqual(items.unchanged.items.map((i) => [i.item, i.bot, i.days]), [[48, 'Release Desk', 15], [46, 'Test Bench', 13]])
 })
 
+test('items done: by the time they were closed, without the canceled ones, by the bot they belong to', async () => {
+  const { items } = (await report()).report
+  // Docs Bot's 43; its 44 was canceled. Before: Release Desk's 49. Test Bench's 47 was done before both.
+  assert.deepEqual(items!.done.all, { now: 1, before: 1 })
+  assert.deepEqual(items!.done.bots.map((b) => [b.bot, b.done.now, b.done.before]), [['Docs Bot', 1, 0], ['Release Desk', 0, 1], ['Design Desk', 0, 0], ['Test Bench', 0, 0]])
+  const history = await readHistory(fakeOrca().run, { since: NOW - 14 * DAY, now: NOW, retryWaitMs: 0 })
+  const only = (server: string | null, bot: string | null) => count(history, 7, { server, bot }).items!.done
+  assert.deepEqual(only(null, 'Docs Bot'), { all: { now: 1, before: 0 }, bots: [{ bot: 'Docs Bot', done: { now: 1, before: 0 } }] })
+  assert.deepEqual(only('Laptop', null), { all: { now: 0, before: 0 }, bots: [{ bot: 'Design Desk', done: { now: 0, before: 0 } }] })
+})
+
+test('an item counts once, in the period it was closed in, and only while it is done', () => {
+  const row = (number: number, status: string, closedAt: number | null, bot = 'Docs Bot'): ItemRow => ({ server: 'Laptop', bot, number, title: '', status, createdAt: NOW - 40 * DAY, updatedAt: NOW, closedAt })
+  const rows = [
+    row(1, 'done', NOW - 1), row(2, 'done', NOW - DAY), row(3, 'done', NOW - DAY - 1), row(4, 'done', NOW - 2 * DAY), row(5, 'done', NOW - 2 * DAY - 1),
+    // At this very moment or later, canceled, opened again, and without a time.
+    row(6, 'done', NOW), row(7, 'canceled', NOW - 5), row(8, 'in_progress', NOW - 5), row(9, 'done', null),
+    // The same bot name on another server is the same line, as everywhere on this tab.
+    { ...row(1, 'done', NOW - 7), server: 'Build Box' }, row(11, 'done', NOW - 7, 'Release Desk')
+  ]
+  assert.deepEqual(doneIn(rows, NOW, 1), { all: { now: 4, before: 2 }, bots: [{ bot: 'Docs Bot', done: { now: 3, before: 2 } }, { bot: 'Release Desk', done: { now: 1, before: 0 } }] })
+})
+
+test('the items done for a bot to read: the last 24 hours and 7 days, and which server they go without', async () => {
+  const data = async (options: FakeOptions) => metricsData(await readHistory(fakeOrca(options).run, { since: NOW - 14 * DAY, now: NOW, retryWaitMs: 0 }), { now: NOW, since: NOW - 14 * DAY })
+  const all = itemsDone(await data({}))!
+  assert.equal(all.at, NOW)
+  assert.deepEqual([all.day.all, all.week.all, all.unread], [{ now: 0, before: 0 }, { now: 1, before: 1 }, []])
+  assert.deepEqual(itemsDone(await data({ spare: true }))!.unread, ['Spare Box'])
+  assert.equal(itemsDone(await data({ fail: (args) => { if (args[1] === 'item') throw new Error('busy') } })), null)
+})
+
 test('stuck workers: a reminder goes on, a later mail clears, an ended worker has no time', async () => {
   const { stuck } = (await report()).report
   assert.ok(stuck)
@@ -219,7 +251,8 @@ test('the short text gives both periods', async () => {
     '  You answered: 3, half within 1 h, the slowest quarter over 4 h 45 min',
     '  Not counted above: a bot ended it 1 (0), you ended it without an answer 1 (0), asked then and still open 1 (0)',
     '  Open now: 1 item, the oldest for 1 day',
-    '  Opened 4 (2), closed 2 (1)'
+    '  Opened 4 (2), closed 2 (1)',
+    '  Done, without the canceled ones: 1 (1): Docs Bot 1 (0)'
   ])
     assert.ok(text.split('\n').includes(line), line)
 })

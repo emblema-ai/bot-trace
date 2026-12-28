@@ -112,6 +112,8 @@ export function renderText(r: Report): string {
     const i = r.items
     warn(i)
     line(`  Opened ${pair(i.opened)}, closed ${pair(i.closed)}`)
+    const by = i.done.bots.filter((b) => b.done.now > 0)
+    line(`  Done, without the canceled ones: ${pair(i.done.all)}${by.length > 0 ? `: ${by.slice(0, TOP).map((b) => `${b.bot} ${pair(b.done)}`).join(', ')}${by.length > TOP ? `, and ${plural(by.length - TOP, 'more bot')}` : ''}` : ''}`)
     line(`  Open now: ${i.openNow.count}${i.openNow.count > 0 ? ` (${Object.entries(i.openNow.byStatus).sort((a, b) => b[1] - a[1]).map(([status, n]) => `${n} ${status.replace(/_/g, ' ')}`).join(', ')})` : ''}`)
     line(`  Open and unchanged for ${i.unchanged.days} days: ${i.unchanged.count}${i.unchanged.count > 0 ? ', longest first' : ''}`)
     for (const u of i.unchanged.items.slice(0, TOP)) line(`    ${plural(u.days, 'day')}: ${u.bot}, item ${u.item} on ${u.server}, ${u.status.replace(/_/g, ' ')}, ${clip(u.title, 70)}`)

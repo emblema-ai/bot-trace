@@ -79,8 +79,8 @@ A sidebar panel, **Bot Trace**, with four tabs:
   in the layout you picked.
 - **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
   last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
-- **Metrics**: how many items wait for you and how long your answers take, who gets asked, and what
-  stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
+- **Metrics**: how many items wait for you and how long your answers take, what got done, who gets asked, and
+  what stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
   of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
   your own agent or to one of your bots.
 - **Devices**: which of your computers should take the next worker, and how many more fit on each. See
@@ -607,6 +607,7 @@ The **Metrics** tab, and the report command below, count the same way with the s
 | Part | What it counts |
 | --- | --- |
 | Your answers | from an item entering Needs you until your answer: the typical wait, what the slowest quarter took at least, by day and at night, and how many wait now. Waits a bot ended, waits you ended without an answer and open ones are counted apart |
+| What got done | the items in the state done, by the time they were closed; canceled ones do not count. The bots with the most of them as bars, and all of them in the fold |
 | Who gets asked | the questions each bot got from other bots, its share of all questions, and its typical time to a first reply; the handoffs it got stand apart, as many only bring news |
 | Busiest pairs | questions and handoffs from one bot to another, the most questions first; click a pair to see it on the graph |
 | Items | opened, closed and open now. The open ones without a change for 7 days unfold by bot, each with **Open item** |

@@ -22,22 +22,25 @@ const tab = (state: Partial<MetricsState>, ui: Partial<UiState> = {}, more: { fo
 const words = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/ ([,.])/g, '$1').trim()
 /** One group as text. */
 const part = (html: string, name: string) => words(new RegExp(`data-metric="${name}">(.*?)</section>`).exec(html)?.[1] ?? '')
-const GROUPS = ['answers', 'load', 'still', 'rest']
-const FOLDS = ['metrics answers', 'metrics load', 'metrics unchanged', 'metrics stuck', 'metrics items', 'metrics how']
+const GROUPS = ['answers', 'done', 'load', 'still', 'rest']
+const FOLDS = ['metrics answers', 'metrics done', 'metrics load', 'metrics unchanged', 'metrics stuck', 'metrics items', 'metrics how']
 
-test('shut, the tab says what waits, where the load sits and what stands still, one main number a group', async () => {
+test('shut, the tab says what waits, what got done, where the load sits and what stands still, one main number a group', async () => {
   const html = tab({ data: await rows() })
   assert.match(html, /data-tab="metrics" aria-selected="true">Metrics</)
   assert.match(words(html), /read 5m ago/)
   assert.deepEqual([...html.matchAll(/data-metric="(\w+)"/g)].map((m) => m[1]), GROUPS)
   assert.equal(part(html, 'answers'), '1 item waiting for you the oldest for 1d Analyze it Typical wait 1h down from 2h in the 7 days before By day and at night, slowest quarter')
+  assert.equal(part(html, 'done'), 'What got done 1 item done was 1 Docs Bot 1 Items done, all bots')
   // Questions only: the handoffs are behind the line below them.
   assert.equal(part(html, 'load'), 'Who gets asked 3 questions between bots Docs Bot 3 Busiest pairs Release Desk → Docs Bot 3 All bots and pairs, first reply, handoffs')
   assert.equal(part(html, 'still'), 'What stands still Unchanged items 2 for over 7 days Stuck workers 3 times in 7 days, 1 still stuck now')
   assert.equal(part(html, 'rest'), 'Items opened and closed How these numbers are counted')
-  // One large number in the lead, one in the load, none below; no table and no number of the period before.
-  assert.deepEqual([...html.matchAll(/<b class="main[^"]*">(\d+)<\/b>/g)].map((m) => m[1]), ['1', '3'])
-  assert.ok(!html.includes('<table') && !html.includes('class="was"'))
+  // One large number in the lead, one for what got done, one in the load, none below; no table, and no number
+  // of the period before but for what got done.
+  assert.deepEqual([...html.matchAll(/<b class="main[^"]*">(\d+)<\/b>/g)].map((m) => m[1]), ['1', '1', '3'])
+  assert.ok(!html.includes('<table'))
+  assert.equal([...html.matchAll(/class="was"/g)].length, 1)
   assert.equal([...html.matchAll(/data-action="fold"[^>]* aria-expanded="false"/g)].length, FOLDS.length)
 })
 
@@ -50,6 +53,7 @@ test('opened, every number is there beside the period before', async () => {
   assert.match(answers, /Asked by day 40m was 2h over 50m was 2h 2 was 1/)
   assert.match(answers, /Asked at night 8h 30m was – over 8h 30m was – 1 was 0/)
   assert.match(answers, /Waits not in these times Ended by a bot 1 was 0 Ended by you without an answer 1 was 0 Asked then and still open 1 was 0/)
+  assert.match(part(html, 'done'), /By the bot an item belongs to Docs Bot 1 was 0 Release Desk 0 was 1 2 more bots with none in these 7 days or in the 7 days before\.$/)
   // Three questions, all to Docs Bot: 100%. Handoffs stand apart and are no part of the share.
   const load = part(html, 'load')
   assert.match(load, /questions share first reply handoffs Docs Bot 3 was 1 100% was 100% 7m was 2m 2 was 1/)
@@ -61,7 +65,7 @@ test('opened, every number is there beside the period before', async () => {
   assert.match(still, /Usage limit 1 was 0 ≈ 4h was – ≈ 4h was – 0 was 0/)
   const rest = part(html, 'rest')
   assert.match(rest, /Opened \d+ was \d+ Closed 2 was 1 Open now \d+ Of the open ones: /)
-  assert.match(rest, /&quot;was&quot; is the number of the 7 days before\./)
+  assert.match(rest, /&quot;was&quot; is the number of the 7 days before\. Items done are the ones in the state done, by the time they were closed\. Canceled ones do not count\./)
   assert.match(rest, /Night is 23:00 to 08:00/)
   assert.match(rest, /It may only say &quot;on it&quot;/)
   assert.ok(!html.includes(SECRET))
@@ -100,6 +104,21 @@ test('each line opens its own part, in its place', async () => {
     assert.equal([...html.matchAll(/class="part"/g)].length, 1, fold)
     assert.match(html, new RegExp(`data-key="${fold}" aria-expanded="true">[^\u0000]*?</button><div class="part">`), fold)
   }
+})
+
+test('what got done: five bots as bars, all in the fold; one bot has its number only', () => {
+  const data = demoMetrics()
+  const done = (ui: Partial<UiState> = {}, more = data) => part(tab({ data: more }, ui, { now: METRICS_NOW }), 'done')
+  assert.equal(done(), 'What got done 37 items done was 29 Infra Keeper 7 Docs Bot 6 Data Loader 5 Inbox Sorter 5 Test Bench 4 Items done, all bots')
+  assert.match(tab({ data }, {}, { now: METRICS_NOW }), /title="Infra Keeper">Infra Keeper<\/span><span class="track" aria-hidden="true"><i style="width:100\.0%"/)
+  assert.equal(done({ bot: 'Docs Bot' }), 'What got done 6 items done was 5')
+  assert.match(done({ mac: 'Laptop' }), /^What got done \d+ items? done was \d+ /)
+  // Nothing now, some before: the fold has them. Nothing at all: a true zero, and nothing to open.
+  const before = data.items.filter((i) => (i.closedAt ?? 0) < METRICS_NOW - WEEK)
+  assert.equal(done({}, { ...data, items: before }), 'What got done 0 items done was 29 Items done, all bots')
+  assert.equal(done({}, { ...data, items: [] }), 'What got done 0 items done was 0')
+  const many = Array.from({ length: 1234 }, (_, i) => ({ ...data.items[0], number: i, status: 'done', closedAt: METRICS_NOW - 5 }))
+  assert.match(done({}, { ...data, items: many }), /^What got done 1,234 items done was 0 /)
 })
 
 test('the typical wait says how it changed', () => {
@@ -162,7 +181,7 @@ test('a server that was not read is named at the top and on every group, with no
   const data = await rows({ spare: true })
   const html = tab({ data })
   assert.match(html, /<div class="callout warn"><b>Spare Box<\/b> was not read: inbox: Spare Box did not answer/)
-  for (const name of ['answers', 'load', 'still']) assert.match(part(html, name), /Spare Box was not read: these numbers are not complete\./, name)
+  for (const name of ['answers', 'done', 'load', 'still']) assert.match(part(html, name), /Spare Box was not read: these numbers are not complete\./, name)
   assert.match(part(html, 'rest'), /Items opened and closed not complete/)
   // The numbers of the servers that were read stand.
   assert.match(part(html, 'load'), /3 questions/)
@@ -171,6 +190,7 @@ test('a server that was not read is named at the top and on every group, with no
 test('what was not read says so, never zero', async () => {
   const html = tab({ data: await rows({ spare: true }) }, { mac: 'Spare Box' }, { folds: FOLDS })
   assert.equal(part(html, 'answers'), 'Waiting for you Not read Analyze it')
+  assert.equal(part(html, 'done'), 'What got done Not read items done')
   assert.equal(part(html, 'load'), 'Who gets asked Not read')
   assert.equal(part(html, 'still'), 'What stands still Unchanged items Not read Stuck workers Not read')
   assert.match(part(html, 'rest'), /^Items opened and closed Not read How/)
@@ -194,7 +214,8 @@ test('five bots and three pairs show, all of them behind a line, and a pair lead
   const shut = tab({ data }, {}, { now: METRICS_NOW })
   const open = tab({ data }, {}, { now: METRICS_NOW, folds: ['metrics load'] })
   const pairs = (html: string) => [...html.matchAll(/data-pair="([^"]+)"/g)].map((m) => m[1])
-  assert.equal([...shut.matchAll(/<li><span class="nm"/g)].length, 5)
+  const load = /data-metric="load">.*?<\/section>/.exec(shut)![0]
+  assert.equal([...load.matchAll(/<li><span class="nm"/g)].length, 5)
   assert.deepEqual(pairs(shut), ['Release Desk→Infra Keeper', 'Release Desk→Docs Bot', 'Data Loader→Infra Keeper'])
   assert.equal(new Set(pairs(open)).size, 11)
   // A pair with asks only in the period before has no arrow on the graph: no button.

@@ -70,6 +70,13 @@ export function normalizeMetrics(value: unknown): MetricsData | null {
   return typeof v.readAt === 'number' && typeof v.since === 'number' && lists.every((key) => Array.isArray(v[key])) ? (value as MetricsData) : null
 }
 
+export const ITEMS_DONE_WORDS = 'Items done are the ones in the state done, by the time they were closed. Canceled ones do not count.'
+/** The items done in a period and in the one before: in all, and by the bot they belong to, the most first.
+ * `bots` has every bot of `names` too, also one with none. */
+export type DoneIn = { all: Periods<number>; bots: { bot: string; done: Periods<number> }[] }
+/** What now.json says of the items done: counted up to `at`. `unread`: servers these numbers go without. */
+export type ItemsDone = { at: number; unread: string[]; day: DoneIn; week: DoneIn }
+
 export const isClosed = (item: { status: string }): boolean => item.status === 'done' || item.status === 'canceled'
 const isStillStuck = (s: StuckRow): boolean => s.clearedAt === null && !s.ended
 const isOwnWork = (m: BotMail) => m.ownWork || (m.from !== null && m.from === m.to)
@@ -147,6 +154,31 @@ export function metricsData(history: History, options: { now: number; since: num
 
 // ---------------------------------------------------------------------------------------------
 // The counts
+
+/** An item counts in the period it was closed in, if done is what it is now: one that was canceled or opened
+ * again is not done. */
+export function doneIn(items: readonly ItemRow[], now: number, days: number, names: readonly string[] = []): DoneIn {
+  const [from, fromBefore] = [now - days * DAY, now - 2 * days * DAY]
+  const all: Periods<number> = { now: 0, before: 0 }
+  const bots = new Map(names.map((bot) => [bot, { now: 0, before: 0 }]))
+  for (const { bot, status, closedAt } of items) {
+    if (status !== 'done' || closedAt === null || closedAt >= now || closedAt < fromBefore) continue
+    const period = closedAt >= from ? 'now' : 'before'
+    const own = bots.get(bot) ?? { now: 0, before: 0 }
+    bots.set(bot, own)
+    own[period]++
+    all[period]++
+  }
+  return { all, bots: [...bots].map(([bot, done]) => ({ bot, done })).sort((a, b) => b.done.now - a.done.now || b.done.before - a.done.before || a.bot.localeCompare(b.bot)) }
+}
+
+/** The same without a filter, for the last 24 hours and 7 days; null when no items could be read. */
+export function itemsDone(data: MetricsData): ItemsDone | null {
+  if (!data.servers.some((s) => s.items !== null)) return null
+  const names = [...new Set(data.bots.map((b) => b.name))]
+  const unread = [...new Set(data.missing.filter((m) => ITEM_PARTS.includes(m.part)).map((m) => m.server))]
+  return { at: data.readAt, unread, day: doneIn(data.items, data.readAt, 1, names), week: doneIn(data.items, data.readAt, 7, names) }
+}
 
 export type Periods<T> = { now: T; before: T }
 type PeriodName = keyof Periods<unknown>
@@ -237,6 +269,7 @@ export type Report = {
     | (Section & {
         opened: Periods<number>
         closed: Periods<number>
+        done: DoneIn
         openNow: { count: number; byStatus: Record<string, number> }
         unchanged: { days: number; count: number; items: UnchangedItem[] }
       })
@@ -487,6 +520,7 @@ export function buildReport(data: MetricsData, options: ReportOptions): Report {
       ...section(ITEM_PARTS, onlyServer),
       opened: count(items.map((i) => i.createdAt)),
       closed: count(items.flatMap((i) => (i.closedAt === null ? [] : [i.closedAt]))),
+      done: doneIn(items, now, days, [...new Set(data.bots.filter((b) => belongs({ server: b.server, bot: b.name })).map((b) => b.name))]),
       openNow: { count: openItems.length, byStatus },
       unchanged: {
         days: UNCHANGED_DAYS,
