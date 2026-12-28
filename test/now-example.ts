@@ -3,7 +3,7 @@
 // in progress without a worker, work that moves, and three servers of which one has room. A test holds the README to what the code prints of it.
 import { HOUR } from '../src/model'
 import type { LiveRow, Snapshot, TraceRow } from '../src/snapshot'
-import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage, workItem } from './crowd'
+import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage, workItem, workTimes } from './crowd'
 
 const ago = (minutes: number) => CROWD_NOW - minutes * 60_000
 const HOME: Record<string, string> = { 'Release Desk': 'Build Box', 'Docs Bot': 'Build Box', 'Test Bench': 'Laptop', 'Idea Box': 'Laptop' }
@@ -43,6 +43,7 @@ export function exampleSnapshot(): Snapshot {
     noWorker: [item('Docs Bot', 61, 'Plan the new guides', 4), item('Idea Box', 12, 'Sort the ideas of this month', 190)],
     workLists: [{ bot: 'Release Desk', error: null, notOpen: 0 }, { bot: 'Docs Bot', error: null, notOpen: 1 }, { bot: 'Test Bench', error: 'no answer in time', notOpen: 0 }],
     workingBots: ['Docs Bot', 'Idea Box', 'Release Desk', 'Test Bench'],
+    workTimes: workTimes([['Release Desk', 'Build Box', 74, 512], ['Release Desk', 'Laptop', 0, 96], ['Docs Bot', 'Build Box', 41, 187], ['Test Bench', 'Laptop', 0, 58], ['Idea Box', 'Laptop', 12, 0]]),
     traces: [
       piece(1, 'Release Desk', 'PR 120: may the installer go out?', 9),
       piece(2, 'Docs Bot', 'Item 57: which guide comes first?', 25),

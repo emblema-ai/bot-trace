@@ -2,7 +2,7 @@
 // what a reader must be able to tell from the text alone.
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
-import { CROWD_NOW, crowd, liveRow, readOrca, workItem } from '../test/crowd'
+import { CROWD_NOW, crowd, liveRow, readOrca, workItem, workTimes } from '../test/crowd'
 import { DEMO_NOW, demoList } from '../test/demo'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
 import { LIVE_NOW, liveSizeHosts } from '../test/live-size'
@@ -40,6 +40,7 @@ function busy(): Snapshot {
     items: base.items.map((i) => ({ ...i, title })),
     stuck: bots.map((bot, i): StuckItem => ({ ...base.stuck[0], bot, workspace: `workspace-of-${i}`, reason: `Stopped on an error without reporting: ${title}`, since: CROWD_NOW - (i % 2 ? 2 : 50) * HOUR, live: false })),
     workingBots: bots,
+    workTimes: workTimes(bots.flatMap((bot, i) => [[bot, 'Laptop', 100 + i, 1000 + i], [bot, 'Build Box', 10 + i, 900 + i]] as const), { since: CROWD_NOW - 5 * HOUR, notRead: [{ server: 'Spare Box', in: { '24h': 3 * HOUR, '7d': 3 * HOUR } }] }),
     ownChats: base.ownChats.map((c, i) => ({ ...c, title: i % 2 ? title : 'Home' })),
     liveWorkers: base.liveWorkers.map((w, i) => ({ ...w, doing: (['working', 'command', 'resting', null] as const)[i % 4], items: Array.from({ length: i % 5 === 2 ? 5 : i % 6 === 5 ? 0 : 1 }, (_, k) => workItem(w.bot, w.mac, 300 + i * 5 + k, { title })), followUp: i % 5 === 4, began: CROWD_NOW - i * 7 * 60_000, work: { title, ofEarlier: i % 5 === 4, pr: i % 3 ? null : { number: 100 + i, state: 'draft', url: null } } })),
     noWorker: bots.map((bot, i) => workItem(bot, 'Build Box', 900 + i, { title })),
@@ -164,18 +165,19 @@ test('nothing to report is said, not left out', () => {
     ['NEEDS THE OWNER: nothing'],
     ['STUCK WORKERS: none'],
     ['RUNNING: 0 live', 'Workers by the server they run on: Laptop 0; Build Box 0'],
+    ['WORKING TIME: not counted yet'],
     ['ITEMS IN PROGRESS WITHOUT AN OPEN WORKER: none'],
     ['MOVING WORK: 0 pieces with mail in the last 6 hours, not known to be done'],
     ['QUESTIONS BETWEEN BOTS WITHOUT AN ANSWER: none']
   ])
 })
 
-test('30 bots take under 12 KB on a busy day, and under 14 KB whatever they have', () => {
+test('30 bots take under 13 KB on a busy day, and under 15 KB whatever they have', () => {
   const all = busy()
   // Every bot has seven live workers and two chats at work there, and every title is longer than its line.
   const day: Snapshot = { ...all, items: all.items.slice(0, 15), stuck: all.stuck.slice(0, 8), workingBots: all.workingBots.slice(0, 10), noWorker: all.noWorker.slice(0, 5), ownChats: all.ownChats.slice(0, 10), liveWorkers: all.liveWorkers.slice(0, 40), links: crowd({ bots: 30, pairs: 60 }).links }
-  assert.ok(bytes(textOf(day)) < 12 * 1024, `${bytes(textOf(day))} bytes`)
-  assert.ok(bytes(textOf(all)) < 14 * 1024, `${bytes(textOf(all))} bytes`)
+  assert.ok(bytes(textOf(day)) < 13 * 1024, `${bytes(textOf(day))} bytes`)
+  assert.ok(bytes(textOf(all)) < 15 * 1024, `${bytes(textOf(all))} bytes`)
 })
 
 test('a list that is cut says how many more and whose, and the JSON has all of it', () => {
@@ -332,10 +334,34 @@ test('the chats of bots at work: one number with the workers, its two parts, and
   assert.deepEqual([alone[0], ...alone.slice(2)], ['RUNNING: 4 live: 0 workers, 4 bot chats', `${BY_SERVER}Laptop 0; Build Box 0`])
 })
 
+test('how long the bots worked: one short block, and the same in minutes in the JSON', () => {
+  const snap: Snapshot = {
+    ...NOTHING,
+    workTimes: workTimes([['Ox', 'Build Box', 0, 58], ['Release Desk', 'Build Box', 74, 512], ['Release Desk', 'Laptop', 0, 96], ['Idea Box', 'Laptop', 12, 0], ['Zoo', 'Laptop', 0, 0], [null, 'Laptop', 0, 65]])
+  }
+  assert.deepEqual(section(textOf(snap), 'WORKING TIME'), [
+    'WORKING TIME in the last 24 hours, own chats and all workers added up',
+    'Release Desk 11h 22m (own chats 1h 14m); Ox 58m; Idea Box 12m (own chats only); workers whose bot is not known 1h 5m. now.json has 7 days too.'
+  ])
+  const time = nowOf(snap).workingTime!
+  assert.deepEqual(time.bots.map((b) => [b.bot, b.last24Hours.all, b.last7Days.all]), [['Release Desk', 682, 3410], ['Ox', 58, 290], ['Idea Box', 12, 60]])
+  assert.deepEqual(time.bots[0].last24Hours, { all: 682, ownChats: 74, workers: 608, servers: [{ server: 'Build Box', minutes: 586 }, { server: 'Laptop', minutes: 96 }] })
+  assert.deepEqual([time.botUnknown?.last24Hours.all, time.countedSince, time.notRead], [65, '2026-11-14T16:00:00.000Z', []])
+  // What is missing is said: the time before the counting began, and a server that was not read.
+  const early = { ...snap, workTimes: { ...snap.workTimes!, bots: [], since: CROWD_NOW - 3 * HOUR, notRead: [{ server: 'Build Box', in: { '24h': 40 * 60_000, '7d': 40 * 60_000 } }, { server: 'Laptop', in: { '24h': 4 * 60_000, '7d': 4 * 60_000 } }] } }
+  assert.deepEqual(section(textOf(early), 'WORKING TIME'), ['WORKING TIME in the last 24 hours, own chats and all workers added up. NOT COMPLETE: counted only since 13:00. NOT COMPLETE: not read for some of it: Build Box 40m', 'none'])
+  assert.deepEqual(nowOf(early).workingTime?.notRead, [{ server: 'Build Box', last24Hours: 40, last7Days: 40 }, { server: 'Laptop', last24Hours: 4, last7Days: 4 }])
+  assert.equal(nowOf(NOTHING).workingTime, null)
+  // With many bots the first ones are named, and the rest is one number.
+  const many = section(textOf(busy()), 'WORKING TIME')[1]
+  assert.match(many, new RegExp(`; ${30 - MOST.worked} more bots \\d+h( \\d+m)?\\. now\\.json`))
+  assert.equal(many.split('; ').length, MOST.worked + 1)
+})
+
 test('the example in the README is what the code prints', () => {
   const readme = readFileSync(decodeURIComponent(new URL('../README.md', import.meta.url).pathname), 'utf8')
   const text = textOf(exampleSnapshot())
-  for (const heading of ['ROOM FOR A NEW WORKER', 'RUNNING', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
+  for (const heading of ['ROOM FOR A NEW WORKER', 'RUNNING', 'WORKING TIME', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
 })
 
 test('moving work is what is not known to be done, and handoffs with a reply are told apart', () => {

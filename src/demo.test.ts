@@ -52,6 +52,10 @@ test('demo: the graph, a selected bot, the list of what is live, Who has the bal
     assert.ok(!html.includes('could not draw'), layout)
     for (const b of bots) assert.ok(html.includes(`data-node="${b.id}"`), `${b.id} in ${layout}`)
   }
+  // In Working time the busiest say how long, over 7 days here.
+  const time = renderApp({ answer: demoList(), busy: false, requestError: null, detail: undefined, ui: { ...demoViews().graph, layout: 'time' }, now: DEMO_NOW, width: 400 })
+  assert.deepEqual([...time.matchAll(/class="after"[^>]*>([^<]*)</g)].map((m) => m[1]).sort(), ['21h', '20h', '53h', '5h 36m'].sort())
+  assert.ok(!time.includes('class="graph-note"'), 'the whole period is counted')
   // The list goes by how long each is open. The tutorials are a second follow-up, given out 21 minutes ago, on the
   // laptop, while its bot lives on Build Box.
   const list = renderApp({ answer: demoList(), busy: false, requestError: null, detail: undefined, ui: demoViews().live, now: DEMO_NOW, width: 600 })

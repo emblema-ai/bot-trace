@@ -6,6 +6,7 @@ import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind
 import { hhmm, plain, plural, span } from './parts'
 import { CAN_CHANGE, LEARN_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
+import { hours, notRead, timeByBot, type BotTime } from './time'
 
 /** Times are ISO, in UTC. Null: never read, or not known. */
 export type Now = {
@@ -71,10 +72,24 @@ export type Now = {
   notCounted: { botUnknown: { server: string; workers: number }[]; notReached: { server: string; bot: string | null; workers: number }[]; notOpen: { bot: string; workers: number }[]; otherChats: { bot: string; chats: number }[] }
   /** The bots with any chat at work: their own, a worker's or another one in a workspace of theirs. */
   atWork: string[]
+  /** How long each bot worked, in minutes, the most in the last 24 hours first: its own chats and all its workers together, on
+   * every server. Workers side by side add up, so it can be more than the hours of the clock. Waiting for its own command
+   * counts, at rest does not. It is counted by looking once a minute, and nothing is known of before `countedSince`.
+   * `botUnknown`: of workers whose bot is not known. `notRead`: how long a server could not be read, as Orca was closed, the
+   * computer slept or the server did not answer; what ran there then is missing. Null: not counted yet. */
+  workingTime: {
+    countedSince: string
+    bots: ({ bot: string } & BotMinutes)[]
+    botUnknown: BotMinutes | null
+    notRead: { server: string; last24Hours: number; last7Days: number }[]
+  } | null
   /** `answered`: all that is left of it are handoffs that got a reply, accepted or done. */
   moving: { title: string; holder: string; since: string; bots: string[]; answered: boolean }[]
   questions: { from: string; to: string; subject: string; since: string }[]
 }
+
+type Minutes = { all: number; ownChats: number; workers: number; servers: { server: string; minutes: number }[] }
+type BotMinutes = { last24Hours: Minutes; last7Days: Minutes }
 
 /** The panel as it opens, and with its period on 7 days, which has the old leftovers too. */
 const DAY: Filters = { mac: ALL, bot: ALL, window: '24h' }
@@ -84,6 +99,24 @@ const iso = (at: number) => new Date(at).toISOString()
 const isoOrNull = (at: number | null) => (at === null ? null : iso(at))
 /** One line of plain text. */
 const say = (text: string) => plain(text).replace(/\s+/g, ' ').trim()
+
+const inMinutes = (ms: number) => Math.round(ms / 60_000)
+const minutesOf = (t: BotTime | undefined): Minutes => ({ all: inMinutes(t?.all ?? 0), ownChats: inMinutes(t?.own ?? 0), workers: inMinutes(t?.workers ?? 0), servers: (t?.servers ?? []).map((s) => ({ server: say(s.server), minutes: inMinutes(s.all) })) })
+
+function workingTimeOf(times: Snapshot['workTimes']): Now['workingTime'] {
+  if (!times) return null
+  const [day, week] = [timeByBot(times, '24h'), timeByBot(times, '7d')]
+  const of = (bot: string | null): BotMinutes => ({ last24Hours: minutesOf(day.get(bot)), last7Days: minutesOf(week.get(bot)) })
+  return {
+    countedSince: iso(times.since),
+    bots: [...week.keys()]
+      .filter((bot) => bot !== null)
+      .map((bot) => ({ bot: say(bot), ...of(bot) }))
+      .sort((a, b) => b.last24Hours.all - a.last24Hours.all || b.last7Days.all - a.last7Days.all || a.bot.localeCompare(b.bot)),
+    botUnknown: week.has(null) ? of(null) : null,
+    notRead: times.notRead.map((n) => ({ server: say(n.server), last24Hours: inMinutes(n.in['24h']), last7Days: inMinutes(n.in['7d']) })).filter((n) => n.last7Days > 0)
+  }
+}
 
 export function nowOf(snap: Snapshot): Now {
   const at = snap.generatedAt
@@ -170,6 +203,7 @@ export function nowOf(snap: Snapshot): Now {
       otherChats: snap.otherChats.map((c) => ({ bot: say(c.bot), chats: c.chats }))
     },
     atWork: snap.workingBots.map(say),
+    workingTime: workingTimeOf(snap.workTimes),
     moving: filterMoving(snap.traces, DAY, at).map((t) => ({ title: say(t.label), holder: say(t.holderLabel), since: iso(t.heldSince), bots: t.bots.map(say), answered: t.answered })),
     questions: week.links.filter((l) => l.open).map((l) => ({ from: say(l.from), to: say(l.to), subject: say(l.subject), since: iso(l.at) }))
   }
@@ -178,7 +212,7 @@ export function nowOf(snap: Snapshot): Now {
 // ---------------------------------------------------------------------------------------------
 // The text. A language model pays for each word of it, so a list ends after a few rows, and says so.
 
-export const MOST = { items: 12, stuck: 6, stuckLong: 3, chats: 10, workers: 16, ofABot: 5, ofAWorker: 4, inProgress: 6, holders: 8, questions: 4, names: 10 }
+export const MOST = { worked: 8, lostFrom: 15, items: 12, stuck: 6, stuckLong: 3, chats: 10, workers: 16, ofABot: 5, ofAWorker: 4, inProgress: 6, holders: 8, questions: 4, names: 10 }
 
 /** What it quotes stays between its quotes. */
 const quote = (text: string, max: number) => `"${clip(text, max).replace(/"/g, "'")}"`
@@ -287,6 +321,17 @@ export function nowText(n: Now): string {
   const itemLine = (i: Now['inProgressNoWorker'][number] | Now['inProgressWorkerUnseen'][number]) => `${i.bot} on ${i.server}, item ${i.number} ${quote(i.title, 50)}, last changed ${span(made - Date.parse(i.changedAt))} ago`
   const unseenWhy = (on: string | null) => (on === null ? 'its worker began after the workers were read' : `its worker runs on ${on}, which cannot be read now`)
 
+  const worked = (n.workingTime?.bots ?? []).filter((b) => b.last24Hours.all > 0)
+  const inHours = (m: number) => hours(m * 60_000)
+  const lost = (n.workingTime?.notRead ?? []).filter((r) => r.last24Hours >= MOST.lostFrom)
+  const unknownTime = n.workingTime?.botUnknown?.last24Hours.all ?? 0
+  const sum = (some: typeof worked) => inHours(some.reduce((all, b) => all + b.last24Hours.all, 0))
+  const timeWords = [
+    ...worked.slice(0, MOST.worked).map(({ bot, last24Hours: t }) => `${bot} ${inHours(t.all)}${t.ownChats === 0 ? '' : ` (own chats ${t.workers === 0 ? 'only' : inHours(t.ownChats)})`}`),
+    ...(worked.length > MOST.worked ? [`${plural(worked.length - MOST.worked, 'more bot')} ${sum(worked.slice(MOST.worked))}`] : []),
+    ...(unknownTime > 0 ? [`workers whose bot is not known ${inHours(unknownTime)}`] : [])
+  ]
+
   const answered = n.moving.filter((t) => t.answered)
   const held = new Map<string, Now['moving']>()
   for (const t of n.moving) if (!t.answered) held.set(t.holder, [...(held.get(t.holder) ?? []), t])
@@ -345,6 +390,13 @@ export function nowText(n: Now): string {
     ...(byServer.length > 0 ? [`Workers by the server they run on: ${byServer.join('; ')}`] : []),
     ...(n.titlesNotRead.length > 0 ? [`TITLES NOT READ, so missing or old: ${most(n.titlesNotRead.map((t) => `${t.bot} (${quote(t.error, 60)})`), 'bot')}`] : []),
     ...(notCounted.length > 0 ? [`Not counted: ${notCounted.join('; ')}`] : []),
+    '',
+    ...(n.workingTime === null
+      ? ['WORKING TIME: not counted yet']
+      : [
+          `WORKING TIME in the last 24 hours, own chats and all workers added up${made - Date.parse(n.workingTime.countedSince) < WINDOWS['24h'] ? `. NOT COMPLETE: counted only since ${clock(n.workingTime.countedSince)}` : ''}${lost.length > 0 ? `. NOT COMPLETE: not read for some of it: ${most(lost.map((r) => `${r.server} ${inHours(r.last24Hours)}`), 'server')}` : ''}`,
+          timeWords.length > 0 ? `${timeWords.join('; ')}. now.json has 7 days too.` : 'none'
+        ]),
     '',
     `ITEMS IN PROGRESS WITHOUT AN OPEN WORKER: ${n.inProgressNoWorker.length === 0 ? 'none' : `${n.inProgressNoWorker.length}, the newest change first. Their bot may work on them itself`}${missing('items')}`,
     ...rows(n.inProgressNoWorker, MOST.inProgress, (i) => `${itemLine(i)}${i.chatWorks ? "; the bot's chat is working" : ''}`, (i) => i.bot),

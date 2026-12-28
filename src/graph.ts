@@ -254,6 +254,11 @@ export type Placed = {
   side: 'left' | 'right' | 'center'
   /** The label, broken into at most two lines. */
   lines: string[]
+  /** A word after the name, beside its last line or under it. */
+  after?: { text: string; beside: boolean }
+  /** A class of the layout's own for this bot, and what its tooltip says besides. */
+  as?: string
+  note?: string
   /** Where the label of a bot is: its near end (or, for `center`, its middle) and its middle line. */
   label?: { x: number; y: number; width: number; height: number; leader: string | null }
 }
@@ -266,6 +271,8 @@ export type Line = { d: string; tips: string[]; mx: number; my: number }
  * that get an arrowhead. Everything else is the same in all layouts: see graphSvg.
  */
 export type Layout = {
+  /** The class of the drawing, for styles of its own. */
+  name?: string
   width: number
   height: number
   cx: number
@@ -278,6 +285,10 @@ export type Layout = {
 
 export const NODE_R = 13
 export const YOU_R = 22
+/** Between a name and the word after it. */
+export const AFTER_GAP = 5
+/** How far to the right of a dot's middle, and above it, its badge is: a small dot stays in sight. */
+export const badgeAt = (r: number) => Math.max(r * 0.72, 9.5 - r * 0.34)
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
@@ -391,20 +402,22 @@ export function edgeGroup(pen: Pen, e: GraphEdge, inner: string, { as = '', twin
 /** Nothing to say of it now: no mail in the period, nothing that waits, and nothing live. */
 export const isQuiet = (n: GraphNode) => n.kind === 'bot' && n.traffic === 0 && n.needsYou === 0 && n.stuck === 0 && n.live.length === 0
 
-/** What stands for a bot, or for You, in any layout: `data-node` has the id, escaped. */
-export function nodeGroup(pen: Pen, n: GraphNode, inner: string): string {
+/** What stands for a bot, or for You, in any layout: `data-node` has the id, escaped. `as` is a class of the
+ * layout's own, and `note` what the tooltip says besides. */
+export function nodeGroup(pen: Pen, n: GraphNode, inner: string, { as = '', note = '' }: { as?: string; note?: string } = {}): string {
   const index = n.mac ? pen.macs.indexOf(n.mac) : -1
   const cls = [
     'node',
     n.kind === 'you' ? 'you' : `mac-${index >= 0 && index < HOST_COLORS ? index : HOST_COLORS}`,
     n.outside ? 'outside' : '',
     isQuiet(n) ? 'quiet' : '',
+    as,
     pen.near?.nodes.has(n.id) ? 'near' : '',
     pen.sel?.kind === 'node' && pen.sel.id === n.id ? 'selected' : ''
   ]
     .filter(Boolean)
     .join(' ')
-  const title = esc(nodeTitle(n, pen.period))
+  const title = esc(nodeTitle(n, pen.period) + (note && ` · ${note}`))
   return `<g class="${cls}" data-node="${esc(n.id)}" tabindex="0" role="button" aria-label="${title}"><title>${title}</title>${inner}</g>`
 }
 
@@ -441,8 +454,8 @@ export function nodeMarks(n: GraphNode, p: Dot): string {
     if (n.live.length > shown.length) parts.push(`<text class="live-more" x="${n1(x0 + shown.length * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown.length}</text>`)
   }
   if (n.needsYou > 0) {
-    const bx = n1(p.x + p.r * 0.72)
-    const by = n1(p.y - p.r * 0.72)
+    const bx = n1(p.x + badgeAt(p.r))
+    const by = n1(p.y - badgeAt(p.r))
     parts.push(`<circle class="badge" cx="${bx}" cy="${by}" r="8"/><text class="badge-count" x="${bx}" y="${by}" dy="3.5">${n.needsYou}</text>`)
   }
   return parts.join('')
@@ -455,7 +468,7 @@ export const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right 
 export function markBoxes(n: GraphNode, p: Dot): Box[] {
   const r = p.r + (n.stuck > 0 || n.idle ? 5.5 : 1)
   const boxes = [{ left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r }]
-  if (n.needsYou > 0) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
+  if (n.needsYou > 0) boxes.push({ left: p.x + badgeAt(p.r) - 9, top: p.y - badgeAt(p.r) - 9, right: p.x + badgeAt(p.r) + 9, bottom: p.y })
   if (n.live.length > 0) {
     const shown = Math.min(p.dots ?? MAX_DOTS, n.live.length)
     const half = (shown - 1) * 3.5 + 3
@@ -493,14 +506,17 @@ function nodeLabel(p: Placed, at: NonNullable<Placed['label']>): { hit: string; 
   const right = p.side !== 'left'
   const middle = p.side === 'center'
   const x = n1(at.x)
+  const count = p.lines.length + (p.after && !p.after.beside ? 1 : 0)
+  const line = (text: string, i: number, more = '') => `<tspan x="${x}" dy="${i === 0 ? 0 : 13}">${esc(text)}</tspan>${more}`
   return {
     hit:
       `<circle class="node-hit" cx="${n1(p.x)}" cy="${n1(p.y)}" r="${p.r + 6}"/>` +
       `<rect class="node-hit" x="${n1(middle ? at.x - at.width / 2 - 3 : right ? at.x - 6 : at.x - at.width)}" y="${n1(at.y - at.height / 2)}" width="${n1(at.width + 6)}" height="${n1(at.height)}"/>` +
       (at.leader ? `<path class="leader" d="${at.leader}"/>` : ''),
     text:
-      `<text class="node-label" x="${x}" y="${n1(at.y + (p.lines.length > 1 ? -3 : 4))}" text-anchor="${middle ? 'middle' : right ? 'start' : 'end'}">` +
-      p.lines.map((line, i) => `<tspan x="${x}" dy="${i === 0 ? 0 : 13}">${esc(line)}</tspan>`).join('') +
+      `<text class="node-label" x="${x}" y="${n1(at.y + [4, -3, -9][count - 1])}" text-anchor="${middle ? 'middle' : right ? 'start' : 'end'}">` +
+      p.lines.map((text, i) => line(text, i, p.after?.beside && i === p.lines.length - 1 ? `<tspan class="after" dx="${AFTER_GAP}">${esc(p.after.text)}</tspan>` : '')).join('') +
+      (p.after && !p.after.beside ? line(p.after.text, p.lines.length).replace('<tspan', '<tspan class="after"') : '') +
       '</text>'
   }
 }
@@ -539,8 +555,8 @@ export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): stri
     if (n.kind === 'you') return nodeGroup(pen, n, `${nodeDot(n, p)}<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>${nodeMarks(n, p)}`)
     if (!p.label) return ''
     const label = nodeLabel(p, p.label)
-    return nodeGroup(pen, n, label.hit + nodeDot(n, p) + label.text + nodeMarks(n, p))
+    return nodeGroup(pen, n, label.hit + nodeDot(n, p) + label.text + nodeMarks(n, p), p)
   })
   // The nodes lie over the lines.
-  return svgOf(pen, layout.width, layout.height, `<g class="edges">${edges.join('')}</g><g class="nodes">${nodes.join('')}</g>`)
+  return svgOf(pen, layout.width, layout.height, `<g class="edges">${edges.join('')}</g><g class="nodes">${nodes.join('')}</g>`, layout.name)
 }

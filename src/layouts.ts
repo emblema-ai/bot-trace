@@ -8,10 +8,12 @@ import { drawHubs } from './hubs'
 import { drawLines } from './lines'
 import type { Ring } from './ring'
 import { drawThreads } from './threads'
+import { drawTime, type BotTime } from './time'
 import { drawTimeline } from './timeline'
 
 export const LAYOUTS = {
   circle: 'Circle',
+  time: 'Working time',
   lines: 'Lines',
   closer: 'Closer to you',
   timeline: 'Timeline',
@@ -29,14 +31,16 @@ export function isLayout(value: unknown): value is LayoutName {
 
 /**
  * `length`: how long the picked period is. `timeZone`: for the hours of the Timeline. `ring`: the order
- * of the bots.
+ * of the bots. `times`: how long each bot worked in the period; null while nothing is counted yet.
  */
-export type LayoutInput = DrawOptions & { width: number; length: number; timeZone: string; macs: readonly string[]; ring: () => Ring }
+export type LayoutInput = DrawOptions & { width: number; length: number; timeZone: string; macs: readonly string[]; ring: () => Ring; times?: ReadonlyMap<string | null, BotTime> | null }
 
 export function drawLayout(name: LayoutName, g: Graph, input: LayoutInput): string {
   switch (name) {
     case 'circle':
       return graphSvg(g, layoutCircle(g, input.width, input.ring()), input)
+    case 'time':
+      return drawTime(g, input)
     case 'lines':
       return drawLines(g, input)
     case 'closer':
@@ -67,6 +71,18 @@ export const LAYOUT_CSS = `
 .bt-graph .pull .edge-line { stroke-dasharray: none; }
 .bt-graph.closer :is(.medium, .faint):not(.near, :focus-visible) { opacity: 0; pointer-events: none; }
 .bt-graph.closer :is(.medium, .faint):not(.near, :focus-visible) .edge-hit { pointer-events: none; }
+:where(.bt-graph.time) .edge.bright { opacity: .34; }
+:where(.bt-graph.time) .edge.medium { opacity: .2; }
+:where(.bt-graph.time) .edge.faint { opacity: .1; }
+:where(.bt-graph.time) .edge:where(:not(.near, :hover, :focus-visible)) .edge-count { display: none; }
+:where(.bt-graph.time) .node.quiet { opacity: 1; }
+.bt-graph.time :is(.some, .none):not(.asks, .selected) .node-label { fill: var(--orca-muted-foreground); }
+.bt-graph.time .some .node-dot { opacity: .72; }
+.bt-graph.time .none .node-dot { opacity: .38; }
+.bt-graph.time .stuck-ring { stroke-width: 2; opacity: .75; }
+.bt-graph.time :is(.live-dot, .live-ring, .live-more) { opacity: .75; }
+.bt-graph .after { font-weight: 700; }
+.graph-note { margin: 2px 0 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .bt-graph.timeline :is(.bright, .medium, .faint) { opacity: 1; }
 .bt-graph.timeline .at-medium { opacity: .5; }
 .bt-graph.timeline .at-faint { opacity: .22; }
@@ -94,6 +110,9 @@ export const LAYOUT_CSS = `
 .key-wait { display: inline-block; width: 26px; height: 9px; border: 1.5px solid #f59e0b; border-radius: 3px; background: color-mix(in srgb, #f59e0b 14%, var(--orca-background)); }
 .key-wait.idle { background: #f59e0b; }
 .key-pull { display: inline-block; width: 26px; height: 5px; background: #f59e0b; vertical-align: 2px; }
+.key-sizes { display: inline-flex; align-items: center; gap: 3px; }
+.key-sizes i { width: 6px; height: 6px; border-radius: 50%; background: var(--orca-muted-foreground); }
+.key-sizes i + i { width: 17px; height: 17px; background: var(--orca-foreground); }
 .key-cell { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--orca-foreground); vertical-align: -1px; }
 .key-cell.medium { opacity: .55; }
 .key-cell.faint { opacity: .2; }

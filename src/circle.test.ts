@@ -3,6 +3,7 @@ import { CROWD_NOW as NOW, crowd, type CrowdOptions } from '../test/crowd'
 import { layoutCircle } from './circle'
 import { YOU, buildGraph, graphSvg, markBoxes, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Placed } from './graph'
 import { newRing, type Ring } from './ring'
+import { layoutTime, type BotTime } from './time'
 
 const WIDTHS = [280, 300, 330, 420, 456, 560, 580, 640, 1000, 1400]
 const CROWDS: CrowdOptions[] = [
@@ -23,14 +24,32 @@ function pointsOf(d: string): { x: number; y: number }[] {
 
 const lineOf = (l: Layout, e: GraphEdge) => l.line(e, l.nodes.get(e.from)!, l.nodes.get(e.to)!, e.kind === 'mail' ? e.ways.map((w) => w.to) : [e.to], 9)
 
-/** Every crowd at every width. */
+/** How long the bots worked, in minutes by their place in the ring: what the Working time layout has to draw. */
+const WORKED: Record<string, (index: number, bots: number) => number> = {
+  'a normal day': (i) => [310, 95, 0, 1210, 18, 640, 0, 430][i % 8],
+  'one worked far more': (i, bots) => (i === Math.floor(bots / 2) ? 6000 : (i % 4) * 9),
+  // The longest words that a time can be.
+  'all the same': () => 599,
+  'two beside each other': (i) => (i < 2 ? 900 : 0)
+}
+
+type Drawn = { g: Graph; layout: Layout; where: string; ring: Ring }
+let drawn: Drawn[] | null = null
+/** Every crowd at every width: as the Circle, and with the bots as big as their working time makes them. */
 function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => void): void {
-  for (const options of CROWDS) {
+  drawn ??= CROWDS.flatMap((options) => {
     const snap = crowd(options)
     const g = buildGraph(snap, { mac: 'all', bot: 'all', window: '7d' }, NOW)
     const ring = newRing(snap, NOW)
-    for (const width of WIDTHS) check(g, layoutCircle(g, width, ring), `${options.bots} bots${options.full ? ', all marks,' : ''} at ${width}`, ring)
-  }
+    const order = [...ring.talk, ...ring.quiet]
+    const times = (minutes: (typeof WORKED)[string]) =>
+      new Map(order.map((name, i): [string, BotTime] => [name, { own: 0, workers: 0, servers: [], all: minutes(i, order.length) * 60_000 }]).filter(([, t]) => t.all > 0))
+    return WIDTHS.flatMap((width) => {
+      const where = `${options.bots} bots${options.full ? ', all marks,' : ''} at ${width}`
+      return [{ g, layout: layoutCircle(g, width, ring), where, ring }, ...Object.entries(WORKED).map(([what, minutes]) => ({ g, layout: layoutTime(g, width, ring, times(minutes)), where: `${what}: ${where}`, ring }))]
+    })
+  })
+  for (const { g, layout, where, ring } of drawn) check(g, layout, where, ring)
 }
 
 /** The room of a bot's marks; its live marks take no more than they are high. */

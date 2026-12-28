@@ -12,6 +12,7 @@ import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
 import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
 import type { ListAnswer } from './protocol'
+import { countedSince, hours, notRead, partsOf, timeByBot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
@@ -219,6 +220,7 @@ function markChips(graph: Graph, moving: number, listed: boolean): string {
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
   circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.',
+  time: 'The places are those of the Circle. The bigger a bot, the longer it worked, and the busiest say how long. Everything else steps back, but for what needs you.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
   timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
@@ -237,6 +239,8 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
     [mark('medium'), `Medium: ${one} is at most 6 hours old`],
     [mark('faint'), 'Faint: older than that']
   ]
+  const mailRows: [string, string][] = [[line('bright', true), `${mail}. Thicker means more, and an arrowhead points at each bot that got one`], ...levels(line)]
+  const toYou: [string, string] = [line('needs-you'), 'Items a bot put in Needs you']
   const asks: [string, string] = ['<span class="key-age">4h</span>', 'The item that waits on you longest, and for how long. +2 means two more items of this bot']
   switch (layout) {
     case 'closer':
@@ -255,17 +259,21 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
       return [[line('bright', true), `${mail}. Thicker means more. An arrowhead points at each bot that got one, and a dot is at a bot that only wrote`], ...levels(line), asks]
     case 'hubs':
       return [[cell('bright'), `${mail}, the one of the row and the one of the column. Bigger means more`], [cell('square'), 'The same with a bot that has no column. +2 means two more of them'], ...levels(cell), asks]
-    default:
+    case 'time':
       return [
-        [line('bright', true), `${mail}. Thicker means more, and an arrowhead points at each bot that got one`],
-        ...levels(line),
-        layout === 'lines' ? asks : [line('needs-you'), 'Items a bot put in Needs you']
+        ['<span class="key-sizes"><i></i><i></i></span>', `How long a bot worked in ${period}: its own chats and all its workers together, on every server. Twice the area is twice the time. Two workers side by side for an hour are 2 hours, so a bot can have more hours than the clock`],
+        ...mailRows,
+        toYou
       ]
+    case 'lines':
+      return [...mailRows, asks]
+    default:
+      return [...mailRows, toYou]
   }
 }
 
 /** The graph's symbols, one row each. */
-function graphKey(devices: readonly Device[], period: string, layout: LayoutName): string {
+function graphKey(devices: readonly Device[], period: string, layout: LayoutName, more: string): string {
   const macs = devices.filter((d) => d.index < HOST_COLORS)
   const unknown = devices.reduce((sum, d) => sum + (d.workers?.unknownBot ?? 0), 0)
   const rows: [string, string][] = [
@@ -280,7 +288,7 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
       : [])
   ]
   return (
-    `<p>${PLACES[layout]}</p><dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>` +
+    `<p>${PLACES[layout]}</p>${more}<dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>` +
     '<p><b>Bots</b> counts the bots on the graph by the server they live on. <b>Workers</b> counts the live workers by the server they run on, and the tab ' +
     `${TABS.devices} says which one has room for another. ` +
     'A server you pick leaves that row as it is; a bot you pick leaves only its own workers.' +
@@ -293,13 +301,13 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
  * The legend, closed until asked for. Over the graph its head has the Orcas' colours, with how many bots
  * and workers each has, as the chips above it have the marks; elsewhere it only names what it explains.
  */
-export function renderLegend(open: boolean, on: { devices: readonly Device[]; width: number; period: string; layout?: LayoutName } | null = null): string {
+export function renderLegend(open: boolean, on: { devices: readonly Device[]; width: number; period: string; layout?: LayoutName; more?: string } | null = null): string {
   const line = on ? deviceRows(on.devices, on.width) : '<span>What the states mean</span>'
   const [lines, aLine] = on?.layout === 'hubs' ? ['circles and squares', 'a circle or square'] : ['lines', 'a line']
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
     `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
-    (on ? `<h3>On the graph</h3>${graphKey(on.devices, on.period, on.layout ?? DEFAULT_LAYOUT)}` : '') +
+    (on ? `<h3>On the graph</h3>${graphKey(on.devices, on.period, on.layout ?? DEFAULT_LAYOUT, on.more ?? '')}` : '') +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
     (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work. Click live for a list of them: a worker can have several items, and Orca does not say which of them it works on this minute. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
     '</div></details>'
@@ -647,11 +655,14 @@ function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[]
   const stuck = graph.stuck.filter((s) => s.bot === bot)
   const traces = filterTraces(snap.traces, { ...f, bot }, now)
   const chat = headChat(bot)
+  const times = snap.workTimes
+  const worked = timeByBot(times, ui.window).get(bot)
   const away = snap.notReached.some((r) => r.bot === bot) ? notCounted(snap, [], bot) : []
   return (
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
     chatNote(chat) +
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
+    (times ? workedLine(worked, [PERIOD_LABEL[ui.window], countedSince(times, ui.window, now)]) : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
     (node.live.some((l) => l.kind === 'worker') ? '' : '<h3>Live workers (0)</h3><p class="muted">No live worker.</p>') +
@@ -663,14 +674,35 @@ function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[]
   )
 }
 
+/** "Worked 5h 20m in the last 24 hours: 1h 10m in its own chats, 4h 10m by its workers. On Build Box 4h, Laptop 1h 20m." */
+function workedLine(t: BotTime | undefined, [period, since]: [string, string | null]): string {
+  const where = t && (t.servers.length === 1 ? `All on ${t.servers[0].server}.` : `On ${t.servers.map((s) => `${s.server} ${hours(s.all)}`).join(', ')}.`)
+  return `<p class="worked"><b>${t ? `Worked ${hours(t.all)}` : 'No work counted'}</b> ${esc([`in ${period}${t ? `: ${partsOf(t)}` : ''}.`, where, since && `${since}.`].filter(Boolean).join(' '))}</p>`
+}
+
+/** In Explain: how the time is counted, and what is missing in it. */
+function timeWords(snap: Snapshot, window: Window): string {
+  const away = snap.workTimes ? notRead(snap.workTimes, window) : []
+  const unknown = timeByBot(snap.workTimes, window).get(null)
+  const words = [
+    'Bot Trace looks at every chat once a minute and adds up the time it works. Waiting for its own command counts as work; at rest, or waiting for an answer, does not. A chat that works for less than a minute can be missed.',
+    away.length > 0 ? `Not counted, as Orca was closed, the computer slept or the server did not answer: ${away.map((s) => `${s.server} ${hours(s.ms)}`).join(', ')}.` : '',
+    unknown ? `${hours(unknown.all)} more of workers whose bot is not known.` : ''
+  ]
+  return `<p>${esc(words.filter(Boolean).join(' '))}</p>`
+}
+
 function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone = HERE }: ViewInput): string {
   const f = filtersOf(ui)
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
-  const svg = drawLayout(ui.layout, graph, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now) })
+  const svg = drawLayout(ui.layout, graph, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now), times: snap.workTimes && timeByBot(snap.workTimes, ui.window) })
   const devices = devicesOf(snap, graph, ui.bot)
   const pick = selectionPanel(graph, snap, devices, { ...ui, selection }, now)
+  const byTime = ui.layout === 'time'
+  const note = byTime ? timeNote(snap.workTimes, ui.window, now) : ''
   return (
-    renderLegend(ui.explain, { devices, width: width - PADDING, period: PERIOD_LABEL[ui.window], layout: ui.layout }) +
+    renderLegend(ui.explain, { devices, width: width - PADDING, period: PERIOD_LABEL[ui.window], layout: ui.layout, more: byTime ? timeWords(snap, ui.window) : '' }) +
+    (note ? `<p class="graph-note">${esc(note)}</p>` : '') +
     `<div class="graph-wrap">${svg}</div>` +
     (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
@@ -989,6 +1021,7 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 }
 .pick-head h2 { margin: 0; flex: 0 1 auto; }
 .pick-head .muted { flex: 1; font-size: 12px; }
+.worked { margin: 6px 0 0; }
 .idle-note { margin: 6px 0 0; font-weight: 600; color: var(--bt-amber); }
 .pick { border-top: 2px solid var(--orca-primary); padding-top: 8px; }
 .graph-wrap { overflow-x: auto; margin: 0 -12px; }

@@ -131,5 +131,5 @@ test('only the names of the menu are layouts', () => {
   assert.ok(NAMES.every(isLayout))
   // "graph" is the one that 0.16.0 removed.
   for (const other of ['', 'graph', 'Circle', 'spiral', 'toString', '__proto__', null, 1, ['circle']]) assert.equal(isLayout(other), false, String(other))
-  assert.deepEqual(NAMES, ['circle', 'lines', 'closer', 'timeline', 'threads', 'hubs'])
+  assert.deepEqual(NAMES, ['circle', 'time', 'lines', 'closer', 'timeline', 'threads', 'hubs'])
 })

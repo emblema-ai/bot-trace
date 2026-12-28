@@ -6,7 +6,7 @@ import { buildModel, type HostData, type Hour, type Model, type TraceDetail, typ
 import type { ListAnswer } from '../src/protocol'
 import { toDetail, toSnapshot } from '../src/snapshot'
 import { DEFAULT_UI, type UiState } from '../src/view'
-import { learned } from './crowd'
+import { learned, workTimes } from './crowd'
 import { FIXTURE_NOW, localHost, serverHost } from './fixture-model'
 import { LOCAL_NAME, localBots, localWorktrees, openItems, sample, serverItems, workLists } from './fixtures/sample'
 
@@ -67,6 +67,23 @@ const LAPTOP_USE = measuredFor(80, 10, 48, (m) => (m < 24 ? 1.42 : 0.6), 0.6, (m
 const BUILD_USE = measuredFor(300, 12, 64, (m) => (m < 45 ? 0.72 : m < 130 ? 1.5 : m < 160 ? 2.2 : 0.5), 0.17, (m) => (m < 43 ? 4 : m < 75 ? 3 : m < 170 ? 5 : 1), learned(72, 1.6, 4.2, [1, 3, 4, 5, 4, 2], DEMO_NOW))
 const SPARE_USE = measuredFor(300, 16, 64, (m) => (m > 190 && m < 250 ? 0.95 : 0.24), 0.71, (m) => (m > 190 && m < 250 ? 3 : 0), learned(120, 1.4, 2.6, [0, 0, 1, 3, 2, 0], DEMO_NOW))
 
+/** What they worked in the last 24 hours, by minutes: its own chats and its workers, and how many times that in 7 days. */
+const WORK_TIMES = workTimes(
+  [
+    ['Infra Keeper', 'Build Box', 48, 566, 5.2],
+    ['Docs Bot', 'Build Box', 65, 214, 4.1],
+    ['Docs Bot', 'Laptop', 0, 92, 1.4],
+    ['Release Desk', 'Build Box', 71, 118, 6.3],
+    ['Roadmap Bot', 'Build Box', 22, 83, 3.2],
+    ['Data Loader', 'Laptop', 0, 9, 1],
+    ['Data Loader', 'Build Box', 6, 31, 3.5],
+    ['Style Guide', 'Build Box', 24, 0, 2.5],
+    ['Test Bench', 'Build Box', 12, 40, 4],
+    ['Support Desk', 'Build Box', 8, 0, 6]
+  ],
+  { since: DEMO_NOW - 30 * 24 * 60 * 60_000 }
+)
+
 let model: Model | null = null
 
 function demoModel(): Model {
@@ -90,7 +107,7 @@ function demoModel(): Model {
 }
 
 export function demoList(): ListAnswer {
-  return { snapshot: toSnapshot(demoModel(), DEMO_NOW, WORK), refreshing: false, error: null }
+  return { snapshot: toSnapshot(demoModel(), DEMO_NOW, WORK, WORK_TIMES), refreshing: false, error: null }
 }
 
 export function demoDetail(id: string): TraceDetail | null {

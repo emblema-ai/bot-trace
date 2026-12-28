@@ -515,7 +515,7 @@ test('Open chat says beside its own button that it is opening, then a short line
 const menu = (html: string) => /<select data-filter="layout"[^>]*>(.*?)<\/select>/.exec(html)?.[1]
 
 test('Layout is the last choice of the filter row, on the Graph tab only, and Circle is the default', () => {
-  const ORDER = ['Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
+  const ORDER = ['Circle', 'Working time', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
   const names = [...menu(view())!.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)</g)].map((m) => ({ value: m[1], picked: m[2] !== undefined, label: m[3] }))
   assert.deepEqual(names.map((n) => n.label), ORDER)
   assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
@@ -552,7 +552,7 @@ test('the picked layout is remembered, and one it does not know falls back to Ci
 })
 
 test('a layout changes the picture and what Explain says of it, and nothing else on the page', () => {
-  const place = /<div class="legend-body">[^]*?<\/div><\/details>/
+  const place = /<div class="legend-body">[^]*?<\/div><\/details>(<p class="graph-note">[^<]*<\/p>)?/
   const rest = (html: string) => html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, '')
   const svg = (html: string) => /<svg [^>]*class="bt-graph[^]*?<\/svg>/.exec(html)![0]
   const seen = new Set<string | undefined>()
