@@ -10,6 +10,16 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.19.0',
+    date: '2026-12-29',
+    lines: [
+      'New in the Metrics tab: what got done. You see how many items your bots finished, how many it was in the period before, and which bots finished most.',
+      'It can also count your merged pull requests and the commits in them. Orca knows only some of those, so Bot Trace asks GitHub, and only after you press "Count them".',
+      'It then uses the login of the command gh on your computer, asks at most every 15 minutes while the Metrics tab shows, and sends nothing but that search. "Stop asking GitHub" switches it off.',
+      'The new numbers also go along with "Analyze it", and your bots can read them.'
+    ]
+  },
+  {
     version: '0.18.1',
     date: '2026-12-29',
     lines: ['With a lot of mail, the panel could stop on an old picture and say "more than 10,000 objects". That is fixed: it shows everything, or if it is ever too much, the newest part and since when.']
