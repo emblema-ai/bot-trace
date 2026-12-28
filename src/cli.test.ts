@@ -208,7 +208,9 @@ test('a computer is measured from what Orca says of it, in few digits; Windows h
   const answer = (more: Record<string, unknown> = {}) => ({ host: { loadAverage1m: 12.3456, cpuCoreCount: 8, availableMemory: 10 * 2 ** 30, totalMemory: 32 * 2 ** 30, ...more } })
   const at = 10 * 3_600_000
   const first = measured(answer(), null, at, 'darwin')
-  assert.deepEqual(first, { cores: 8, total: 32 * 2 ** 30, readings: [{ at, load: 12.35, free: 0.313, workers: null }] })
+  assert.deepEqual(first, { cores: 8, total: 32 * 2 ** 30, readings: [{ at, load: 12.35, free: 0.313, workers: null }], hours: [] })
+  const hours = [{ at, workers: 2, readings: 30, load: 5, used: 12 }]
+  assert.deepEqual(measured(answer(), { ...first, hours }, at + 9 * 3_600_000).hours, hours, 'the summary stays longer')
   // The next one goes behind it, and what is 5 hours old goes.
   assert.deepEqual(measured(answer({ loadAverage1m: 0 }), first, at + 120_000, null).readings.map((r) => [r.at, r.load]), [[at, 12.35], [at + 120_000, 0]])
   assert.equal(measured(answer(), first, at + 5 * 3_600_000, null).readings.length, 1)

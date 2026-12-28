@@ -3,7 +3,8 @@ import type { TraceDetail } from './model'
 import type { BotName, HomeChat, OpenBotAnswer, SendAnswer, SendRequest, SendTargets } from './send'
 import type { Snapshot } from './snapshot'
 
-export type ListAnswer = { snapshot: Snapshot | null; refreshing: boolean; error: string | null }
+/** `nowFile`: where now.txt is on this computer, once it was written. */
+export type ListAnswer = { snapshot: Snapshot | null; refreshing: boolean; error: string | null; nowFile?: string | null }
 
 /** What Open item did: the item Orca was asked to show, or why it was not. */
 export type ItemOpenAnswer =

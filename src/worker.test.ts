@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type TestWorker } from 'orca/testing'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
-import { hostsToRead, itemLink, placesSet, serverSettings, type Runner } from './cli'
+import { hostsToRead, itemLink, mostSet, serverSettings, type Runner } from './cli'
 import { BOT_ID, THIS_ORCA } from './model'
 import type { Now } from './now'
 import { NOW_JSON, NOW_TEXT } from './now-file'
@@ -213,18 +213,18 @@ test('the settings turn this Orca, every server or single servers off', () => {
   assert.deepEqual(skip(42), [THIS_ORCA, BOX, SPARE.name])
   assert.deepEqual(hostsToRead(servers, serverSettings({ readServers: false })).map((h) => h.mac), [THIS_ORCA])
   assert.deepEqual(hostsToRead(servers, serverSettings({ readThisOrca: false })).map((h) => h.mac), [BOX, SPARE.name])
-  assert.deepEqual(serverSettings(null), { readThisOrca: true, readServers: true, skipServers: [], places: new Map() })
+  assert.deepEqual(serverSettings(null), { readThisOrca: true, readServers: true, skipServers: [], mostWorkers: new Map() })
   // Two servers of one name, or one named like this Orca, keep apart by their ids.
   const twins = hostsToRead([{ id: 'env-a1', name: 'Box', runtimeId: null }, { id: 'env-b2', name: 'Box', runtimeId: null }, { id: 'env-c3', name: THIS_ORCA, runtimeId: null }], serverSettings({}))
   assert.deepEqual(twins.map((h) => h.mac), [THIS_ORCA, 'Box (env-a1)', 'Box (env-b2)', `${THIS_ORCA} (env-c3)`])
 })
 
-test('the settings hold a number of places for each server, by its name or its id', () => {
-  const { places } = serverSettings({ workerPlaces: 'Build Box: 6\n Spare Box = 0\nenv-c3:12, Rack: 2: 4\n\nBuild Box Two 9\nAttic: many\nCellar: -1' })
-  assert.deepEqual([...places], [['build box', 6], ['spare box', 0], ['env-c3', 12], ['rack: 2', 4]])
-  assert.equal(placesSet(places, ['BUILD BOX', null]), 6)
-  assert.equal(placesSet(places, ['Attic', 'env-c3']), 12)
-  assert.equal(placesSet(places, ['Attic', null]), null)
+test('the settings hold the most workers of a server, by its name or its id', () => {
+  const { mostWorkers } = serverSettings({ mostWorkers: 'Build Box: 6\n Spare Box = 0\nenv-c3:12, Rack: 2: 4\n\nBuild Box Two 9\nAttic: many\nCellar: -1' })
+  assert.deepEqual([...mostWorkers], [['build box', 6], ['spare box', 0], ['env-c3', 12], ['rack: 2', 4]])
+  assert.equal(mostSet(mostWorkers, ['BUILD BOX', null]), 6)
+  assert.equal(mostSet(mostWorkers, ['Attic', 'env-c3']), 12)
+  assert.equal(mostSet(mostWorkers, ['Attic', null]), null)
 })
 
 test('a server skipped in the settings is never read; turning servers off reads this Orca only', async () => {
@@ -765,7 +765,7 @@ test('a worker whose storage is not in that folder writes nothing, says so once,
 /** The line of a server in the block of now.txt. */
 const roomIn = (text: string, server: string) => text.split('\n\n').find((p) => p.startsWith('ROOM FOR A NEW WORKER'))!.split('\n').find((l) => l.startsWith(`- ${server}: `))!.slice(server.length + 4)
 
-test('a worker takes its place within a minute of its start, with the panel closed; and is new for 10 minutes', async () => {
+test('a worker counts within a minute of its start, with the panel closed, before any load shows it; and is new for 15 minutes', async () => {
   const { root, host, folder } = orcaData('emblema-ai.bot-trace')
   const line = () => roomIn(readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8'), BOX)
   try {
@@ -773,21 +773,22 @@ test('a worker takes its place within a minute of its start, with the panel clos
     const w = await start([], undefined, host, { userData: root, started: () => ids })
     await w.request('trace.list')
     await w.request('panel.seen', { visible: false })
-    assert.ok(line().startsWith('not known: only 1 reading so far; 2 of 5 places taken (default number), 0 started in the last 10 minutes, measured 18:00'), line())
+    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 0 started in the last 15 minutes, measured 18:00'), line())
     const at = async (minute: number) => {
       clock = NOW + minute * 60_000
       await main.runDuePass()
       return line()
     }
     for (let minute = 1; minute < 4; minute++) await at(minute)
-    assert.ok((await at(4)).startsWith('room: 3 free places; 2 of 5 places taken'), line())
-    // Three workers start at once: all places are taken, long before a load could show it.
+    assert.ok((await at(4)).startsWith('room for 2 more; limit: memory; '), line())
+    // Three workers start at once: there is no room left, long before a load could show it.
     ids = ['ctx_n1', 'ctx_n2', 'ctx_n3']
-    assert.ok((await at(5)).startsWith('full: no free place; 5 of 5 places taken (default number), 3 started in the last 10 minutes, load 0.4x its 10 cores, memory 32 of 64 GB free, measured 18:04'), line())
+    assert.ok((await at(5)).startsWith('full: memory, 50% free; and workers that just started; room for no more; '), line())
+    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 3 started in the last 15 minutes, measured 18:04'), line())
     ids = ['ctx_n1']
-    assert.ok((await at(6)).startsWith('room: 2 free places; 3 of 5 places taken (default number), 1 started in the last 10 minutes'), line())
-    for (let minute = 7; minute < 15; minute++) await at(minute)
-    assert.ok((await at(15)).includes('3 of 5 places taken (default number), 0 started in the last 10 minutes'), line())
+    assert.ok((await at(6)).startsWith('room for 1 more, up to 2 more if slower is all right; ') || line().startsWith('room for 1 more; ') || line().startsWith('room for 2 more; '), line())
+    for (let minute = 7; minute < 20; minute++) await at(minute)
+    assert.ok((await at(20)).includes('3 open workers, 0 started in the last 15 minutes'), line())
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -809,6 +810,8 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   const before = await usageOf(w)
   assert.equal(before.readings.length, 13)
   assert.deepEqual(before.readings.at(-1), { at: NOW + 20 * 60_000, load: 4, free: 0.5, workers: 2 })
+  const hour = { at: NOW, workers: 2, readings: 13, load: 4, used: 32 }
+  assert.deepEqual(before.hours, [hour])
   await w.deactivate()
 
   // Two minutes later: one reading of the new worker, and those of before.
@@ -870,14 +873,14 @@ test('a computer that cannot be measured is no error of the read, and is logged 
   assert.equal(w.logs.filter((l) => l.startsWith('could not measure how busy an Orca is: ')).length, 1)
 })
 
-test('the number of places comes from the settings with the next pass', async () => {
-  const host = mockHost({ settings: { workerPlaces: `${BOX}: 2` } })
+test('the most workers of a server come from the settings with the next pass', async () => {
+  const host = mockHost({ settings: { mostWorkers: `${BOX}: 2` } })
   const w = await start([], undefined, host)
-  const places = (s: Awaited<ReturnType<typeof list>>) => s.snapshot!.hosts.map((h) => [h.mac, h.places])
+  const most = (s: Awaited<ReturnType<typeof list>>) => s.snapshot!.hosts.map((h) => [h.mac, h.mostWorkers])
   const list = () => w.request('trace.list')
-  assert.deepEqual(places(await list()), [[LOCAL_NAME, null], [BOX, 2]])
+  assert.deepEqual(most(await list()), [[LOCAL_NAME, null], [BOX, 2]])
   // This Orca goes by the name the panel shows.
-  host.respond('settings.get', { settings: { workerPlaces: `${LOCAL_NAME}: 7` } })
+  host.respond('settings.get', { settings: { mostWorkers: `${LOCAL_NAME}: 7` } })
   clock = NOW + 5_000
-  assert.deepEqual(places(await w.request('trace.refresh')), [[LOCAL_NAME, 7], [BOX, null]])
+  assert.deepEqual(most(await w.request('trace.refresh')), [[LOCAL_NAME, 7], [BOX, null]])
 })

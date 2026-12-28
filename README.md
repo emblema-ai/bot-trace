@@ -172,25 +172,41 @@ worker, or that none has room now. Under it is a block for each device, in the s
 
 | Word | When |
 | --- | --- |
-| **full** | No free place; or the average load of the last 15 minutes is above 2 times the processor cores; or less than 15% of the memory is available. |
-| **busy** | A free place, but the load is above 1 time the cores, or less than 25% of the memory is available. |
-| **room** | A free place, and none of that. |
-| **not known** | Not reachable, last measured more than 6 minutes ago, or fewer than 5 readings in the last 15 minutes. |
+| **room** | At least one more worker until the average load of the last 15 minutes reaches 1 time the processor cores. |
+| **busy** | None until there, but at least one until 2 times the cores: everything on the device gets slower. |
+| **full** | None at all. For all three words, 15% of the memory has to be left. |
+| **not known** | Not reachable, last measured more than 6 minutes ago, fewer than 5 readings in the last 15 minutes, or a device that does not say its load. |
 
-Three questions are behind that, each with its own time:
+Beside the word are two numbers, as "room for 2 more, up to 5 more if slower is all right", and what ends
+first: the processors, the memory, or the limit you set.
 
-1. **Is there a place?** This decides first. Each device has a number of places, and each open worker
-   takes one from the moment it starts, also one at rest, so nobody has to wait for the load to show it.
-   Set the numbers in the [settings](#settings). Without one it is half the processor cores, or one for
-   each 8 GB of memory if that is less, and at least 1. That is a first guess, and the block says
-   "default number" beside it.
-2. **Is it overloaded?** This is only a brake: the average load and memory of the last 15 minutes. A
-   short peak does not change the word.
-3. **How is it usually?** The middle and the high value of the last 5 hours, and a line of them with the
-   open workers under it. The middle one is the median; nine of ten readings are not above the high one.
-   This never decides. It is there for you, to choose a good number of places.
+**There is no fixed number of workers for a device.** Each one is different, and so is what your workers do
+and what else runs there. So Bot Trace estimates it from what it measures on that device:
 
-A block also has the open workers, how many of them started in the last 10 minutes and which bots they
+1. **What one worker takes there**, as "about 1.8 cores and 3 GB". Nothing says this directly: a load is of
+   everything that runs. So Bot Trace compares times with few and with many open workers. What the load and
+   the memory rise by is the workers'; the rest is everything else. It takes medians, so no single peak
+   moves it, and for this it keeps a summary of each hour for 7 days, in which older hours count less.
+2. **What is free now**: the cores and the memory, less the average use of the last 15 minutes, less what
+   the workers take that have only just started, as this average does not have them yet.
+3. **How many more fit**: what is free, divided by what one worker takes, rounded down. The smaller one of
+   processors and memory counts.
+
+How sure the first number is stands beside it:
+
+| It says | What it means |
+| --- | --- |
+| **about** 1.8 cores, learned from 3 days | Times with few and with many workers could be compared: one number at least 1.5 times the other, each for an hour or more. |
+| **at most** 1.8 cores, learned from 3 days | There was nothing to compare, for example as the number of workers never changed. This is everything in use divided by the workers, so on a device with much other work it is too high, and the room too small. |
+| 2 cores and 8 GB, **start value, still learning** | Workers were open there for less than 2 hours in all so far. On a small device it is less: at most half of the cores and a quarter of the memory. |
+
+What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one worker.
+
+The middle and the high value of the last 5 hours, and the line of them with the open workers under it, are
+there to look at. They decide nothing. The middle one is the median; nine of ten readings are not above the
+high one.
+
+A block also has the open workers, how many of them started in the last 15 minutes and which bots they
 are of, and the bots that live there. Click a bot to see it on the graph, with its work and **Open
 chat**. The filters of the other tabs do not count here.
 
@@ -198,12 +214,18 @@ What to keep in mind:
 
 - **There is no number of this very moment.** A load jumps from one minute to the next, so one reading
   says little. A device is measured every 2 minutes.
+- **It is an estimate.** The next worker may do more or less than the usual one there. And if other work on a
+  device always comes and goes together with the workers, nobody can tell the two apart from outside: then
+  one worker seems to take too much.
+- **You can set a limit.** The [setting](#settings) **Most workers per device** is empty at first. A device
+  with a number there gets no more room than that, whatever the estimate says.
 - **Bot Trace only shows it.** It starts, stops and moves no worker, and your own rules about what may
   run where come first.
 - **A device that is not reachable** keeps its block, with since when, and is never called "room".
 - **After an install or an update from an older version** it takes about 4 minutes until there are enough
-  readings. A restart keeps them. With less than 5 hours of them, the block says how long it is.
-- **Windows** does not say what its load is, so a server on Windows is "not known".
+  readings. A restart keeps them, and what was learned. With less than 5 hours of them, the block says how long it is.
+- **Windows** does not say what its load is, so a server on Windows is "not known". Its block still says how
+  many more its memory has room for.
 - **The disk** shows only for the computer that runs Bot Trace, and only when less than 10% of it is
   free: Orca has no command that tells it of another server. It decides nothing.
 
@@ -236,7 +258,7 @@ It asks for:
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
 | `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
 | `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout and order of the bots. In the same folder it keeps the picture of right now as text, for a bot. |
-| `settings:own` | To read its own settings: which Orcas to read, and how many workers each device takes. |
+| `settings:own` | To read its own settings: which Orcas to read, and the most workers a device may have. |
 
 ### The commands it runs
 
@@ -298,7 +320,8 @@ reason (an error message, or the command a permission prompt asks about). For li
 the title of their task, since when they are open, their pull request and the numbers, titles and states of
 their items, for items in progress without a worker the same, and for a bot's own chat at work its title
 and when it began. For each server it stores the readings of the last 5 hours: the load, the part of the
-memory that was available and the number of open workers, under 10 KB for each. For the Metrics tab it stores
+memory that was available and the number of open workers, under 10 KB for each; and for each hour of the last
+7 days the same as averages, mostly under 40 KB. For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
@@ -320,7 +343,7 @@ Under Settings → Plugins → Bot Trace:
 | Read this Orca | on | Read the Orca the plugin runs in. |
 | Read paired servers | on | Also read every paired server `orca environment list` names. |
 | Servers to skip | empty | Servers never to read: one per line (or comma-separated), by name or id. |
-| Places for workers | empty | How many workers may be open at a time on a server: one per line, as `Build Box: 6`, by the name Bot Trace shows. One without a line gets the [default number](#the-devices). 0 means none. |
+| Most workers per device | empty | At most this many workers on a device, whatever the plugin [estimates](#the-devices): one per line, as `Build Box: 6`, by the name Bot Trace shows. A device without a line has no such limit. 0 means none. |
 
 The list of servers is read again every 10 minutes, on Refresh, and at the next read after a setting
 changes. A server that cannot be reached shows a warning; the others still show.
@@ -339,7 +362,7 @@ a few minutes only: so **live** is at most about a minute behind for them. It is
 each Orca.
 
 **New in 0.17.0.** The workers with an open session are read every minute with the panel closed too, as
-each one takes a place on its server, and the first pass that comes 2 minutes after the last measuring
+what a server can still take depends on them, and the first pass that comes 2 minutes after the last measuring
 measures every computer again. Since when a worker is open is asked for once for each new one, and kept over
 a restart. One measuring takes the computer about 50 ms of one processor core, as
 Orca lists its processes for it.
@@ -390,14 +413,14 @@ Orca takes the name its servers' mail gives it, or "This Orca".
 ## For a bot: right now as text
 
 **New in 0.17.0: which server has room for a new worker.** The text has a block for it near the top, so
-that a bot can look before it starts one, with the same words and order as the tab
-[Devices](#the-devices). In `now.json`, `roomForNewWorker` and `openWorkers` in `servers` are new, and
+that a bot can look before it starts one, with the same words, numbers and order as the tab
+[Devices](#the-devices). These are data to decide with: Bot Trace does not say what to choose. In `now.json`, `roomForNewWorker` and `openWorkers` in `servers` are new, and
 everything it had is still there. The last 5 hours, which decide nothing, are only in `now.json`, as
-`usual`. There is nothing to set up, but a number of places for each server helps, and the update asks for
-no new permission.
+`usual`. There is nothing to set up, and the update asks for no new permission.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
-what the panel shows now to a file, and the bot reads it with one command:
+what the panel shows now to a file, and the bot reads it with one command. The tab Devices has it too, with
+a button to copy it:
 
 ```sh
 date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"
@@ -408,7 +431,7 @@ every version. The text takes about 7 to 10 KB for 30 bots:
 
 - when it was made, and when each server was read. One that could not be read is named, and a count
   that misses it says so;
-- which server has room for a new worker, the one with the most room first;
+- what each server can still take and what one worker takes there, the one with the most room first;
 - what needs you, the longest wait first, and which bots are idle until you answer;
 - stuck workers and why, those of the last day apart from older ones;
 - the bots' own chats that work now, and since when, and the live workers of each bot with the title of
@@ -420,11 +443,11 @@ These are four parts of it, with made-up bots:
 
 ```text
 ROOM FOR A NEW WORKER, the server with the most room first
-Measured numbers only: limits and rules from the owner or another bot about what may run where come first, and when no server has room, wait or ask instead of taking the least bad one. Places can be taken since this was read. After you start a worker, look again before you start the next one.
-Each open worker takes a place, also one at rest; a new one shows here about a minute after its start. Load and memory are the average of the last 15 minutes. What was measured more than 6 minutes before the time now is not known any more, whatever it says here.
-- Spare Box: room: 5 free places; 0 of 5 places taken (default number), 0 started in the last 10 minutes, load 0.3x its 10 cores, memory 46 of 64 GB free, measured 16:00
-- Laptop: busy: load 1.4x its cores; 2 of 5 places taken (default number), 0 started in the last 10 minutes, load 1.4x its 10 cores, memory 22 of 64 GB free, measured 16:00
-- Build Box: full: no free place; 6 of 6 places taken, 1 started in the last 10 minutes, load 0.8x its 10 cores, memory 26 of 64 GB free, measured 16:00
+Measured and estimated by Bot Trace, which knows no rules about what may run where. It can have changed since this was read: a new worker shows here about a minute after its start.
+Two numbers for each: how many more until the average load of the last 15 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than 6 minutes before the time now is not known any more, whatever it says here.
+- Spare Box: room for 3 more, up to 9 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, 0 started in the last 15 minutes, measured 16:00
+- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 32 of 64 GB free, 2 open workers, 0 started in the last 15 minutes, measured 16:00
+- Build Box: full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 1 started in the last 15 minutes, measured 16:00
 
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)
@@ -461,8 +484,8 @@ What to keep in mind:
   the command prints the time now first, and the text says that a picture of more than 10 minutes ago
   is old.
 - **Several bots can read the same text at the same time** and all start a worker on the same server. So
-  the block tells a bot to look again after each worker it starts, and that a new worker shows about a
-  minute after its start. Bot Trace does not reserve a place.
+  the block says that it can have changed since it was read, and that a new worker shows about a minute after
+  its start. Bot Trace reserves nothing.
 - **Its numbers are the panel's**, counted by the same code, for every server and bot. The panel opens
   on the last 24 hours. The text has the stuck workers and open questions of the last 7 days, so set
   the period to 7 days to see the same number of them.
@@ -603,9 +626,9 @@ The listing images in `media/` show the demo in `test/demo.ts`: the same made-up
 nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that
 has room. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
 the cover leaves out the lists below the graph. `live.png` has the list of what is live beside the
-graph. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
-and the rest over 7 days. The pictures of the Metrics tab and of Analyze it show the numbers and bots
-of `test/demo-metrics.ts`.
+graph, and `devices.png` the tab Devices in two columns. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
+and the rest over 7 days. The picture of the Metrics tab shows the numbers and bots of
+`test/demo-metrics.ts`.
 
 ## License
 

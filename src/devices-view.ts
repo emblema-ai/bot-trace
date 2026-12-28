@@ -1,26 +1,25 @@
-// The tab "Devices": a block for each server with its places for workers, how busy it was in the last 15
-// minutes and how it usually is, the one with the most room first. What has room, room.ts says; the text for
+// The tab "Devices": a block for each server with how many more workers it can take, how busy it was in the
+// last 15 minutes and how it usually is, the one that can take the most first. What has room, room.ts says; the text for
 // a bot has the same, in the same order. Pure functions. No number of this very moment is in it: one
 // reading of a load says little.
 import { HOST_COLORS } from './graph'
 import type { Reading } from './model'
 import { deviceDot } from './live-view'
 import { attr, esc, foldButton, plural, span } from './parts'
-import { DEFAULT_PLACES, RULE, RULE_WORDS, diskWords, memoryWords, placesWords, readingsOf, roomsOf, startedWords, timesWords, usualFor, type Room } from './room'
+import { LEARN_WORDS, RULE, RULE_WORDS, diskWords, learnedWords, limitWords, memoryForWords, memoryWords, moreWords, readingsOf, roomsOf, seenWords, startedWords, takesWords, timesWords, usualFor, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
-/** More bots than this are folded away, and more places than this are only counted. */
+/** More bots than this are folded away. */
 const MAX_BOTS = 8
-const MAX_PLACES = 24
 
 const percent = (part: number) => `${Math.round(part * 100)}%`
 
-/** "Most room: Spare Box", or that there is none, and how many devices nobody can tell of. */
+/** "Most room: Spare Box", or that there is none, what the first can take then, and how many devices nobody can tell of. */
 function answerLine(rooms: readonly Room[]): string {
   const [first] = rooms
   const unknown = rooms.filter((r) => r.word === 'not known').length
-  const [answer, more] = first?.word === 'room' ? [`Most room: ${first.mac}`, [first.why]] : ['No device has room now', []]
+  const [answer, more] = first?.word === 'room' ? [`Most room: ${first.mac}`, [first.why]] : ['No device has room now', first?.more?.slower ? [`${first.mac} can take up to ${first.more.slower} more if slower is all right`] : []]
   const rest = [...more, ...(unknown > 0 ? [`${unknown} of ${plural(rooms.length, 'device')} not known`] : [])].join(' · ')
   return `<p class="most-room"><b>${esc(answer)}</b>${rest ? ` <span class="muted">${esc(rest)}</span>` : ''}</p>`
 }
@@ -40,18 +39,15 @@ function workerChips(rows: readonly { bot: string | null; n: number }[], mac: st
 
 const chips = (label: string, inner: string) => `<div class="dev-chips"><span class="dev-what">${esc(label)}</span>${inner}</div>`
 
-function placesFact(places: NonNullable<Room['places']>): string {
-  const taken = places.all - places.free
-  const all = Math.max(places.all, taken)
-  const squares = all > MAX_PLACES ? '' : `<span class="places" aria-hidden="true">${Array.from({ length: all }, (_, i) => `<i class="${i < taken ? 'on' : ''}${i >= places.all ? ' over' : ''}"></i>`).join('')}</span>`
-  const set = places.byDefault ? `<span class="muted"${attr('title', `Nobody set a number for this device, so it is ${DEFAULT_PLACES}. The plugin's settings have a line for each device.`)}>default number</span>` : ''
-  return `<dt>Places</dt><dd><b>${esc(placesWords(places))}</b>${set}${squares}</dd>`
+/** What one worker takes, and since when that is known: a bot reads the same words. */
+function workerFact(one: NonNullable<Room['oneWorker']>): string {
+  const learned = learnedWords(one)
+  return `<dt>One worker</dt><dd><b>${esc(takesWords(one))}</b><span class="muted"${attr('title', LEARN_WORDS)}>${esc(learned + (learned.startsWith('start') ? '' : seenWords(one)))}</span></dd>`
 }
 
 function memoryFact(memory: NonNullable<Room['memory']>): string {
   const free = memory.available / memory.total
-  const mark = (at: number, word: string) => `<i class="mark" style="left:${at * 100}%"${attr('title', `Below ${percent(at)} it is ${word}`)}></i>`
-  return `<dt>Memory</dt><dd><b>${esc(memoryWords(memory))}</b><span class="mem" role="img"${attr('aria-label', `${percent(free)} of the memory is free`)}><i class="mem-free" style="width:${(free * 100).toFixed(1)}%"></i>${mark(RULE.fullMemory, 'full')}${mark(RULE.busyMemory, 'busy')}</span></dd>`
+  return `<dt>Memory</dt><dd><b>${esc(memoryWords(memory))}</b><span class="mem" role="img"${attr('aria-label', `${percent(free)} of the memory is free`)}><i class="mem-free" style="width:${(free * 100).toFixed(1)}%"></i><i class="mark" style="left:${RULE.leastMemory * 100}%"${attr('title', `No room for another worker once only ${percent(RULE.leastMemory)} is left`)}></i></span></dd>`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -90,13 +86,14 @@ function hoursPlot(usage: NonNullable<Snapshot['hosts'][number]['usage']>, room:
   const workers = runs(all.filter((r) => r.workers !== null))
     .map((run) => `M${x(run[0].at)} ${LOW}${run.map((r) => `V${step(r.workers ?? 0)}H${x(Math.min(now, r.at + RULE.readEvery))}`).join('')}V${LOW}z`)
     .join('')
-  const marks = [RULE.busyLoad, RULE.fullLoad]
+  const marks = [RULE.fastLoad, RULE.slowLoad]
+  if (!line && most === 0) return ''
   const words = room.usual?.load ? `Load by the cores: usually ${timesWords(room.usual.load.middle)}, high ${timesWords(room.usual.load.high)}` : 'The load is not known'
   return (
     `<div class="hours">` +
     (line
       ? `<div class="hours-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"${attr('aria-label', words)}>` +
-        `<title>${esc(`${words}. The grey strip is the last ${RULE.averageOver / 60_000} minutes: only they can make it busy or full`)}</title><rect class="brake" x="${x(now - RULE.averageOver)}" y="0" width="${(W * RULE.averageOver) / RULE.keepFor}" height="${H}"/>` +
+        `<title>${esc(`${words}. The grey strip is the last ${RULE.averageOver / 60_000} minutes: what is free now comes from them`)}</title><rect class="brake" x="${x(now - RULE.averageOver)}" y="0" width="${(W * RULE.averageOver) / RULE.keepFor}" height="${H}"/>` +
         marks.map((m) => `<path class="limit" d="M0 ${y(m)}H${W}"/>`).join('') +
         `<path class="load" d="${line}"/></svg>${marks.map((m) => `<span class="tick" style="top:${((Number(y(m)) / H) * 100).toFixed(1)}%">${m}x</span>`).join('')}</div>`
       : '') +
@@ -121,13 +118,13 @@ function usualPart(room: Room, usage: Snapshot['hosts'][number]['usage'], now: n
 // ---------------------------------------------------------------------------------------------
 
 function deviceCard(room: Room, snap: Snapshot, now: number, ctx: OpenContext): string {
-  const { mac, places, load, memory, openWorkers, startedLately, disk, readAt, reachedAt } = room
+  const { mac, word, more, memoryFor, oneWorker, load, memory, openWorkers, startedLately, mostWorkers, disk, readAt, reachedAt } = room
   const host = snap.hosts.find((h) => h.mac === mac)
   const index = snap.macs.indexOf(mac)
   const reached = openWorkers !== null
   const since = reached ? '' : reachedAt === null ? ', since when is not known' : `, last reached ${span(now - reachedAt)} ago`
   const facts = [
-    places ? placesFact(places) : '',
+    oneWorker ? workerFact(oneWorker) : '',
     load ? `<dt>Load</dt><dd><b>${esc(`${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`)}</b><span class="muted">average of ${RULE.averageOver / 60_000} minutes</span></dd>` : '',
     memory ? memoryFact(memory) : '',
     disk ? `<dt>Disk</dt><dd>${esc(diskWords(disk))}</dd>` : ''
@@ -141,22 +138,36 @@ function deviceCard(room: Room, snap: Snapshot, now: number, ctx: OpenContext): 
   const lives = (open || homes.length <= MAX_BOTS + 1 ? homes : homes.slice(0, MAX_BOTS)).map((bot) => botChip(bot, null, mac)).join('')
   return (
     `<li class="card device"><div class="card-in"><div class="dev-head">${deviceDot(index < 0 ? HOST_COLORS : index)}<h2>${esc(mac)}</h2>${readAt === null ? '' : `<span class="muted age">${now - readAt < 60_000 ? 'just measured' : `measured ${esc(span(now - readAt))} ago`}</span>`}</div>` +
-    `<p class="dev-word"><span class="word w-${room.word.replace(' ', '-')}"><i></i>${room.word}</span><span>${esc(room.why + since)}</span></p>` +
+    `<p class="dev-word"><span class="word w-${word.replace(' ', '-')}"><i></i>${word}</span><span>${esc(word === 'busy' && more ? moreWords(more) : room.why + since)}</span>${more && word !== 'full' ? `<span class="muted">${esc(word === 'busy' ? room.why : limitWords(more))}</span>` : !more && memoryFor !== null ? `<span class="muted">${esc(memoryForWords(memoryFor))}</span>` : ''}</p>` +
     (room.error ? `<p class="meta">${esc(room.error)}</p>` : '') +
     `<div class="dev-parts">${facts ? `<dl class="dev-facts">${facts}</dl>` : ''}${usualPart(room, host?.usage ?? null, now)}</div>` +
-    (reached ? chips(`${plural(openWorkers, 'open worker')}${openWorkers > 0 ? `, ${startedWords(startedLately ?? 0)}` : ''}`, workerChips(workers, mac)) : ran > 0 ? chips(`${plural(ran, 'worker')} ran there when last reached`, workerChips(away, mac)) : '') +
+    (reached ? chips(`${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}${openWorkers > 0 ? `, ${startedWords(startedLately ?? 0)}` : ''}`, workerChips(workers, mac)) : ran > 0 ? chips(`${plural(ran, 'worker')} ran there when last reached`, workerChips(away, mac)) : '') +
     (homes.length > 0 ? chips(`${plural(homes.length, 'bot')} ${homes.length === 1 ? 'lives' : 'live'} there`, lives + (homes.length > MAX_BOTS + 1 ? foldButton(key, `${homes.length - MAX_BOTS} more`, open) : '')) : '') +
     '</div></li>'
   )
 }
 
-export function renderDevicesTab(snap: Snapshot, now: number, ctx: OpenContext): string {
+/** The command by which a bot reads all of this as text. `file`: where this computer has it, as the worker
+ * says; until then, where Orca keeps it unless it is told another place. */
+export const nowCommand = (file?: string | null): string =>
+  `date -u; cat ${file ? `'${file.replace(/'/g, "'\\''")}'` : '"${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"'}`
+
+function forBots(snap: Snapshot, file?: string | null): string {
+  const here = snap.hosts.find((h) => h.local)?.mac
+  return (
+    `<div class="for-bots"><span>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</span>` +
+    `<code>${esc(nowCommand(file))}</code><button class="btn" data-action="copy" title="Copy the command for your bot">Copy</button></div>`
+  )
+}
+
+export function renderDevicesTab(snap: Snapshot, now: number, ctx: OpenContext, nowFile?: string | null): string {
   const rooms = roomsOf(snap, now)
   return (
     answerLine(rooms) +
     `<ul class="cards devices-list">${rooms.map((r) => deviceCard(r, snap, now, ctx)).join('')}</ul>` +
+    forBots(snap, nowFile) +
     `<p class="rule"><b>What the words mean.</b> ${esc(RULE_WORDS)}</p>` +
-    `<p class="rule">${esc(`Each open worker takes a place. The plugin's settings say how many places a device has; the default number is ${DEFAULT_PLACES}. The last ${RULE.keepFor / 3_600_000} hours decide nothing: they are there to choose that number by.`)}</p>`
+    `<p class="rule">${esc(`${LEARN_WORDS} The last ${RULE.keepFor / 3_600_000} hours are to look at: they decide nothing. The plugin's settings can set the most workers of a device.`)}</p>`
   )
 }
 
@@ -183,10 +194,6 @@ export const DEVICES_CSS = `
 .dev-facts dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 1px 7px; }
 .dev-facts b { font-weight: 600; }
 .dev-facts .muted { font-size: 11.5px; }
-.places { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
-.places i { box-sizing: border-box; width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid color-mix(in srgb, var(--orca-foreground) 45%, transparent); }
-.places .on { background: color-mix(in srgb, var(--orca-foreground) 62%, transparent); border-color: transparent; }
-.places .over { background: #ef4444; }
 .mem { flex-basis: 100%; position: relative; height: 7px; margin-top: 4px; border-radius: 4px; background: color-mix(in srgb, var(--orca-foreground) 13%, transparent); }
 .mem-free { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: color-mix(in srgb, var(--orca-foreground) 62%, transparent); }
 .mem .mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--bt-raise); }
@@ -213,5 +220,9 @@ export const DEVICES_CSS = `
 .dev-chips .count-chip b { color: inherit; font-weight: 650; }
 .dev-chips .off { border-style: dashed; cursor: default; }
 .dev-chips .quiet { padding: 1px 6px; }
+.for-bots { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 14px 0 0; font-size: 12px; color: var(--orca-muted-foreground); }
+.for-bots span { flex-basis: 100%; }
+.for-bots code { flex: 1 1 0; min-width: 0; overflow-x: auto; white-space: nowrap; user-select: all; font-size: 11px; padding: 4px 7px; border: 1px solid var(--bt-line); border-radius: 6px; color: var(--orca-foreground); }
+.dev-word .muted { font-weight: 400; font-size: 12px; }
 .rule { font-size: 12px; color: var(--orca-muted-foreground); margin: 12px 0 0; }
 `

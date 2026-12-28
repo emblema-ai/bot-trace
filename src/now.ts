@@ -2,9 +2,9 @@
 // JSON. The worker writes both after every pass (now-file.ts). Every count comes from the functions
 // the panel counts with. Pure.
 import { DOING, buildGraph, compareRunning, devicesOf, graphMarks, liveCount, liveWords } from './graph'
-import { CHATS_FOR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
+import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
 import { hhmm, plain, plural, span } from './parts'
-import { LOOK_AGAIN, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
+import { CAN_CHANGE, LEARN_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 
 /** Times are ISO, in UTC. Null: never read, or not known. */
@@ -13,13 +13,21 @@ export type Now = {
   /** `error`: why it could not be read, or not all of it, in the last pass. `openWorkers`: which workers
    * have an open session, read more often than the rest of `workers`. */
   servers: { name: string; error: string | null; mail: string | null; items: string | null; workers: string | null; openWorkers: string | null; chats: string | null }[]
-  /** Which server has room for a new worker, the one with the most room first: measured only, and `note`
-   * says what comes before that. `word`: room, busy, full or not known, as `rule` says, and `why`: what it
-   * comes from. The other fields are those of `Room`; `usual` is for people and decides nothing. */
+  /** What each server can still take, the one that can take the most first: measured and estimated, for a
+   * bot that decides itself. `word`: room, busy, full or not known, as `rule` says, and `why`: what it comes
+   * from. `more`: how many more workers until the load reaches 1x its cores (`fast`) and 2x (`slower`), and
+   * what ends there. `oneWorker`: what one takes, in cores and bytes; `how` it is known (compared, shared or
+   * start) `rule` says too. The other fields are those of `Room`; `usual` is to look at and decides nothing. */
   roomForNewWorker: {
     note: string
     rule: string
-    servers: (Pick<Room, 'word' | 'why' | 'error' | 'places' | 'openWorkers' | 'startedLately' | 'load' | 'memory' | 'disk'> & { server: string; usual: (Omit<NonNullable<Room['usual']>, 'since'> & { since: string }) | null; readAt: string | null; reachedAt: string | null })[]
+    servers: (Omit<Room, 'mac' | 'usual' | 'oneWorker' | 'readAt' | 'reachedAt'> & {
+      server: string
+      oneWorker: (Omit<NonNullable<Room['oneWorker']>, 'learnedFrom' | 'seen'> & { learnedFromHours: number; workersSeen: { least: number; most: number } | null }) | null
+      usual: (Omit<NonNullable<Room['usual']>, 'since'> & { since: string }) | null
+      readAt: string | null
+      reachedAt: string | null
+    })[]
   }
   needsYou: { bot: string; server: string; number: number; title: string; since: string; snoozedUntil: string | null }[]
   /** The bots with the orange ring: nothing of theirs runs until the owner answers. */
@@ -99,12 +107,13 @@ export function nowOf(snap: Snapshot): Now {
       chats: isoOrNull(h.readAt.chats)
     })),
     roomForNewWorker: {
-      note: `${ROOM_NOTE} ${LOOK_AGAIN}`,
-      rule: RULE_WORDS,
-      servers: roomsOf(snap, at).map(({ mac, ...r }) => ({
+      note: `${ROOM_NOTE} ${CAN_CHANGE}`,
+      rule: `${RULE_WORDS} ${LEARN_WORDS}`,
+      servers: roomsOf(snap, at).map(({ mac, oneWorker: one, ...r }) => ({
         server: say(mac),
         ...r,
         error: r.error === null ? null : clip(say(r.error), 80),
+        oneWorker: one && { cores: one.cores, memory: one.memory, learnedFromHours: Math.round((one.learnedFrom / HOUR) * 10) / 10, workersSeen: one.seen },
         usual: r.usual && { ...r.usual, since: iso(r.usual.since) },
         readAt: isoOrNull(r.readAt),
         reachedAt: isoOrNull(r.reachedAt)
@@ -307,8 +316,8 @@ export function nowText(n: Now): string {
     '',
     'ROOM FOR A NEW WORKER, the server with the most room first',
     n.roomForNewWorker.note,
-    `Each open worker takes a place, also one at rest; a new one shows here about a minute after its start. Load and memory are the average of the last ${RULE.averageOver / 60_000} minutes. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here.`,
-    ...n.roomForNewWorker.servers.map((s) => `- ${s.server}: ${roomLine({ ...s, readAt: s.readAt === null ? null : Date.parse(s.readAt), reachedAt: s.reachedAt === null ? null : Date.parse(s.reachedAt) }, made)}`),
+    `Two numbers for each: how many more until the average load of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here.`,
+    ...n.roomForNewWorker.servers.map(({ oneWorker: one, ...s }) => `- ${s.server}: ${roomLine({ ...s, oneWorker: one && { cores: one.cores, memory: one.memory, learnedFrom: one.learnedFromHours * HOUR, seen: one.workersSeen }, readAt: s.readAt === null ? null : Date.parse(s.readAt), reachedAt: s.reachedAt === null ? null : Date.parse(s.reachedAt) }, made)}`),
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,
     ...rows(n.needsYou, MOST.items, (i) => `${age(i.since)}: ${i.bot} on ${i.server}, item ${i.number} ${quote(i.title, 70)}${i.snoozedUntil ? `, snoozed until ${clock(i.snoozedUntil)}` : ''}`, (i) => i.bot),

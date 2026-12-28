@@ -170,7 +170,10 @@ const usageOf = (v: unknown): Usage | null => {
   const readings = rows(u.readings)
     .map((r) => ({ at: num(r.at), load: numOrNull(r.load), free: num(r.free, -1), workers: numOrNull(r.workers) }))
     .filter((r) => r.at > 0 && r.free >= 0)
-  return num(u.cores) > 0 && num(u.total) > 0 && readings.length > 0 ? { cores: num(u.cores), total: num(u.total), readings } : null
+  const hours = rows(u.hours)
+    .map((h) => ({ at: num(h.at), workers: num(h.workers, -1), readings: num(h.readings), load: numOrNull(h.load), used: num(h.used, -1) }))
+    .filter((h) => h.at > 0 && h.workers >= 0 && h.readings > 0 && h.used >= 0)
+  return num(u.cores) > 0 && num(u.total) > 0 && readings.length > 0 ? { cores: num(u.cores), total: num(u.total), readings, hours } : null
 }
 const diskOf = (v: unknown): Disk | null => (isObj(v) && num(v.total) > 0 ? { free: num(v.free), total: num(v.total) } : null)
 const startsOf = (v: unknown): [string, Start][] =>
@@ -311,7 +314,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         // 0.16.0 and older did not measure it.
         usage: usageOf(h.usage),
         usageError: textOrNull(h.usageError),
-        places: numOrNull(h.places),
+        mostWorkers: numOrNull(h.mostWorkers),
         disk: diskOf(h.disk),
         starts: startsOf(h.starts)
       }))

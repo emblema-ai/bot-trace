@@ -38,10 +38,10 @@ export type HostData = {
   /** The last try to read its workers or their chats failed: which of them are live is not known now. */
   unreached?: boolean
   /** How busy its computer was in the last hours. Why the last try to measure it failed is no error of the
-   * read: an older Orca cannot do it. `places`: how many workers it takes, if the settings say so. */
+   * read: an older Orca cannot do it. `mostWorkers`: the most it may have, if the settings say so. */
   usage?: Usage | null
   usageError?: string | null
-  places?: number | null
+  mostWorkers?: number | null
   disk?: Disk | null
   /** When a worker was first in the list of those with an open session, by dispatch: only of those that
    * were not in the read shortly before. */
@@ -64,9 +64,12 @@ export type HostData = {
 /** How busy a computer was at one time: its load, which is the mean of a minute (null where it cannot be
  * measured), the part of its memory that was available, and its workers with an open session (null: not known). */
 export type Reading = { at: number; load: number | null; free: number; workers: number | null }
+/** What the readings of one hour with the same number of workers come to: how many they are, their mean load
+ * and the mean memory in use, in GB. It is kept longer than they are. */
+export type Hour = { at: number; workers: number; readings: number; load: number | null; used: number }
 /** A computer with its processor cores and its memory in bytes, and what was measured on it, the oldest
  * first. The newest reading stays however old it is. */
-export type Usage = { cores: number; total: number; readings: Reading[] }
+export type Usage = { cores: number; total: number; readings: Reading[]; hours: Hour[] }
 export type Disk = { free: number; total: number }
 /** When a worker got its work, and the one it is a follow-up of: of these two, nothing ever changes. */
 export type Start = { at: number | null; after: string | null }
@@ -307,7 +310,7 @@ export type Model = {
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
-  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; places: number | null; disk: Disk | null; starts: [string, Start][] }[]
+  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; mostWorkers: number | null; disk: Disk | null; starts: [string, Start][] }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1340,7 +1343,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt, sessions: h.fetchedAt, chats: h.fetchedAt },
       usage: h.usage ?? null,
       usageError: h.usageError ?? null,
-      places: h.places ?? null,
+      mostWorkers: h.mostWorkers ?? null,
       disk: h.disk ?? null,
       starts: [...(h.starts ?? [])]
     }))

@@ -402,7 +402,7 @@ export function measured(result: Record<string, unknown>, held: Usage | null, at
   const [load, cores, available, total] = [host.loadAverage1m, host.cpuCoreCount, host.availableMemory, host.totalMemory].map((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null))
   if (load === null || !cores || available === null || !total) throw new Error('diagnostics memory: no load or memory in the answer')
   const reading = { at, load: platform === 'win32' ? null : Math.round(load * 100) / 100, free: Math.round((available / total) * 1000) / 1000, workers: null }
-  return { cores, total, readings: [...readingsOf(held, RULE.keepFor, at), reading] }
+  return { cores, total, readings: [...readingsOf(held, RULE.keepFor, at), reading], hours: held?.hours ?? [] }
 }
 
 /** The disk that has this path, as `df` counts it. Null where it cannot be read. */
@@ -577,28 +577,28 @@ export async function listServers(run: Runner): Promise<Server[]> {
   return servers
 }
 
-/** The plugin's settings (`contributes.settings` in orca-plugin.json): what to read, and how many workers a
- * server takes, by its name or id in small letters. */
-export type ServerSettings = { readThisOrca: boolean; readServers: boolean; skipServers: string[]; places: ReadonlyMap<string, number> }
+/** The plugin's settings (`contributes.settings` in orca-plugin.json): what to read, and the most workers a
+ * server may have, by its name or id in small letters. */
+export type ServerSettings = { readThisOrca: boolean; readServers: boolean; skipServers: string[]; mostWorkers: ReadonlyMap<string, number> }
 
-export const DEFAULT_SERVER_SETTINGS: ServerSettings = { readThisOrca: true, readServers: true, skipServers: [], places: new Map() }
+export const DEFAULT_SERVER_SETTINGS: ServerSettings = { readThisOrca: true, readServers: true, skipServers: [], mostWorkers: new Map() }
 
 /** The settings as Orca hands them over; anything missing or of another type reads as its default. */
 export function serverSettings(raw: unknown): ServerSettings {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
   const lines = (value: unknown) => (typeof value === 'string' ? value.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) : [])
-  // "Build server: 6". A line of another kind counts for nothing: the tab says which numbers nobody set.
-  const places = lines(r.workerPlaces).flatMap((line) => {
+  // "Build server: 6". A line of another kind counts for nothing: the tab names each limit that is set.
+  const most = lines(r.mostWorkers).flatMap((line) => {
     const [, name, n] = /^(.+?)\s*[:=]\s*(\d{1,3})$/.exec(line) ?? []
     return name ? [[name.toLowerCase(), Number(n)] as const] : []
   })
-  return { readThisOrca: r.readThisOrca !== false, readServers: r.readServers !== false, skipServers: lines(r.skipServers), places: new Map(places) }
+  return { readThisOrca: r.readThisOrca !== false, readServers: r.readServers !== false, skipServers: lines(r.skipServers), mostWorkers: new Map(most) }
 }
 
-/** The number of places set for a server that goes by any of these names; null when none is set. */
-export function placesSet(places: ServerSettings['places'], names: readonly (string | null)[]): number | null {
+/** The limit set for a server that goes by any of these names; null when none is set. */
+export function mostSet(most: ServerSettings['mostWorkers'], names: readonly (string | null)[]): number | null {
   for (const name of names) {
-    const n = name === null ? undefined : places.get(name.toLowerCase())
+    const n = name === null ? undefined : most.get(name.toLowerCase())
     if (n !== undefined) return n
   }
   return null

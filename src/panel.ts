@@ -146,7 +146,8 @@ function checked(next: ListAnswer): ListAnswer {
   return {
     snapshot: normalizeSnapshot(value.snapshot),
     refreshing: value.refreshing === true,
-    error: typeof value.error === 'string' ? value.error : null
+    error: typeof value.error === 'string' ? value.error : null,
+    nowFile: typeof value.nowFile === 'string' ? value.nowFile : null
   }
 }
 
@@ -415,6 +416,21 @@ function toggleFold(key: string): void {
 }
 
 /** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
+/** Copies the command beside the button. Where the page may not write the clipboard, the command is selected,
+ * so that it can be copied by hand. */
+async function copyBeside(button: HTMLElement): Promise<void> {
+  const code = button.parentElement?.querySelector('code')
+  if (!code) return
+  let done = true
+  try {
+    await navigator.clipboard.writeText(code.textContent ?? '')
+  } catch {
+    window.getSelection()?.selectAllChildren(code)
+    done = document.execCommand('copy')
+  }
+  button.textContent = done ? 'Copied' : 'Selected'
+}
+
 function jump(name: string): void {
   const find = () => root.querySelector(`[data-section="${CSS.escape(name)}"]`)
   if (!find()) update({ selection: null })
@@ -432,6 +448,7 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'open-item') void openItem(data)
   else if (data.action === 'open-chat') void openChat(data)
   else if (data.action === 'fold') toggleFold(data.key ?? '')
+  else if (data.action === 'copy') void copyBeside(el as HTMLElement)
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
   else if (data.action === 'analyze-bot') void showAnalyzePreview({ kind: 'bot', server: data.server ?? '', bot: data.name ?? '' })

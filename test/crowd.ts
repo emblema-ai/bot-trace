@@ -1,7 +1,7 @@
 // A made-up crowd of any size for the layouts: up to 40 bots on two Orcas, with the marks a bot can
 // have, mail between them and items that wait. Every name and title is invented. The same numbers
 // always give the same crowd.
-import { HOUR, type BotLink, type NeedsYouItem, type StuckItem, type Usage, type WorkItem } from '../src/model'
+import { HOUR, type BotLink, type Hour, type NeedsYouItem, type StuckItem, type Usage, type WorkItem } from '../src/model'
 import type { LiveRow, Snapshot } from '../src/snapshot'
 
 export const CROWD_NOW = Date.parse('2026-12-14T16:00:00Z')
@@ -22,18 +22,27 @@ export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): 
 /** An open item in progress, unless `more` says otherwise. */
 export const workItem = (bot: string, mac: string, number: number, more: Partial<WorkItem> = {}): WorkItem => ({ key: `${mac}:${number}`, mac, bot, botId: `bot-${number}`, number, title: `Item ${number}`, status: 'in_progress', changedAt: CROWD_NOW - number * 60_000, ...more })
 
-/** A computer with 10 cores and 64 GB, so with 5 places unless the settings say otherwise, measured every 2
- * minutes, the last time just now: its load each time, and the part of its memory that is available. */
-export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: number | null = 0): Usage => ({
+/** A computer with 10 cores and 64 GB, so one worker counts as 2 cores and 8 GB until `hours` says better,
+ * measured every 2 minutes, the last time just now: its load each time, and the part of its memory that is
+ * available. */
+export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: number | null = 0, hours: Hour[] = []): Usage => ({
   cores: 10,
   total: 64 * 2 ** 30,
-  readings: loads.map((load, i) => ({ at: at - (loads.length - 1 - i) * 120_000, load, free, workers }))
+  readings: loads.map((load, i) => ({ at: at - (loads.length - 1 - i) * 120_000, load, free, workers })),
+  hours
 })
+/** The summary of so many hours up to now with these numbers of workers in turn, where each worker takes so
+ * many cores and GB, and everything else 1 core and 10 GB. */
+export const learned = (hours: number, cores: number, gb: number, workers: readonly number[] = [0, 1, 2, 3], at = CROWD_NOW): Hour[] =>
+  Array.from({ length: hours }, (_, i) => {
+    const n = workers[i % workers.length]
+    return { at: Math.floor(at / HOUR) * HOUR - (hours - i) * HOUR, workers: n, readings: 30, load: 1 + n * cores, used: 10 + n * gb }
+  })
 /** The same load for so many minutes. */
 export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)
 
 /** An Orca that was read just now, unless `more` says otherwise. */
-export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, places: null, disk: null, starts: [], ...more })
+export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, mostWorkers: null, disk: null, starts: [], ...more })
 
 export type CrowdOptions = {
   bots: number

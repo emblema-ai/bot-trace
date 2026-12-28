@@ -19,6 +19,7 @@
 // Open item hands Orca's orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item;
 // Open chat hands over the link without an item, and Orca shows the bot and its Home chat;
 // Analyze it sends the text they saw to a new chat with their own agent, or to a bot (send.ts).
+import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
 import type { ItemOpenAnswer, ListAnswer } from './protocol'
@@ -33,7 +34,7 @@ import {
   itemLink,
   listServers,
   macOpener,
-  placesSet,
+  mostSet,
   readWork,
   serverSettings,
   type HostCache,
@@ -47,8 +48,9 @@ import {
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
-import { ownFolder, writeNow } from './now-file'
+import { NOW_TEXT, ownFolder, writeNow } from './now-file'
 import { RULE, workersOn } from './room'
+import { hoursOf } from './learn'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, writeSnapshot } from './store'
@@ -218,8 +220,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   let usageErrors = ''
   let startsErrors = ''
   let restored = false
-  /** How many workers a server takes, as far as the settings say so. */
-  let places: ServerSettings['places'] = new Map()
+  /** The most workers a server may have, as far as the settings say so. */
+  let mostWorkers: ServerSettings['mostWorkers'] = new Map()
   let snapshot: Snapshot | null = null
   let error: string | null = runner ? null : 'Bot Trace cannot find the orca CLI on this machine.'
   /** The Orcas the last pass read, and whether to list the servers and read the settings again. */
@@ -310,7 +312,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (hosts && !fresh && !hostsStale) return hosts
     hostsStale = false
     const settings = await readSettings()
-    places = settings.places
+    mostWorkers = settings.mostWorkers
     if (settings.readServers) {
       try {
         servers = await listServers(run)
@@ -377,7 +379,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       here = local.mac
       local.disk = disk()
     }
-    data.forEach((d, i) => (d.places = placesSet(places, [d.mac, reading[i].mac, reading[i].environment])))
+    data.forEach((d, i) => (d.mostWorkers = mostSet(mostWorkers, [d.mac, reading[i].mac, reading[i].environment])))
     // An Orca's errors are logged when they change, not on every pass.
     const errors = data
       .filter((d) => d.errors.length > 0)
@@ -404,10 +406,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       const says = (w: { dispatch: string }) => listedBot(work, w.dispatch)
       if (model.liveWorkers.some((w) => (says(w) ?? w.bot) !== w.bot) || model.liveUnknown.some((w) => says(w) !== null)) model = buildModel(data, at, spaces, work)
     }
-    // Each new reading also keeps how many workers ran there then: it is the cache's own object.
-    for (const d of data) {
-      const last = d.usage?.readings.at(-1)
-      if (last?.at === at && !d.unreached) last.workers = workersOn(model, d.mac).length
+    // Each new reading also keeps how many workers ran there then, for what one of them takes: it is the
+    // cache's own object.
+    for (const { mac, usage, unreached } of data) {
+      const last = usage?.readings.at(-1)
+      if (!usage || last?.at !== at || unreached) continue
+      last.workers = workersOn(model, mac).length
+      usage.hours = hoursOf(usage, RULE.keepFor, at)
     }
     snapshot = toSnapshot(model, at, work)
     error = null
@@ -480,7 +485,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   async function answer(): Promise<ListAnswer> {
-    return { snapshot: await cached(), refreshing: inflight !== null, error }
+    return { snapshot: await cached(), refreshing: inflight !== null, error, nowFile: nowFolder && join(nowFolder, NOW_TEXT) }
   }
 
   const metrics = metricsReader({

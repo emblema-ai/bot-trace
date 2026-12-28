@@ -817,7 +817,7 @@ export function renderApp(input: ViewInput): string {
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
-    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, current)
+    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, current, v.answer?.nowFile)
     else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
     return `<div class="bt">${head}<main>${body}</main></div>`
   } finally {

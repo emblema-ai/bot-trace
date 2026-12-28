@@ -104,9 +104,9 @@
         "placeholder": "Build server"
       },
       {
-        "key": "workerPlaces",
-        "title": "Places for workers",
-        "description": "How many workers may be open at a time on a server, for the Devices tab: one per line, as Build server: 6, by the name Bot Trace shows. A server without a line gets half its processor cores, or one for each 8 GB of memory if that is less.",
+        "key": "mostWorkers",
+        "title": "Most workers per device",
+        "description": "Optional. At most this many workers on a device, whatever the plugin estimates: one per line, as Build server: 6, by the name Bot Trace shows. A device without a line has no such limit.",
         "type": "string",
         "default": "",
         "multiline": true,
