@@ -374,7 +374,7 @@ test('what got done, as the Metrics tab counted it: with its time, its cautions,
   const [first] = done.items!.bots
   assert.deepEqual(first, { bot: items!.week.bots[0].bot, last24Hours: items!.day.bots.find((b) => b.bot === first.bot)!.done, last7Days: items!.week.bots[0].done })
   assert.deepEqual(done.gitHub, { countedAt: '2026-12-14T15:50:00.000Z', last24Hours: { pullRequestsMerged: { now: 12, before: 9 }, commitsInThem: { now: 71, before: 20 } }, last7Days: null })
-  for (const words of ['up to countedAt and not up to now', 'Canceled ones do not count', 'account that gh is signed in with', 'not split by bot', 'says little about how much was done, as one pull request can have 1 or 45']) assert.ok(done.note.includes(words), words)
+  for (const words of ['up to countedAt and not up to now', 'Canceled ones do not count', 'account that gh is signed in with', 'not split by bot', 'with more than 250 commits counts as a release or a sync', 'says little about how much was done, as one pull request can have 1 or 45']) assert.ok(done.note.includes(words), words)
   // Not counted, switched off, or old: null, never a 0.
   assert.deepEqual([nowOf(NOTHING).done.items, nowOf(NOTHING).done.gitHub], [null, null])
   const old = demoCounted(CROWD_NOW - 24 * HOUR - 1)

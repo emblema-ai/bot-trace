@@ -10,7 +10,7 @@
 // It never touches the login itself: `gh` keeps it, and what `gh` prints about an error is not shown or logged.
 import { execFile } from 'node:child_process'
 import type { Runner } from './cli'
-import { GITHUB_WHY, type GitHubError, type GitHubStatus, type Merged, type MergedCounts } from './merged'
+import { GITHUB_WHY, MOST_COMMITS, type GitHubError, type GitHubStatus, type Merged, type MergedCounts } from './merged'
 import type { Periods } from './metrics'
 import type { StorageLike } from './store'
 
@@ -98,7 +98,7 @@ export function pageOf(text: string): Page {
   const next = more ? search?.pageInfo?.endCursor : null
   if (typeof search?.issueCount !== 'number' || !Array.isArray(search.nodes) || (next !== null && typeof next !== 'string') || (more && !next)) throw new GitHubFailure('no-answer', true, 'another answer than expected')
   const commits = search.nodes.map((n: { commits?: { totalCount?: unknown } } | null) => n?.commits?.totalCount).filter((n) => typeof n === 'number')
-  return { prs: search.issueCount, found: { prs: commits.length, commits: commits.reduce((sum, n) => sum + n, 0) }, next }
+  return { prs: search.issueCount, found: { prs: commits.length, commits: commits.reduce((sum, n) => sum + (n > MOST_COMMITS ? 0 : n), 0) }, next }
 }
 
 /** All pull requests merged from `from` until just before `to`, or an error: never a part of them as if it were all. */
@@ -131,7 +131,7 @@ export function piecesOf(from: number, to: number): [from: number, to: number][]
 // ---------------------------------------------------------------------------------------------
 // The reader
 
-/** What is stored. `days`: pull requests and commits of each day that is over, by its date. */
+/** What is stored. `days`: pull requests and commits of each day that is over, by its date, as `Merged` has them. */
 type Held = { askedAt: number; days: Record<string, [prs: number, commits: number]>; counts: MergedCounts | null; error: GitHubError | null }
 
 /** What was stored, or null: off. A value of another shape switches it off, never on. */

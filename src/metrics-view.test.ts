@@ -175,7 +175,7 @@ test('with a bot or a server picked nobody can take the pull requests for theirs
 
 test('how these numbers are counted says whose pull requests, which commits, and what their number does not say', () => {
   const how = part(tab({ data: demoMetrics() }, {}, { now: METRICS_NOW, folds: ['metrics how'] }), 'rest')
-  for (const words of ['the ones of the account that gh is signed in with on the computer Bot Trace runs on', 'Commits are the ones in those merged pull requests, no others.', 'says little about how much was done, as one pull request can have 1 or 45.', 'at most every 15 minutes']) assert.ok(how.includes(words), words)
+  for (const words of ['the ones of the account that gh is signed in with on the computer Bot Trace runs on', 'Commits are the ones in those merged pull requests, no others.', 'A pull request with more than 250 commits counts as a release or a sync that carries on work which is already counted, so its commits are left out.', 'says little about how much was done, as one pull request can have 1 or 45.', 'at most every 15 minutes']) assert.ok(how.includes(words), words)
 })
 
 test('the typical wait says how it changed', () => {

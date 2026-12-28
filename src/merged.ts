@@ -3,7 +3,11 @@
 import type { Periods } from './metrics'
 import type { Filters } from './snapshot'
 
+/** `commits`: those of the pull requests with up to MOST_COMMITS; `prs` are all of them. */
 export type Merged = { prs: number; commits: number }
+/** What has more commits than this is a release or a sync between branches: it brings along commits that were counted
+ * with the pull requests they came from. No branch tells such a one apart, as which of them is the main one differs. */
+export const MOST_COMMITS = 250
 /** Counted up to `at`. Null: a period that is not counted yet. */
 export type MergedCounts = { at: number } & Record<Filters['window'], Periods<Merged> | null>
 export type GitHubError = 'no-gh' | 'signed-out' | 'no-answer'
@@ -29,7 +33,7 @@ export const GITHUB_ASKS = 'If you count them, Bot Trace asks GitHub, with the l
 export const ALL_BOTS_ONLY = 'GitHub does not know which bot made a pull request, so these numbers are for all bots together only.'
 export const PRS_WORDS = 'Pull requests merged are the ones of the account that gh is signed in with on the computer Bot Trace runs on, whoever worked on them, in every repository of GitHub.'
 /** Whoever sees the number of commits sees this too. */
-export const COMMITS_WORDS = 'Commits are the ones in those merged pull requests, no others. Their number says little about how much was done, as one pull request can have 1 or 45.'
+export const COMMITS_WORDS = `Commits are the ones in those merged pull requests, no others. A pull request with more than ${MOST_COMMITS} commits counts as a release or a sync that carries on work which is already counted, so its commits are left out. The number of commits says little about how much was done, as one pull request can have 1 or 45.`
 
 /** What there is to say for a period. `filtered`: only one server or bot is asked for. */
 export type MergedFor =

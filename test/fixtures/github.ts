@@ -10,10 +10,10 @@ export type Merge = { at: number; commits: number }
 export const mergesEvery = (minutes: number, from: number, to: number): Merge[] =>
   Array.from({ length: Math.ceil((to - from) / (minutes * 60_000)) }, (_, i) => ({ at: from + i * minutes * 60_000, commits: 1 + ((i * 5) % 7) }))
 
-/** What there is to count from `from` until just before `to`. */
+/** What there is to count from `from` until just before `to`: of one with over 250 commits only that it was merged. */
 export const mergedIn = (merges: readonly Merge[], from: number, to: number): Merged => {
   const some = merges.filter((m) => m.at >= from && m.at < to)
-  return { prs: some.length, commits: some.reduce((sum, m) => sum + m.commits, 0) }
+  return { prs: some.length, commits: some.reduce((sum, m) => sum + (m.commits > 250 ? 0 : m.commits), 0) }
 }
 
 export type FakeGitHub = {

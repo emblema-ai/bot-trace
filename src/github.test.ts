@@ -140,6 +140,19 @@ test('all pages are counted, and a search with over 1,000 is cut in two until ea
   await assert.rejects(countMerged(async (args) => (await part.run(args)).replace('{"commits":{"totalCount":1}}', 'null'), from, NOW), /23? of 24 pull requests/)
 })
 
+test('the commits of a pull request with more than 250 are left out, and it still counts as merged', async () => {
+  const sizes = [250, 251, 3, 2815, 1]
+  // One a day, the last of them 2 hours ago.
+  const merges = sizes.map((commits, i) => ({ at: NOW - 2 * HOUR - i * DAY, commits }))
+  assert.deepEqual(await countMerged(fakeGitHub(merges).run, NOW - 7 * DAY, NOW), { prs: 5, commits: 254 })
+  // Through the reader too, and in what it keeps of a day.
+  const d = desk({ merges })
+  await d.reader.turn(true)
+  const { counts } = await d.over()
+  assert.deepEqual([counts!['24h'], counts!['7d']], [{ now: { prs: 1, commits: 250 }, before: { prs: 1, commits: 0 } }, { now: { prs: 5, commits: 254 }, before: { prs: 0, commits: 0 } }])
+  assert.deepEqual((d.kept[GITHUB_KEY] as { days: Record<string, unknown> }).days['2026-12-13'], [1, 0])
+})
+
 test('a period is asked for by day, cut only at its two ends', () => {
   const iso = (from: number, to: number) => piecesOf(from, to).map((p) => p.map((t) => new Date(t).toISOString().slice(5, 16)).join(' '))
   assert.deepEqual(iso(NOW - DAY, NOW), ['12-13T16:20 12-14T00:00', '12-14T00:00 12-14T16:20'])

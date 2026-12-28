@@ -89,7 +89,7 @@ test('what got done goes along with its cautions; without numbers of GitHub it s
   assert.deepEqual([itemsDone.count, itemsDone.list[0]], [[37, 29], { bot: 'Infra Keeper', count: [7, 3] }])
   assert.match(itemsDone.note, /Canceled ones do not count/)
   assert.deepEqual([fromGitHub.pullRequestsMerged, fromGitHub.commitsInThem, fromGitHub.countedAt], [[64, 41], [480, 505], new Date(METRICS_NOW).toISOString()])
-  assert.match(fromGitHub.note, /of the account that gh is signed in with.*one pull request can have 1 or 45\.$/)
+  assert.match(fromGitHub.note, /of the account that gh is signed in with.*with more than 250 commits counts as a release or a sync .*its commits are left out\..*one pull request can have 1 or 45\.$/)
   for (const [merged, words] of [
     [{ kind: 'off' }, 'not known: I have not switched on that Bot Trace asks GitHub'],
     [{ kind: 'filtered' }, 'not known: GitHub does not know which bot made a pull request, so these numbers are for all bots together only.'],

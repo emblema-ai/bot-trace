@@ -520,7 +520,7 @@ the last 7 days, since when they are counted, and how long a server was not read
 **New in 0.19.0: what got done.** In `now.json`, `done` is new: the items done, by bot, and the pull requests merged with
 their commits if you [count them](#pull-requests-and-commits), for the last 24 hours and 7 days and the same time before.
 They are counted while the Metrics tab is open, so they have their own time, `countedAt`, and after a day without the tab
-they are `null`. A `note` says what they do not tell. The text has none of this, and the rest is as it was.
+they are `null`. A `note` says what they do not tell, and that commits of [releases and syncs](#pull-requests-and-commits) are left out. The text has none of this, and the rest is as it was.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
@@ -666,6 +666,8 @@ deletes what was counted.
   still those of the old one.
 - **All bots together only.** GitHub does not know which bot made a pull request. With a server or a bot picked, the two
   numbers are left out.
+- **Releases and syncs.** A pull request with more than 250 commits counts as a release or a sync that carries on work
+  which is already counted. Its commits are left out, and the pull request itself still counts as merged.
 - **What they do not tell.** The commits are the ones in those pull requests, no others. Their number says little about how much
   was done, as one pull request can have 1 or 45.
 
