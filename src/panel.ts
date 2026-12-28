@@ -1,6 +1,7 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
 // It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
-// and `metrics.get` and `metrics.refresh` while the Metrics tab shows) and, when the user presses
+// and `metrics.get`, `metrics.refresh` and `metrics.data` while the Metrics tab shows; what is long comes in
+// pieces, `answer.piece`) and, when the user presses
 // the button for it, to open an item or a bot in Orca (`item.open`, `bot.open`) or to send the numbers to a new chat or
 // to a bot (`analyze.send`); it keeps its tab, filters and selection in the plugin's storage.
 // Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts
@@ -10,9 +11,11 @@ import { analysisData, analysisText, type AnalysisData } from './analyze'
 import { NO_ANALYSIS, PROMPTS, type AnalyzeState, type Picked } from './analyze-view'
 import { DEVICE_FOLDS } from './devices-view'
 import type { TraceDetail } from './model'
+import { normalizeMetrics } from './metrics'
 import { VERSION, isNewer } from './news'
 import type { OpenNews } from './news-view'
-import type { ListAnswer, MetricsStatus } from './protocol'
+import { canSend, unpack, type Packed } from './pieces'
+import type { ListAnswer, MetricsStatus, PackedList } from './protocol'
 import type { HomeChat, SendRequest, SendTargets } from './send'
 import { ALL, normalizeSnapshot } from './snapshot'
 import { readMetrics, readSnapshot } from './store'
@@ -156,11 +159,15 @@ function standOut(): void {
   for (const el of bots) el.classList.toggle('near', near?.nodes.has(el.dataset.node ?? '') ?? false)
 }
 
+/** Something the worker packed, whole. Its pieces are asked for one after the other: Orca takes only so many
+ * messages of a panel at a time. */
+const whole = (packed: Packed): Promise<unknown> => unpack(packed, (of) => orca.plugin.request('answer.piece', of, TIMEOUT))
+
 /** The worker's answer, with its snapshot checked: an old or broken one counts as none. */
-function checked(next: ListAnswer): ListAnswer {
+async function checked(next: PackedList): Promise<ListAnswer> {
   const value = next && typeof next === 'object' ? next : { snapshot: null, refreshing: false, error: null }
   return {
-    snapshot: normalizeSnapshot(value.snapshot),
+    snapshot: value.snapshot && normalizeSnapshot(await whole(value.snapshot)),
     refreshing: value.refreshing === true,
     error: typeof value.error === 'string' ? value.error : null,
     nowFile: typeof value.nowFile === 'string' ? value.nowFile : null
@@ -183,11 +190,18 @@ function save(): void {
   }, 300)
 }
 
+let asked = 0
+let shownAnswer = 0
 async function loadList(refresh = false): Promise<void> {
+  const mine = ++asked
   busy = true
   render()
   try {
-    answer = checked(refresh ? await orca.plugin.request('trace.refresh', undefined, TIMEOUT) : await orca.plugin.request('trace.list', undefined, TIMEOUT))
+    const next = await checked(refresh ? await orca.plugin.request('trace.refresh', undefined, TIMEOUT) : await orca.plugin.request('trace.list', undefined, TIMEOUT))
+    // A long one can arrive after the answer to a later question: that one is newer.
+    if (mine < shownAnswer) return
+    shownAnswer = mine
+    answer = next
     requestError = null
     const snap = answer.snapshot
     if (snap && ui.selection) {
@@ -204,10 +218,15 @@ async function loadList(refresh = false): Promise<void> {
 
 const onMetrics = () => ui.tab === 'metrics' && !ui.trace
 
-/** The rows as the worker stored them, when they are not the ones shown. */
-async function takeMetrics(status: MetricsStatus): Promise<void> {
-  if (status.readAt !== null && status.readAt !== metrics.data?.readAt) metrics = { ...metrics, data: (await readMetrics(orca.storage)) ?? metrics.data }
-  metrics = { ...metrics, reading: status.reading, error: status.error }
+/** Where the numbers stand, and the numbers themselves when they are not the ones shown. */
+async function takeMetrics({ readAt, reading, error }: MetricsStatus): Promise<void> {
+  try {
+    const packed = readAt !== null && readAt !== metrics.data?.readAt ? await orca.plugin.request('metrics.data', undefined, TIMEOUT) : null
+    const data = packed && normalizeMetrics(await whole(packed))
+    metrics = { data: data ?? metrics.data, reading, error }
+  } catch (err) {
+    metrics = { ...metrics, reading, error: message(err) }
+  }
 }
 
 /** Shows the last numbers at once and has the worker read the history when they are old, or now. */
@@ -216,8 +235,9 @@ async function loadMetrics(refresh = false): Promise<void> {
   render()
   try {
     if (!metrics.data) {
-      metrics = { ...metrics, data: await readMetrics(orca.storage) }
-      if (metrics.data) render()
+      const data = await readMetrics(orca.storage)
+      metrics = { ...metrics, data }
+      if (data) render()
     }
     const ask = refresh ? orca.plugin.request('metrics.refresh', undefined, TIMEOUT) : orca.plugin.request('metrics.get', undefined, TIMEOUT)
     await takeMetrics(await ask)
@@ -229,7 +249,8 @@ async function loadMetrics(refresh = false): Promise<void> {
 
 async function loadDetail(id: string): Promise<void> {
   try {
-    const d = await orca.plugin.request('trace.detail', { id }, TIMEOUT)
+    const packed = await orca.plugin.request('trace.detail', { id }, TIMEOUT)
+    const d = packed && ((await whole(packed)) as TraceDetail)
     if (ui.trace === id) detail = d
   } catch (err) {
     requestError = message(err)
@@ -328,7 +349,10 @@ async function sendAnalysis(): Promise<void> {
     if (!agent || !workspace || !where) return
     address = { kind: 'chat', agent, workspace, show }
   }
-  const request: SendRequest = { id: crypto.randomUUID(), to: address, text: analysisText(prompts[to.kind], analysis) }
+  const text = analysisText(prompts[to.kind], analysis)
+  // Orca would not take it from the panel, so nothing would be sent.
+  if (!canSend(text)) return setAnalyze({ send: { state: 'failed', error: 'The prompt is too long.', where }, opened: null })
+  const request: SendRequest = { id: crypto.randomUUID(), to: address, text }
   setAnalyze({ send: { state: 'sending' }, opened: null })
   let next: AnalyzeState['send']
   try {

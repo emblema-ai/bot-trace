@@ -23,6 +23,7 @@ import {
 } from './model'
 import type { WorkTimes } from './worktime'
 import { plural } from './parts'
+import { packedBytes } from './pieces'
 
 export type TraceRow = Pick<
   TraceSummary,
@@ -41,6 +42,9 @@ export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'disp
 
 export type Snapshot = {
   generatedAt: number
+  /** There was too much mail for all of it to be here: the older traces and links are left out, and this is since
+   * when none is. Null: nothing is left out. */
+  newestFrom: number | null
   /** Traces with mail in the last 7 days or an item in Needs you, most urgent first. */
   traces: TraceRow[]
   stuck: StuckItem[]
@@ -134,6 +138,7 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
   const ids = new Set(traces.map((t) => t.id))
   return {
     generatedAt: model.generatedAt,
+    newestFrom: null,
     traces,
     stuck: model.stuck.filter((s) => s.live || (s.traceId !== null && ids.has(s.traceId))),
     items: model.items.map((item) => ({ ...item, traceIds: item.traceIds.filter((id) => ids.has(id)) })),
@@ -153,6 +158,27 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
     bots: model.bots,
     hosts: model.hosts
   }
+}
+
+/** The snapshot, or as much of it as fits into so many bytes (`packedBytes`): the newest traces and links up to the
+ * same moment, and every trace that waits for the user or is stuck, however old. */
+export function newestPart(snapshot: Snapshot, most: number): Snapshot {
+  if (packedBytes(snapshot) <= most) return snapshot
+  const stuck = new Set(snapshot.stuck.map((s) => s.traceId))
+  const stays = (t: TraceRow) => t.items.length > 0 || t.stuck.length > 0 || stuck.has(t.id)
+  const since = (from: number): Snapshot => ({
+    ...snapshot,
+    newestFrom: from,
+    traces: snapshot.traces.filter((t) => t.lastAt >= from || stays(t)),
+    links: snapshot.links.filter((l) => l.at >= from)
+  })
+  const rows = [
+    ...snapshot.traces.filter((t) => !stays(t)).map((t) => ({ at: t.lastAt, bytes: packedBytes(t) + 1 })),
+    ...snapshot.links.map((l) => ({ at: l.at, bytes: packedBytes(l) + 1 }))
+  ].sort((a, b) => b.at - a.at)
+  let left = most - packedBytes(since(Number.MAX_SAFE_INTEGER))
+  const tooMuch = rows.find((row) => (left -= row.bytes) < 0)
+  return tooMuch ? since(tooMuch.at + 1) : snapshot
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -293,6 +319,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
   const window = (w: Window) => (isObj(counts[w]) ? (counts[w] as Snapshot['counts'][Window]) : {})
   return {
     generatedAt: raw.generatedAt,
+    newestFrom: numOrNull(raw.newestFrom),
     traces,
     stuck,
     items,

@@ -1,20 +1,22 @@
 // The panel <-> worker contract, declared once: src/panel.ts and src/worker.ts both read it.
-import type { TraceDetail } from './model'
+import type { Packed } from './pieces'
 import type { BotName, HomeChat, OpenBotAnswer, SendAnswer, SendRequest, SendTargets } from './send'
 import type { Snapshot } from './snapshot'
 
-/** `nowFile`: where now.txt is on this computer, once it was written. */
+/** The list as the panel draws it. `nowFile`: where now.txt is on this computer, once it was written. */
 export type ListAnswer = { snapshot: Snapshot | null; refreshing: boolean; error: string | null; nowFile?: string | null }
+/** The same on its way to the panel: whatever grows with the mail is packed (pieces.ts). */
+export type PackedList = Omit<ListAnswer, 'snapshot'> & { snapshot: Packed | null }
 
 /** What Open item did: the item Orca was asked to show, or why it was not. */
 export type ItemOpenAnswer =
   | { ok: true; key: string; bot: string; mac: string; number: number }
   | { ok: false; key: string; error: string }
 
-/** Where the metrics stand. The numbers themselves are in the plugin's storage, where the panel
- * reads them (`readMetrics` in store.ts): they are more than one answer may hold. */
+/** Where the metrics stand. The numbers themselves the panel asks for with `metrics.data`, when they are others
+ * than those it has. */
 export type MetricsStatus = {
-  /** When the stored numbers were read; null when there are none yet. */
+  /** When the numbers were read; null when there are none yet. */
   readAt: number | null
   /** The history is being read now. */
   reading: boolean
@@ -25,16 +27,20 @@ export type MetricsStatus = {
 declare module 'orca' {
   interface PluginRequests {
     /** The traces of the last 7 days, from the worker's cache; starts a refresh when stale. */
-    'trace.list': { output: ListAnswer }
-    /** One trace's lanes and events (subjects only, never bodies); null when it is gone. */
-    'trace.detail': { input: { id: string }; output: TraceDetail | null }
+    'trace.list': { output: PackedList }
+    /** One trace's lanes and events (subjects only, never bodies), a `TraceDetail`; null when it is gone. */
+    'trace.detail': { input: { id: string }; output: Packed | null }
     /** Reads this Orca and its paired servers now and answers the new list. */
-    'trace.refresh': { output: ListAnswer }
+    'trace.refresh': { output: PackedList }
+    /** The next piece of something packed; null when the worker does not keep it any more. */
+    'answer.piece': { input: { id: string; index: number }; output: string | null }
     /** Where the metrics stand, at once. Starts reading the history when there are no numbers yet
      * or they are old: the Metrics tab asks this while it shows, and nothing else does. */
     'metrics.get': { output: MetricsStatus }
     /** Starts reading the history now, for Refresh on the Metrics tab; answers at once. */
     'metrics.refresh': { output: MetricsStatus }
+    /** The numbers, a `MetricsData`; null when there are none yet. */
+    'metrics.data': { output: Packed | null }
     /** Opens an item that is in Needs you, or open in the metrics, in Orca's item view, by the
      * item's key (`<mac>:<number>`): the worker finds the item and its bot itself, so nothing else
      * can be asked for. */

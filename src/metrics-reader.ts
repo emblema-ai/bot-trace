@@ -1,5 +1,5 @@
 // The worker's part of the Metrics tab: reads the history when the tab asks for it, keeps the rows
-// in storage for the panel, and says when it is done. It has no timer: without the tab open and
+// for the panel, also in storage for the next start, and says when it is done. It has no timer: without the tab open and
 // without Refresh nothing here runs.
 //
 // Each read lists everything again, but opens the history only of the items that changed since the
@@ -7,7 +7,7 @@
 // worker the first read opens them all once more.
 import type { HostSpec, Runner } from './cli'
 import { readHistory, serversMissing, type HeldItems } from './history'
-import { isClosed, metricsData, type ServerRead } from './metrics'
+import { isClosed, metricsData, type MetricsData, type ServerRead } from './metrics'
 import type { MetricsStatus } from './protocol'
 import { readMetrics, writeMetrics, type StorageLike } from './store'
 
@@ -24,6 +24,8 @@ export type MetricsReader = {
   get(): Promise<MetricsStatus>
   /** Starts a read now, unless one is running. */
   refresh(): Promise<MetricsStatus>
+  /** The numbers, from storage after a restart; null when there are none yet. */
+  data(): Promise<MetricsData | null>
   /** An open item among the numbers, by its key `<server>:<number>`, with its bot's id. */
   find(key: string): Promise<{ bot: string; mac: string; number: number; botId: string | null } | null>
 }
@@ -40,13 +42,13 @@ export function metricsReader(on: {
   log(line: string): void
 }): MetricsReader {
   const held: HeldItems = new Map()
-  /** When the stored numbers were read; undefined until storage was looked at. */
-  let readAt: number | null | undefined
+  /** Undefined until storage was looked at. */
+  let numbers: MetricsData | null | undefined
   let triedAt = -Infinity
   let reading = false
   let error: string | null = on.run ? null : 'Bot Trace cannot find the orca CLI on this machine.'
 
-  const status = (): MetricsStatus => ({ readAt: readAt ?? null, reading, error })
+  const status = (): MetricsStatus => ({ readAt: numbers?.readAt ?? null, reading, error })
 
   async function read(run: Runner, fresh: boolean): Promise<void> {
     const { hosts, error: listError } = await on.hosts(fresh, run)
@@ -59,8 +61,13 @@ export function metricsReader(on: {
     // Nothing at all came back: the numbers from before say more than an empty page.
     const why = (s: ServerRead) => `${s.server}: ${data.missing.find((m) => m.server === s.server)?.error ?? 'not read'}`
     if (data.servers.every((s) => s.read === 'nothing')) throw new Error(data.servers.map(why).join(' · '))
-    await writeMetrics(on.storage, data)
-    readAt = now
+    numbers = data
+    // Storage only has them there at once after a restart: a failure there hides nothing.
+    try {
+      if ((await writeMetrics(on.storage, data)) === 0) on.log('the metrics are too much to store: after a restart they are read anew')
+    } catch (err) {
+      on.log(`could not store the metrics: ${err instanceof Error ? err.message : String(err)}`)
+    }
   }
 
   async function start(fresh: boolean): Promise<void> {
@@ -79,17 +86,19 @@ export function metricsReader(on: {
     on.done(status())
   }
 
-  async function known(): Promise<void> {
-    if (readAt !== undefined) return
-    const stored = await readMetrics(on.storage)
-    readAt ??= stored?.readAt ?? null
+  async function known(): Promise<MetricsData | null> {
+    if (numbers === undefined) {
+      const stored = await readMetrics(on.storage)
+      numbers ??= stored
+    }
+    return numbers
   }
 
   return {
     async get() {
       await known()
       // A failed read waits as long as a good one before the next try, so it cannot go round and round.
-      if (on.now() - Math.max(readAt ?? -Infinity, triedAt) >= METRICS_OLD_MS) void start(false)
+      if (on.now() - Math.max(numbers?.readAt ?? -Infinity, triedAt) >= METRICS_OLD_MS) void start(false)
       return status()
     },
     async refresh() {
@@ -97,8 +106,9 @@ export function metricsReader(on: {
       void start(true)
       return status()
     },
+    data: known,
     async find(key) {
-      const data = await readMetrics(on.storage)
+      const data = await known()
       const item = data?.items.find((i) => !isClosed(i) && `${i.server}:${i.number}` === key)
       if (!data || !item) return null
       return { bot: item.bot, mac: item.server, number: item.number, botId: data.bots.find((b) => b.name === item.bot && b.server === item.server)?.id ?? null }

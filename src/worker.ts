@@ -24,7 +24,7 @@
 import { join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import './protocol'
-import type { ItemOpenAnswer, ListAnswer } from './protocol'
+import type { ItemOpenAnswer, PackedList } from './protocol'
 import {
   DEFAULT_SERVER_SETTINGS,
   botLink,
@@ -51,11 +51,12 @@ import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type Reading, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
 import { NOW_TEXT, ownFolder, writeNow } from './now-file'
+import { packer } from './pieces'
 import { busyBetween, coresNow, type Cores, type Counted } from './processors'
 import { RULE, workersOn } from './room'
 import { hoursOf } from './learn'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
-import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
+import { newestPart, statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, readWorkTime, writeSnapshot, writeWorkTime, type StoredDays } from './store'
 import { countWork, newWorkTime, workTimes, type WorkTime } from './worktime'
 
@@ -71,6 +72,8 @@ export const PANEL_SEEN_TTL_MS = 75_000
 const TICK_MS = 5_000
 /** A fast pass stores the list at most this often; the others whenever it changed. */
 const STORE_GAP_MS = 60_000
+/** Of a list longer than this the panel gets the newest part: ten pieces, which it still reads and draws quickly. */
+export const LIST_BYTES_MAX = 8_000_000
 export const STATUS_ITEM = 'bot-trace'
 /** CLI calls and passes since the worker started, by kind: what the schedule costs. */
 export const STATS_KEY = 'stats'
@@ -537,8 +540,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     return snapshot
   }
 
-  async function answer(): Promise<ListAnswer> {
-    return { snapshot: await cached(), refreshing: inflight !== null, error, nowFile: nowFolder && join(nowFolder, NOW_TEXT) }
+  const packed = packer()
+  async function answer(): Promise<PackedList> {
+    const all = await cached()
+    return { snapshot: all && packed.pack(all, (s) => newestPart(s, LIST_BYTES_MAX)), refreshing: inflight !== null, error, nowFile: nowFolder && join(nowFolder, NOW_TEXT) }
   }
 
   const metrics = metricsReader({
@@ -555,6 +560,11 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
   orca.panels.handle('metrics.get', () => metrics.get())
   orca.panels.handle('metrics.refresh', () => metrics.refresh())
+  orca.panels.handle('metrics.data', async () => {
+    const data = await metrics.data()
+    return data && packed.pack(data)
+  })
+  orca.panels.handle('answer.piece', async (input) => packed.piece(input))
 
   const analyze = analyzeSender({
     read: counted,
@@ -598,7 +608,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     seen()
     await firstRead()
     const detail = model?.details.get(id)
-    return detail ? toDetail(detail) : null
+    return detail ? packed.pack(detail, toDetail) : null
   })
 
   orca.panels.handle('panel.seen', async (input) => {

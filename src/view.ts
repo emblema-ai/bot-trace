@@ -26,6 +26,7 @@ import {
   filterMoving,
   filterStuck,
   filterTraces,
+  inWindow,
   itemsByBot,
   shortMacs,
   type Filters,
@@ -388,6 +389,8 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
     out.push(filterBar(snap, f, graph && ui.layout))
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
+    if (snap.newestFrom !== null && inWindow(snap.newestFrom, f.window, now))
+      out.push(`<div class="callout warn">This is not all: there is too much mail to show. You see what happened since ${hhmm(snap.newestFrom, now)} UTC, and everything that waits for you or is stuck.</div>`)
     const items = filterItems(snap.items, f)
     const moving = filterMoving(snap.traces, f, now).length
     out.push(

@@ -95,6 +95,7 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
   const stuck: StuckItem = { kind: 'usage-limit', label: 'Usage limit', reason: 'Hit its usage limit and stopped working.', task: null, traceId: null, lane: 'worker:ctx_1', laneLabel: 'Worker 1', bot: 'Test Bench', workspace: null, mac: 'Build Box', since: now - 7_200_000, until: null, subject: 'Worker hit its usage limit', live: true }
   const snapshot: Snapshot = {
     generatedAt: now,
+    newestFrom: null,
     traces: [],
     stuck: [stuck],
     items: [item('Release Desk', 41), item('Release Desk', 44), item('Test Bench', 55)],

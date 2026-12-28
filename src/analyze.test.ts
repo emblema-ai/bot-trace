@@ -11,7 +11,8 @@ import { readHistory } from './history'
 import { buildReport, metricsData, type MetricsData, type Report } from './metrics'
 import { NIGHT, NO_METRICS } from './metrics-view'
 import { THIS_ORCA } from './model'
-import { TEXT_MAX, chatTargets, sendToChat, startChat, type HomeChat, type SendAnswer, type SendTargets, type SendTo } from './send'
+import { PANEL_MESSAGE_MAX } from './pieces'
+import { chatTargets, sendToChat, startChat, type HomeChat, type SendAnswer, type SendTargets, type SendTo } from './send'
 import { DEFAULT_UI, renderApp, type UiState } from './view'
 import * as main from './worker'
 
@@ -394,7 +395,8 @@ test('only what the menu offered can be started', async () => {
   await refused({ id: 'b', workspace: 'r1::/w/far' }, /that workspace/)
   await refused({ id: 'c', agent: 'codex' }, /that agent/)
   await refused({ id: 'd', text: ' \n' }, /no prompt/)
-  await refused({ id: 'e', text: 'x'.repeat(TEXT_MAX + 1) }, /too long/)
+  // More than Orca lets a panel send, so that the panel can say so before it asks.
+  await refused({ id: 'e', text: 'é'.repeat(PANEL_MESSAGE_MAX / 2) }, /too long/)
   await refused({ id: '' }, /not complete/)
   assert.equal(sent.length, 0)
 })

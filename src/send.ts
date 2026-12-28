@@ -7,11 +7,10 @@
 // is no way to a bot from here: it needs a terminal or a chat as its sender.
 import { CliError, READ_COMMANDS, botsToRead, parse, type HostSpec, type Runner } from './cli'
 import { BOT_ID } from './model'
+import { canSend } from './pieces'
 
 /** Both answer once the chat has the text, which can take longer than a read. */
 export const SEND_TIMEOUT_MS = 110_000
-/** The longest text sent; the prompt and the data are about 14 000 characters. */
-export const TEXT_MAX = 200_000
 /** The workspaces to choose from: the ones used last. */
 const WORKSPACES_SHOWN = 20
 
@@ -301,7 +300,7 @@ export function sender(on: {
       if (known) return known
       const { send } = on
       if (!send) return Promise.resolve(refuse(noCli))
-      if (!body.trim() || body.length > TEXT_MAX) return Promise.resolve(refuse(body.trim() ? 'The prompt is too long.' : 'There is no prompt.'))
+      if (!body.trim() || !canSend(body)) return Promise.resolve(refuse(body.trim() ? 'The prompt is too long.' : 'There is no prompt.'))
       if (running) return Promise.resolve(refuse('Another analysis is being sent now.'))
       running = true
       const answer = (to.kind === 'bot' ? toBot(send, to, body) : toChat(send, to, body))

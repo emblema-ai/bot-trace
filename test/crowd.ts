@@ -94,6 +94,7 @@ export function crowd({ bots, items = 0, pairs = bots, full = false, worked }: C
     .map((bot): StuckItem => ({ kind: 'usage-limit', label: 'Usage limit', reason: 'Hit its usage limit.', task: null, traceId: null, lane: `worker:${bot}`, laneLabel: 'Worker', bot, workspace: null, mac: home(bot), since: CROWD_NOW - 2 * HOUR, until: null, subject: '', live: true }))
   return {
     generatedAt: CROWD_NOW,
+    newestFrom: null,
     traces: [],
     stuck,
     items: waiting,

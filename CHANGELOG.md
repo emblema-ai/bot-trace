@@ -1,5 +1,9 @@
 # What's new in Bot Trace
 
+## 0.18.1 (2026-12-29)
+
+- With a lot of mail, the panel could stop on an old picture and say "more than 10,000 objects". That is fixed: it shows everything, or if it is ever too much, the newest part and since when.
+
 ## 0.18.0 (2026-12-28)
 
 - New in the Layout menu: "Working time". A ring around each bot fills up with the time it worked; a full ring is the bot that worked most. The busiest have their time beside their name.

@@ -398,7 +398,9 @@ chats and the workers of each bot worked, by server and hour, for the last 7 day
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
-item's history.
+item's history. All of a plugin's storage together may have 5 MB. So of a very long list only the newest part is
+stored, at most 1.7 MB, about 2,800 pieces of work, and numbers of the Metrics tab over 2.6 MB are not stored but read
+anew after a restart. The panel gets all of it either way.
 
 Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
 of bots, servers and workspaces, the titles of items, pieces of work, workers' tasks and bots' own
@@ -434,6 +436,10 @@ The worktrees have the chats and what each does. They are read on every pass, as
 a few minutes only: so **live** is at most about a minute behind for them. It is one quick command for
 each Orca. The [working time](#working-time) is added up from the same reads, once a minute, and runs no command of
 its own.
+
+However much mail there is, the panel gets it: Orca takes at most 1 MB and 10,000 objects in one answer, so a long list
+goes in pieces. Over 8 MB, about 13,000 pieces of work and as many messages between bots in 7 days, the panel shows
+the newest part, with everything that waits for you or is stuck, and a line says since when nothing is left out.
 
 **New in 0.17.0.** The workers with an open session are read every minute with the panel closed too, as
 what a server can still take depends on them, and the first pass that comes 2 minutes after the last measuring
@@ -687,7 +693,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, working time, live list, devices, store, metrics, analyze, picture for a bot, panel view, what's new and report tests
+orca plugin test . --json      # model, CLI, worker, graph, working time, live list, devices, store, Orca's limits, metrics, analyze, picture for a bot, panel view, what's new and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -696,7 +702,8 @@ The tests run on made-up data in `test/fixtures/sample.ts`: a paired server call
 with eight bots, and this Orca, which Build Box calls "Laptop", with three. `test/live-size.ts`
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
 tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
-9000 messages and 800 items. `test/fixtures/report.ts` makes up the mail and items for the metrics,
+9000 messages and 800 items. `test/much-mail.ts` makes up five Orcas with over 5,000 pieces of work, and the
+tests measure every answer to the panel as Orca does (`test/orca-limits.ts`). `test/fixtures/report.ts` makes up the mail and items for the metrics,
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
 pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
 is replaced can start nothing.

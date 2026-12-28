@@ -10,6 +10,11 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.18.1',
+    date: '2026-12-29',
+    lines: ['With a lot of mail, the panel could stop on an old picture and say "more than 10,000 objects". That is fixed: it shows everything, or if it is ever too much, the newest part and since when.']
+  },
+  {
     version: '0.18.0',
     date: '2026-12-28',
     lines: [

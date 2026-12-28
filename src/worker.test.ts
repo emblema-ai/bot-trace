@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHost, type TestWorker } from 'orca/testing'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
+import { readDetail, readList } from '../test/whole'
 import { hostsToRead, itemLink, mostSet, serverSettings, type Runner } from './cli'
 import { renderDevicesTab } from './devices-view'
 import { BOT_ID, THIS_ORCA } from './model'
@@ -135,7 +136,7 @@ const environmentOf = (a: Call) => (a.includes('--environment') ? a[a.indexOf('-
 test('lists the paired servers, reads this Orca and each one with read commands only, and answers the panel', async () => {
   const calls: Call[] = []
   const w = await start(calls)
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.equal(answer.error, null)
   assert.ok(answer.snapshot)
   assert.ok(answer.snapshot.traces.some((t) => t.label.startsWith('Item 41') && t.state === 'waiting'))
@@ -179,20 +180,20 @@ test('lists the paired servers, reads this Orca and each one with read commands 
 
 test('answers one trace with lanes and events, and null for one that is gone', async () => {
   const w = await start([])
-  const list = await w.request('trace.list')
+  const list = await readList(w)
   const release = list.snapshot!.traces.find((t) => t.label.startsWith('Item 41'))!
-  const detail = await w.request('trace.detail', { id: release.id })
+  const detail = await readDetail(w, release.id)
   assert.ok(detail)
   assert.equal(detail.holderLabel, 'Release Desk')
   assert.ok(detail.lanes.length >= 3)
   assert.equal(detail.events.length, 10)
   assert.ok(detail.events.every((e) => !('body' in e)))
-  assert.equal(await w.request('trace.detail', { id: 'tr_missing' }), null)
+  assert.equal(await readDetail(w, 'tr_missing'), null)
 })
 
 test('a server that cannot be read is reported and the others still show', async () => {
   const w = await start([], (args) => args.includes('--environment') && args[1] === 'inbox')
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.ok(answer.snapshot)
   const box = answer.snapshot.hosts.find((h) => h.mac === BOX)!
   assert.equal(box.ok, false)
@@ -203,7 +204,7 @@ test('a server that cannot be read is reported and the others still show', async
 
 test('when no Orca can be read the panel gets the error', async () => {
   const w = await start([], (args) => args[1] === 'inbox')
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.equal(answer.snapshot, null)
   assert.match(answer.error ?? '', /Could not reach Build Box/)
 })
@@ -241,14 +242,14 @@ test('the settings hold the most workers of a server, by its name or its id', ()
 test('a server skipped in the settings is never read; turning servers off reads this Orca only', async () => {
   const calls: Call[] = []
   const w = await start(calls, undefined, mockHost({ settings: { skipServers: 'Spare Box' } }), { servers: [SERVER, SPARE] })
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.deepEqual(answer.snapshot?.macs, [LOCAL_NAME, BOX])
   assert.ok(!calls.some((a) => environmentOf(a) === SPARE.id), 'Spare Box was read')
 
   const only: Call[] = []
   await worker?.deactivate()
   const local = await start(only, undefined, mockHost({ settings: { readServers: false } }), { servers: [SERVER, SPARE] })
-  const mine = await local.request('trace.list')
+  const mine = await readList(local)
   assert.deepEqual(mine.snapshot?.macs, [THIS_ORCA])
   assert.ok(only.every((a) => environmentOf(a) === null && a[0] !== 'environment'), 'only this Orca, and no server list')
   assert.equal(mine.snapshot?.items.length, 0)
@@ -257,7 +258,7 @@ test('a server skipped in the settings is never read; turning servers off reads 
 test('every saved server is read, each under its own name; a server reads without this Orca too', async () => {
   const calls: Call[] = []
   const w = await start(calls, undefined, mockHost({ settings: { readThisOrca: false } }), { servers: [SERVER, SPARE] })
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.deepEqual(answer.snapshot?.macs, [BOX, SPARE.name])
   assert.ok(calls.every((a) => a[0] === 'environment' || environmentOf(a) !== null), 'this Orca was read')
   assert.equal(answer.snapshot?.items.length, 10)
@@ -266,7 +267,7 @@ test('every saved server is read, each under its own name; a server reads withou
 test('with everything turned off the panel says so', async () => {
   const calls: Call[] = []
   const w = await start(calls, undefined, mockHost({ settings: { readThisOrca: false, readServers: false } }))
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.equal(answer.snapshot, null)
   assert.equal(answer.error, 'Bot Trace reads no Orca: its settings turn off this Orca and every paired server.')
   assert.deepEqual(calls, [])
@@ -277,21 +278,21 @@ test('a server turned off in the settings goes at the next Refresh; a failed ser
   const host = mockHost()
   let listDown = false
   const w = await start(calls, (args) => listDown && args[0] === 'environment', host)
-  assert.deepEqual((await w.request('trace.list')).snapshot?.macs, [LOCAL_NAME, BOX])
+  assert.deepEqual((await readList(w)).snapshot?.macs, [LOCAL_NAME, BOX])
   host.respond('settings.get', { settings: { readThisOrca: true, readServers: true, skipServers: BOX } })
   clock = NOW + 5_000
-  const after = await w.request('trace.refresh')
+  const after = await readList(w, 'trace.refresh')
   assert.deepEqual(after.snapshot?.macs, [THIS_ORCA])
   assert.equal(after.snapshot?.items.length, 0)
   // Back on: read again.
   host.respond('settings.get', { settings: { readThisOrca: true, readServers: true, skipServers: '' } })
   clock = NOW + 10_000
-  assert.deepEqual((await w.request('trace.refresh')).snapshot?.macs, [LOCAL_NAME, BOX])
+  assert.deepEqual((await readList(w, 'trace.refresh')).snapshot?.macs, [LOCAL_NAME, BOX])
   // `environment list` fails: Build Box is still read, and the panel hears why.
   listDown = true
   calls.length = 0
   clock = NOW + 15_000
-  const down = await w.request('trace.refresh')
+  const down = await readList(w, 'trace.refresh')
   assert.deepEqual(down.snapshot?.macs, [LOCAL_NAME, BOX])
   assert.ok(calls.some((a) => environmentOf(a) === SERVER.id))
   assert.match(down.snapshot?.hosts[0].errors.join(' ') ?? '', /^could not list the paired servers: /)
@@ -367,7 +368,7 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
     await main.runDuePass()
   }
   // Open: the panel asks for the list and says every 30 s that it shows; an agent event every 2 s.
-  await w.request('trace.list')
+  await readList(w)
   assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'worker-show': 2, 'bot list': 2, 'bot work list': 2, 'bot item list': 11, 'diagnostics memory': 2 })
   calls.length = 0
   for (let t = 2_000; t < 600_000; t += 2_000) {
@@ -407,10 +408,10 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
 test('Refresh lists the servers and reads the newest mail, items, runs, workers and bots now, and answers the tooltip', async () => {
   const calls: Call[] = []
   const w = await start(calls)
-  await w.request('trace.list')
+  await readList(w)
   calls.length = 0
   clock = NOW + 5_000
-  await w.request('trace.refresh')
+  await readList(w, 'trace.refresh')
   assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 200': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 11 })
   const text = await w.command('refresh')
   assert.match(String(text), /^Bot Trace: 10 items in Needs you \(Docs Bot 3, Release Desk 2, /)
@@ -422,7 +423,7 @@ test('an old snapshot in storage is never answered; the next refresh replaces it
   const old = { generatedAt: NOW - 3600_000, traces: [], stuck: [], counts: {}, macs: [], bots: [], hosts: [] }
   const host = mockHost({ storage: { snapshot: old, ui: { tab: 'ball' } } })
   const w = await start([], undefined, host)
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.equal(answer.snapshot?.generatedAt, NOW)
   assert.equal(answer.snapshot?.items.length, 10)
   const keys = Object.keys(w.host.data().storage)
@@ -439,7 +440,7 @@ test('when storage refuses the snapshot the refresh still reaches the status bar
     }
   })
   const w = await start([], undefined, host)
-  const answer = await w.request('trace.list')
+  const answer = await readList(w)
   assert.equal(answer.error, null)
   assert.equal(answer.snapshot?.items.length, 10)
   assert.equal(w.host.callsOf('statusBar.update').length, 1)
@@ -455,7 +456,7 @@ test("Open item opens Orca's link to the item, on whichever Orca its bot lives, 
   const calls: Call[] = []
   const urls: string[] = []
   const w = await start(calls, undefined, mockHost(), { localItems: true, urls })
-  const list = await w.request('trace.list')
+  const list = await readList(w)
   const items = list.snapshot!.items
   assert.ok(items.length === 11 && items.every((i) => i.botId), 'every item knows its bot id')
   const read = calls.length
@@ -483,7 +484,7 @@ test('Open item refuses anything that is not an open item now, and opens nothing
   const calls: Call[] = []
   const urls: string[] = []
   const w = await start(calls, undefined, mockHost(), { urls })
-  await w.request('trace.list')
+  await readList(w)
   // Unknown numbers, an item number on the wrong Orca, ids that look like flags, chats or links, no key.
   for (const key of [`${BOX}:999`, `${LOCAL_NAME}:41`, '41', '--focus', 'sess-release', 'orca://bot/bot-release-desk?botItem=41', '']) {
     const answer = await w.request('item.open', { key })
@@ -500,7 +501,7 @@ test('Open item refuses anything that is not an open item now, and opens nothing
 test('when macOS cannot open the link, the panel gets the reason', async () => {
   const calls: Call[] = []
   const w = await start(calls, undefined, mockHost(), { openFails: 'open failed: no application knows orca://' })
-  await w.request('trace.list')
+  await readList(w)
   assert.deepEqual(await w.request('item.open', { key: `${BOX}:41` }), {
     ok: false, key: `${BOX}:41`, error: 'open failed: no application knows orca://'
   })
@@ -514,7 +515,7 @@ test("Open chat opens Orca's link to the bot on the user's press, on whichever O
   const calls: Call[] = []
   const urls: string[] = []
   const w = await start(calls, undefined, mockHost(), { localItems: true, urls })
-  const { snapshot } = await w.request('trace.list')
+  const { snapshot } = await readList(w)
   const homes = snapshot!.botHomes
   assert.deepEqual(homes.find((b) => b.name === 'Release Desk'), { name: 'Release Desk', mac: BOX, id: 'bot-release-desk' })
   assert.deepEqual(homes.find((b) => b.name === 'Design Desk'), { name: 'Design Desk', mac: LOCAL_NAME, id: 'bot-design-desk' })
@@ -531,7 +532,7 @@ test("Open chat opens Orca's link to the bot on the user's press, on whichever O
 test('Open chat refuses anything that is not a bot Orca named, and opens nothing', async () => {
   const urls: string[] = []
   const w = await start([], undefined, mockHost(), { urls })
-  await w.request('trace.list')
+  await readList(w)
   // An unknown bot, a bot on the wrong Orca, an id, a flag, a link, You.
   for (const [server, bot] of [[BOX, 'Nobody'], [LOCAL_NAME, 'Release Desk'], ['', 'Release Desk'], [BOX, 'bot-release-desk'], [BOX, '--focus'], [BOX, 'orca://bot/bot-release-desk'], [BOX, '@you']]) {
     const answer = await w.request('bot.open', { server, bot })
@@ -546,7 +547,7 @@ test('Open chat refuses anything that is not a bot Orca named, and opens nothing
 
 test('when macOS cannot open the bot, the panel gets the reason', async () => {
   const w = await start([], undefined, mockHost(), { openFails: 'open failed: no application knows orca://' })
-  await w.request('trace.list')
+  await readList(w)
   assert.deepEqual(await w.request('bot.open', { server: BOX, bot: 'Release Desk' }), { ok: false, error: 'open failed: no application knows orca://' })
   assert.ok(w.logs.includes('could not open Release Desk: open failed: no application knows orca://'))
 })
@@ -590,7 +591,7 @@ function orcaData(mine: string | null): { root: string; host: ReturnType<typeof 
 
 test('every pass writes now.txt and now.json beside its own storage, for this user only, and runs no command for it', async () => {
   const plain: Call[] = []
-  await (await start(plain)).request('trace.list')
+  await readList(await start(plain))
   await worker?.deactivate()
   // The installed one and one loaded from a folder: each finds its own.
   for (const mine of ['emblema-ai.bot-trace', 'local.bot-trace']) {
@@ -598,7 +599,7 @@ test('every pass writes now.txt and now.json beside its own storage, for this us
     try {
       const calls: Call[] = []
       const w = await start(calls, undefined, host, { userData: root })
-      await w.request('trace.list')
+      await readList(w)
       assert.equal(calls.length, plain.length, 'no command more')
       const file = join(folder(mine), NOW_TEXT)
       assert.match(readFileSync(file, 'utf8'), /Made 2026-12-12 18:00 UTC[^]*NEEDS THE OWNER: 10 items, oldest first\n/)
@@ -628,7 +629,7 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
   try {
     let down: string[] = [SPARE.id]
     const w = await start([], (args) => down.includes(environmentOf(args) ?? ''), host, { userData: root, servers: [SERVER, SPARE] })
-    await w.request('trace.list')
+    await readList(w)
     await w.request('panel.seen', { visible: false })
     assert.ok(lines().some((l) => l.startsWith(`- ${SPARE.name}: NOT READ (`) && l.endsWith('What it has is missing below.')))
     assert.ok(lines().includes(`NEEDS THE OWNER: 10 items, oldest first. NOT COMPLETE: ${SPARE.name} not read`))
@@ -668,7 +669,7 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     let off = false
     const calls: Call[] = []
     const w = await start(calls, (a) => (off && environmentOf(a) === SERVER.id) || (a[1] === 'work' && down.includes(a[a.indexOf('--bot') + 1])), host, { userData: root })
-    const { snapshot } = await w.request('trace.list')
+    const { snapshot } = await readList(w)
     assert.equal(snapshot?.liveWorkers.length, 2)
     const notRead = 'TITLES NOT READ, so missing or old: Infra Keeper ("orca orchestration inbox failed: Could not reach Build Box")'
     assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
@@ -719,7 +720,7 @@ test('a Home chat that begins to work is live within a minute with the panel clo
     const calls: Call[] = []
     const atWork = new Map<string, number>()
     const w = await start(calls, undefined, host, { userData: root, atWork })
-    assert.deepEqual((await w.request('trace.list')).snapshot?.ownChats, [])
+    assert.deepEqual((await readList(w)).snapshot?.ownChats, [])
     assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
     // Closed: the next minute's read has it, and one that stopped is gone with the read after.
     await w.request('panel.seen', { visible: false })
@@ -746,7 +747,7 @@ test('a Home chat that begins to work is live within a minute with the panel clo
     clock = NOW + 130_000
     await main.runDuePass()
     assert.deepEqual(kinds(calls), { 'inbox 200': 2, 'worktree ps': 2 })
-    assert.deepEqual((await w.request('trace.list')).snapshot?.ownChats, [{ bot: 'Docs Bot', mac: BOX, title: 'Home', since: NOW + 125_000 }])
+    assert.deepEqual((await readList(w)).snapshot?.ownChats, [{ bot: 'Docs Bot', mac: BOX, title: 'Home', since: NOW + 125_000 }])
     // Docs Bot has a worker too: both count, and the JSON has the same numbers.
     assert.deepEqual(json().liveCount, { all: 3, workers: 2, chats: 1 })
     assert.deepEqual(json().live.find((b) => b.bot === 'Docs Bot'), { bot: 'Docs Bot', workers: 1, chats: 1 })
@@ -759,7 +760,7 @@ test('a worker whose storage is not in that folder writes nothing, says so once,
   const { root, host, folder } = orcaData(null)
   try {
     const w = await start([], undefined, host, { userData: root })
-    assert.equal((await w.request('trace.list')).error, null)
+    assert.equal((await readList(w)).error, null)
     clock = NOW + 60_000
     await main.runDuePass()
     for (const name of readdirSync(join(root, 'plugins-data'))) assert.ok(!existsSync(join(folder(name), NOW_TEXT)), name)
@@ -782,7 +783,7 @@ test('a worker counts within a minute of its start, with the panel closed, befor
   try {
     let ids: string[] = []
     const w = await start([], undefined, host, { userData: root, started: () => ids })
-    await w.request('trace.list')
+    await readList(w)
     await w.request('panel.seen', { visible: false })
     assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 0 started or opened again in the last 15 minutes, measured 18:00'), line())
     const at = async (minute: number) => {
@@ -814,7 +815,7 @@ test('a worker that was opened again a minute ago and a new one: now.txt, now.js
     const minute4 = new Date(NOW + 4 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
     const fake: Fake = { userData: root, started: () => ids, followUps: { ctx_again: 'ctx_first' }, startedAt: { ctx_again: minute4, ctx_new: minute4 } }
     const w = await start([], undefined, host, fake)
-    await w.request('trace.list')
+    await readList(w)
     await w.request('panel.seen', { visible: false })
     for (let minute = 1; minute <= 5; minute++) {
       if (minute === 5) ids = ['ctx_again', 'ctx_new']
@@ -826,7 +827,7 @@ test('a worker that was opened again a minute ago and a new one: now.txt, now.js
     assert.ok(line.includes(', 4 open workers, 2 started or opened again in the last 15 minutes, '), line)
     const box = JSON.parse(read('now.json')).roomForNewWorker.servers.find((s: { server: string }) => s.server === BOX)
     assert.deepEqual([box.word, box.why, box.openWorkers, box.startedLately], ['full', 'memory, 50% free; and workers that just started or were opened again', 4, 2])
-    const { snapshot } = await w.request('trace.list')
+    const { snapshot } = await readList(w)
     const tab = renderDevicesTab(snapshot!, clock, { folds: new Set(), details: true, picked: BOX })
     assert.ok(tab.includes('Working there now, 2 started or opened again in the last 15 minutes'), tab)
     // How long each is open, with its follow-ups, stays what it was.
@@ -848,7 +849,7 @@ test('how busy the processors of this computer are is kept with its readings, ov
   }
   const host = mockHost()
   let w = await start([], undefined, host, { cores })
-  const snap = async () => (await w.request('trace.list')).snapshot!
+  const snap = async () => (await readList(w)).snapshot!
   const line = async (server: string) => roomIn(nowText(nowOf(await snap())), server)
   const here = async () => (await snap()).hosts.find((h) => h.local)!.usage!.readings.map((r) => r.busy)
   const at = async (minute: number) => {
@@ -895,7 +896,7 @@ test('a server that stops answering is logged once, and once when it answers aga
       await main.runDuePass()
       return line()
     }
-    await w.request('trace.list')
+    await readList(w)
     await w.request('panel.seen', { visible: false })
     for (let minute = 1; minute <= 6; minute++) await at(minute)
     assert.ok(line().startsWith('room for 2 more; '), line())
@@ -921,7 +922,7 @@ test('a server that stops answering is logged once, and once when it answers aga
 test('a bot of a server that does not answer, with a worker elsewhere, adds nothing to the log', async () => {
   let off = false
   const w = await start([], (a) => off && environmentOf(a) === SERVER.id && `orca ${a[0]} ${a[1]} failed: Could not connect to the remote Orca runtime`, undefined, { workersHere: true })
-  const { snapshot } = await w.request('trace.list')
+  const { snapshot } = await readList(w)
   assert.deepEqual(snapshot!.liveWorkers.map((l) => [l.bot, l.mac]).sort(), [['Docs Bot', LOCAL_NAME], ['Infra Keeper', LOCAL_NAME]])
   await w.request('panel.seen', { visible: false })
   off = true
@@ -936,7 +937,7 @@ test('one command that fails on a server that answers is logged once, and again 
   let broken = true
   const w = await start([], (a) => broken && environmentOf(a) === SERVER.id && a[1] === 'run-list' && 'orca orchestration run-list failed: no such table')
   const logs = () => w.logs.filter((l) => l.startsWith(`${BOX}: `))
-  await w.request('trace.list')
+  await readList(w)
   await w.request('panel.seen', { visible: false })
   const until = async (from: number, to: number) => {
     for (let minute = from; minute <= to; minute++) {
@@ -958,7 +959,7 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   let load = 4
   const host = mockHost()
   const w = await start([], undefined, host, { load: () => load })
-  await w.request('trace.list')
+  await readList(w)
   await w.request('panel.seen', { visible: false })
   const pass = async (minute: number) => {
     clock = NOW + minute * 60_000
@@ -966,7 +967,7 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   }
   for (let minute = 1; minute <= 20; minute++) await pass(minute)
   const stored = JSON.parse(JSON.stringify(host.data().storage))
-  const usageOf = async (of: TestWorker) => (await of.request('trace.list')).snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
+  const usageOf = async (of: TestWorker) => (await readList(of)).snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
   const before = await usageOf(w)
   assert.equal(before.readings.length, 13)
   assert.deepEqual(before.readings.at(-1), { at: NOW + 20 * 60_000, load: 4, free: 0.5, workers: 2 })
@@ -984,7 +985,7 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   // Five hours on, only the last 5 are there: 150 readings, in a few KB.
   await again.request('panel.seen', { visible: false })
   for (let minute = 23; minute <= 400; minute++) await pass(minute)
-  const { snapshot } = await again.request('trace.list')
+  const { snapshot } = await readList(again)
   const last = snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
   assert.ok(last.readings.length >= 149 && last.readings.length <= 153, String(last.readings.length))
   assert.ok(last.readings.every((r) => r.at > NOW + 98 * 60_000))
@@ -996,10 +997,10 @@ test('the working time adds up with every read of the minute, panel open or clos
   const host = mockHost()
   const calls: Call[] = []
   const w = await start(calls, undefined, host, { atWork })
-  const first = (await w.request('trace.list')).snapshot!
+  const first = (await readList(w)).snapshot!
   assert.deepEqual([first.workTimes?.since, first.workTimes?.bots], [NOW, []], 'nothing from before the first start')
   const before = calls.length
-  const worked = async (of: TestWorker, bot: string) => (await of.request('trace.list')).snapshot!.workTimes!.bots.filter((b) => b.bot === bot).map((b) => [b.server, b.in['24h'].own / 60_000, b.in['24h'].workers / 60_000])
+  const worked = async (of: TestWorker, bot: string) => (await readList(of)).snapshot!.workTimes!.bots.filter((b) => b.bot === bot).map((b) => [b.server, b.in['24h'].own / 60_000, b.in['24h'].workers / 60_000])
   const pass = async (minute: number) => {
     clock = NOW + minute * 60_000
     await main.runDuePass()
@@ -1028,7 +1029,7 @@ test('the working time adds up with every read of the minute, panel open or clos
   await pass(71)
   await pass(72)
   assert.deepEqual(await worked(again, 'Docs Bot'), [[BOX, 0, 12]])
-  const { workTimes } = (await again.request('trace.list')).snapshot!
+  const { workTimes } = (await readList(again)).snapshot!
   assert.equal(workTimes?.since, NOW)
   assert.deepEqual(workTimes?.notRead.map((n) => [n.server, n.in['24h'] / 60_000]).sort(), [[BOX, 60], [LOCAL_NAME, 60]].sort())
 })
@@ -1045,7 +1046,7 @@ test('while the storage cannot be read nothing is counted, and that is logged on
     }
   })
   const w = await start([], undefined, host)
-  const times = async () => (await w.request('trace.list')).snapshot!.workTimes
+  const times = async () => (await readList(w)).snapshot!.workTimes
   assert.equal(await times(), null)
   await w.request('panel.seen', { visible: false })
   const pass = async (minute: number) => {
@@ -1066,7 +1067,7 @@ test('since when a worker is open is asked for once, also over a restart, and a 
   const host = mockHost()
   const fake: Fake = { followUps: { ctx_lim001: 'ctx_before', ctx_before: 'ctx_first' } }
   const w = await start(calls, undefined, host, fake)
-  const infra = async (of: TestWorker) => (await of.request('trace.list')).snapshot!.liveWorkers.find((l) => l.bot === 'Infra Keeper')!
+  const infra = async (of: TestWorker) => (await readList(of)).snapshot!.liveWorkers.find((l) => l.bot === 'Infra Keeper')!
   const began = await infra(w)
   assert.deepEqual([began.followUp, shown(calls)], [true, ['ctx_before', 'ctx_first', 'ctx_lim001', 'ctx_qst001']])
   const stored = JSON.parse(JSON.stringify(host.data().storage))
@@ -1082,7 +1083,7 @@ test('since when a worker is open is asked for once, also over a restart, and a 
 
 test('a worker that cannot be shown is no error of the read, and is logged once', async () => {
   const w = await start([], (args) => args[1] === 'worker-show')
-  const { snapshot } = await w.request('trace.list')
+  const { snapshot } = await readList(w)
   assert.deepEqual([snapshot?.liveWorkers.length, snapshot?.hosts.every((h) => h.ok)], [2, true])
   await w.request('panel.seen', { visible: false })
   for (let minute = 1; minute <= 25; minute++) {
@@ -1094,7 +1095,7 @@ test('a worker that cannot be shown is no error of the read, and is logged once'
 
 test('a computer that cannot be measured is no error of the read, and is logged once', async () => {
   const w = await start([], (args) => args[0] === 'diagnostics')
-  const { snapshot, error } = await w.request('trace.list')
+  const { snapshot, error } = await readList(w)
   assert.equal(error, null)
   assert.ok(snapshot!.hosts.every((h) => h.ok && h.reached && h.usage === null && /failed/.test(h.usageError ?? '')))
   clock = NOW + 60_000
@@ -1106,10 +1107,10 @@ test('the most workers of a server come from the settings with the next pass', a
   const host = mockHost({ settings: { mostWorkers: `${BOX}: 2` } })
   const w = await start([], undefined, host)
   const most = (s: Awaited<ReturnType<typeof list>>) => s.snapshot!.hosts.map((h) => [h.mac, h.mostWorkers])
-  const list = () => w.request('trace.list')
+  const list = () => readList(w)
   assert.deepEqual(most(await list()), [[LOCAL_NAME, null], [BOX, 2]])
   // This Orca goes by the name the panel shows.
   host.respond('settings.get', { settings: { mostWorkers: `${LOCAL_NAME}: 7` } })
   clock = NOW + 5_000
-  assert.deepEqual(most(await w.request('trace.refresh')), [[LOCAL_NAME, 7], [BOX, null]])
+  assert.deepEqual(most(await readList(w, 'trace.refresh')), [[LOCAL_NAME, 7], [BOX, null]])
 })
