@@ -8,6 +8,7 @@
 import './protocol'
 import { analysisData, analysisText, type AnalysisData } from './analyze'
 import { NO_ANALYSIS, PROMPTS, type AnalyzeState, type Picked } from './analyze-view'
+import { DEVICE_FOLDS } from './devices-view'
 import type { TraceDetail } from './model'
 import type { ListAnswer, MetricsStatus } from './protocol'
 import type { HomeChat, SendRequest, SendTargets } from './send'
@@ -48,6 +49,8 @@ let tabbedTo: string | null = null
 let drawing = false
 /** The cards folded open; forgotten when the panel closes. */
 const folds = new Set<string>()
+/** The device in the large card of the Devices tab, forgotten too. Null: the one that should take the next worker. */
+let device: string | null = null
 
 const style = document.createElement('style')
 style.textContent = PANEL_CSS
@@ -72,6 +75,14 @@ function focusedControl(): string | null {
   return data.length > 0 ? el.tagName.toLowerCase() + data.map((a) => `[${a.name}="${CSS.escape(a.value)}"]`).join('') : null
 }
 
+/** Where the focus goes when the small line of this device is gone: a new order has put it into the large card, or
+ * among those that are folded away. */
+function placeOf(device: string | undefined): HTMLElement | null {
+  if (device === undefined) return null
+  const name = root.querySelector<HTMLElement>('[data-spot]')
+  return name?.textContent === device ? name : root.querySelector<HTMLElement>(`[data-key="${DEVICE_FOLDS.rest}"]`)
+}
+
 /** The user is typing in the prompt: a redraw would take their cursor and their undo. */
 function typing(): boolean {
   const el = document.activeElement
@@ -93,13 +104,14 @@ function render(): void {
     }
   }
   const focused = focusedControl()
+  const line = focused ? (document.activeElement as HTMLElement).dataset.device : undefined
   const boxes = scrolled()
   drawing = true
   try {
     const { data } = metrics
     const f = filtersOf(ui)
     analysis = analyze.step === 'preview' && data ? analysisData(reportFor(data, f, TIME_ZONE), pickedOnly(data, f)) : null
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, metrics, analyze, analysis, timeZone: TIME_ZONE })
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, metrics, analyze, analysis, timeZone: TIME_ZONE })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -113,7 +125,7 @@ function render(): void {
     el.style.height = height
     el.scrollTop = top
   }
-  const again = focused ? root.querySelector<HTMLElement>(focused) : null
+  const again = focused ? (root.querySelector<HTMLElement>(focused) ?? placeOf(line)) : null
   again?.focus({ preventScroll: true })
   if (!again) tabbedTo = null
   drawing = false
@@ -415,21 +427,34 @@ function toggleFold(key: string): void {
   if (card && card.getBoundingClientRect().top < 0) card.scrollIntoView({ block: 'start' })
 }
 
-/** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
-/** Copies the command beside the button. Where the page may not write the clipboard, the command is selected,
- * so that it can be copied by hand. */
-async function copyBeside(button: HTMLElement): Promise<void> {
-  const code = button.parentElement?.querySelector('code')
-  if (!code) return
-  let done = true
-  try {
-    await navigator.clipboard.writeText(code.textContent ?? '')
-  } catch {
-    window.getSelection()?.selectAllChildren(code)
-    done = document.execCommand('copy')
-  }
-  button.textContent = done ? 'Copied' : 'Selected'
+/** Puts the device of a small line into the large card. The line is gone then, so the card has the focus and is
+ * read out. The one that should take the next worker is not kept by its name: another one may take its place. */
+function pickDevice(line: HTMLElement): void {
+  device = line.querySelector('.mini-next') ? null : (line.dataset.device ?? null)
+  render()
+  const name = root.querySelector<HTMLElement>('[data-spot]')
+  name?.focus({ preventScroll: true })
+  reveal(name?.closest('.spot'), 'nearest')
 }
+
+/** Copies the command for a bot. Where the page may not write the clipboard, the explanation opens with the
+ * command selected, so that it can be copied by hand. */
+async function copyCommand(text: string): Promise<void> {
+  let says = 'Copied'
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    folds.add(DEVICE_FOLDS.how)
+    render()
+    const code = root.querySelector('.dev-how code')
+    if (code) window.getSelection()?.selectAllChildren(code)
+    if (!document.execCommand('copy')) says = 'Selected below'
+  }
+  const status = root.querySelector('.dev-links [role="status"]')
+  if (status) status.textContent = says
+}
+
+/** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
 
 function jump(name: string): void {
   const find = () => root.querySelector(`[data-section="${CSS.escape(name)}"]`)
@@ -441,14 +466,14 @@ root.addEventListener('click', (event) => {
   const target = event.target as Element | null
   // A click beside the open menu shuts it.
   if (menuOpen() && !target?.closest('.analyze')) setAnalyze({ step: 'shut' })
-  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-pair],[data-show-bot],[data-trace],[data-bot]')
+  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-pair],[data-show-bot],[data-device],[data-trace],[data-bot]')
   if (!el || el.tagName === 'INPUT') return
   const data = (el as HTMLElement | SVGElement).dataset
   if (data.action === 'refresh') void (onMetrics() ? loadMetrics(true) : loadList(true))
   else if (data.action === 'open-item') void openItem(data)
   else if (data.action === 'open-chat') void openChat(data)
   else if (data.action === 'fold') toggleFold(data.key ?? '')
-  else if (data.action === 'copy') void copyBeside(el as HTMLElement)
+  else if (data.action === 'copy') void copyCommand(data.text ?? '')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
   else if (data.action === 'analyze-bot') void showAnalyzePreview({ kind: 'bot', server: data.server ?? '', bot: data.name ?? '' })
@@ -468,6 +493,7 @@ root.addEventListener('click', (event) => {
   else if (data.edge !== undefined) select('edge', data.edge)
   else if (data.pair !== undefined) showPair(data.pair)
   else if (data.showBot !== undefined) showBot(data.showBot)
+  else if (data.device !== undefined) pickDevice(el as HTMLElement)
   else if (data.trace !== undefined) openTrace(data.trace)
   else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: keptSelection() })
 })

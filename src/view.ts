@@ -127,6 +127,8 @@ export type ViewInput = {
   earlier?: number
   /** What each Open item and Open chat pressed did. */
   opens?: Readonly<Record<string, OpenState>>
+  /** The device picked in the Devices tab; null is the one that should take the next worker. */
+  device?: string | null
   /** The cards folded open, by `foldKey`. */
   folds?: ReadonlySet<string>
   /** What the Metrics tab shows, and whether the worker reads it anew. */
@@ -817,7 +819,7 @@ export function renderApp(input: ViewInput): string {
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
-    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, current, v.answer?.nowFile)
+    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, current.folds, v.device, v.answer?.nowFile)
     else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
     return `<div class="bt">${head}<main>${body}</main></div>`
   } finally {

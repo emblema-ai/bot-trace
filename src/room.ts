@@ -91,12 +91,14 @@ const round = (n: number) => Math.round(n * 100) / 100
 const mean = (values: readonly number[]) => values.reduce((sum, v) => sum + v, 0) / values.length
 
 const { start, limits } = LEARN
-/** The rule in words, from its own numbers: for the end of the tab, now.txt and the README. */
-export const RULE_WORDS =
+/** The rule in words, from its own numbers. The Devices tab shows numbers instead of the three words. */
+export const HOW_WORDS =
   `Room for so many more: what is free (the average of the last ${minutes(RULE.averageOver)}, less what workers take that started since) divided by what one worker takes. ` +
-  `It counts until the load reaches ${RULE.fastLoad}x the processor cores, and until ${RULE.slowLoad}x if slower is all right; both end when ${percent(RULE.leastMemory)} of the memory is left. ` +
-  `room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ` +
+  `It counts until the load reaches ${RULE.fastLoad}x the processor cores, and until ${RULE.slowLoad}x if slower is all right; both end when ${percent(RULE.leastMemory)} of the memory is left.`
+export const UNKNOWN_WORDS =
   `Not known: the device is not reachable, was last measured more than ${minutes(RULE.tooOld)} ago, has fewer than ${RULE.leastReadings} readings in those ${minutes(RULE.averageOver)}, or does not say its load.`
+/** All of it, for now.json. */
+export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${UNKNOWN_WORDS}`
 /** Where the size of one worker comes from. */
 export const LEARN_WORDS =
   `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: "about" compares times with few and with many workers; ` +
@@ -193,6 +195,18 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
   return { room: { ...facts, word, why, more, memoryFor, load, memory }, left: slower[0][1] }
 }
 
+/** How long until a server that answers has its first number, or null where that is not what it waits for. The
+ * first readings follow each other every minute, later ones every two. */
+export function firstNumberIn(room: Room, host: Snapshot['hosts'][number] | undefined, now: number): number | null {
+  if (room.word !== 'not known' || room.openWorkers === null || !host) return null
+  const last = host.usage?.readings.at(-1)
+  if (!last) return host.usageError ? null : RULE.leastReadings * MINUTE
+  const recent = readingsOf(host.usage, RULE.averageOver, now)
+  if (now - last.at > RULE.tooOld || recent.length >= RULE.leastReadings) return null
+  const every = recent.length > 1 ? Math.min(RULE.readEvery, last.at - recent[recent.length - 2].at) : MINUTE
+  return Math.max(MINUTE, last.at + (RULE.leastReadings - recent.length) * every - now)
+}
+
 /** As many whole workers; a hair below a whole number is one. */
 const whole = (n: number) => Math.max(0, Math.floor(n + 1e-9))
 const settingWords = (most: number) => `the setting, at most ${plural(most, 'worker')}`
@@ -243,8 +257,6 @@ export const seenWords = ({ seen }: Takes): string => (seen ? ` with ${seen.leas
 export const memoryWords = (m: NonNullable<Room['memory']>): string => `${gb(m.available)} of ${gb(m.total)} GB free`
 /** "2 started in the last 10 minutes" */
 export const startedWords = (n: number): string => `${n} started in the last ${minutes(RULE.newFor)}`
-/** "last 5 hours", "last 1h 20m": how long it is measured, up to the 5 hours that are kept. */
-export const usualFor = (since: number, now: number): string => `last ${now - since > RULE.keepFor - RULE.tooOld ? hours(RULE.keepFor) : span(now - since)}`
 /** A disk is sold in thousands. */
 export const diskWords = (d: Disk): string => `only ${percent(d.free / d.total)} free (${Math.round(d.free / 1e9)} of ${Math.round(d.total / 1e9)} GB)`
 

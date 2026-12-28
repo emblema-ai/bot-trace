@@ -81,7 +81,7 @@ A sidebar panel, **Bot Trace**, with four tabs:
   stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
   of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
   your own agent or to one of your bots.
-- **Devices**: which of your computers has room for a new worker, the one with the most room first. See
+- **Devices**: which of your computers should take the next worker, and how many more fit on each. See
   [The devices](#the-devices).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
@@ -166,19 +166,33 @@ What to keep in mind:
 
 ### The devices
 
-**New in 0.17.0.** The tab **Devices** says in its first line which device has the most room for a new
-worker, or that none has room now. Under it is a block for each device, in the same order as in the
-[text for a bot](#for-a-bot-right-now-as-text), with one of four words and the reason for it:
+**New in 0.17.0.** The tab **Devices** answers one question first: where does the next worker go? One large
+card names that device and says how many more workers fit there. Its colour says the same as its words:
 
-| Word | When |
-| --- | --- |
-| **room** | At least one more worker until the average load of the last 15 minutes reaches 1 time the processor cores. |
-| **busy** | None until there, but at least one until 2 times the cores: everything on the device gets slower. |
-| **full** | None at all. For all three words, 15% of the memory has to be left. |
-| **not known** | Not reachable, last measured more than 6 minutes ago, fewer than 5 readings in the last 15 minutes, or a device that does not say its load. |
+| The card says | Colour | When | In the [text for a bot](#for-a-bot-right-now-as-text) |
+| --- | --- | --- | --- |
+| **+4** fit at full speed | green | So many more until the average load of the last 15 minutes reaches 1 time the processor cores. | room |
+| **+2** fit, but slower | amber | None until there, but so many until 2 times the cores: everything on the device gets slower. | busy |
+| **0** full | red | None at all. For all three, 15% of the memory has to be left. | full |
+| **?** not known | grey | Not reachable, last measured more than 6 minutes ago, fewer than 5 readings in the last 15 minutes, or a device that does not say its load. | not known |
 
-Beside the word are two numbers, as "room for 2 more, up to 5 more if slower is all right", and what ends
-first: the processors, the memory, or the limit you set.
+The quiet curve at the lower edge of the card is the load of the last hours.
+
+**Other devices** have one small line each, in the same order as in the text for a bot: the one that can take
+the most first, and at the end those that are full, not known or not reachable. Click a line to see that device
+in the card. The one for the next worker then says **next worker** in the list, and a click on it brings it
+back. With more than seven devices, a button opens the rest and says how many of them are full or not reachable.
+
+**What is wrong shows without a click**, in the card and in the small line: the disk is nearly full, memory is
+the limit, or the device is not reachable, with the time of its last answer.
+
+**Details** in the card opens the rest: the load over the time it was measured, up to 5 hours, with what it
+usually is and what is high; the load of the last 15 minutes; the memory; what one worker takes; how many more
+fit if slower is fine; how many workers started in the last 15 minutes; and which bots work there. Click a bot
+to see it on the graph, with its work and **Open chat**. The filters of the other tabs do not count here.
+
+At the bottom, **How this is worked out** explains the numbers, and **Copy for a bot** copies the command
+that gives a bot the same as text.
 
 **There is no fixed number of workers for a device.** Each one is different, and so is what your workers do
 and what else runs there. So Bot Trace estimates it from what it measures on that device:
@@ -192,23 +206,18 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
 3. **How many more fit**: what is free, divided by what one worker takes, rounded down. The smaller one of
    processors and memory counts.
 
-How sure the first number is stands beside it:
+How sure the first number is stands beside it, in the details:
 
 | It says | What it means |
 | --- | --- |
 | **about** 1.8 cores, learned from 3 days | Times with few and with many workers could be compared: one number at least 1.5 times the other, each for an hour or more. |
 | **at most** 1.8 cores, learned from 3 days | There was nothing to compare, for example as the number of workers never changed. This is everything in use divided by the workers, so on a device with much other work it is too high, and the room too small. |
-| 2 cores and 8 GB, **start value, still learning** | Workers were open there for less than 2 hours in all so far. On a small device it is less: at most half of the cores and a quarter of the memory. |
+| 2 cores and 8 GB, **still learning** | Workers were open there for less than 2 hours in all so far. On a small device it is less: at most half of the cores and a quarter of the memory. |
 
 What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one worker.
 
-The middle and the high value of the last 5 hours, and the line of them with the open workers under it, are
-there to look at. They decide nothing. The middle one is the median; nine of ten readings are not above the
-high one.
-
-A block also has the open workers, how many of them started in the last 15 minutes and which bots they
-are of, and the bots that live there. Click a bot to see it on the graph, with its work and **Open
-chat**. The filters of the other tabs do not count here.
+The curve in the details, and the two numbers above it, are there to look at. They decide nothing. "Usually" is
+the median; nine of ten readings are not above "high".
 
 What to keep in mind:
 
@@ -221,12 +230,13 @@ What to keep in mind:
   with a number there gets no more room than that, whatever the estimate says.
 - **Bot Trace only shows it.** It starts, stops and moves no worker, and your own rules about what may
   run where come first.
-- **A device that is not reachable** keeps its block, with since when, and is never called "room". What one
-  worker takes there is not shown until it answers again. The plugin's log says once that it stopped answering,
-  and once that it answers again.
+- **A device that is not reachable** keeps its line, at the end, and never gets a number. What one worker takes
+  there is not shown until it answers again. The plugin's log says once that it stopped answering, and once that
+  it answers again.
 - **After an install or an update from an older version** it takes about 4 minutes until there are enough
-  readings. A restart keeps them, and what was learned. With less than 5 hours of them, the block says how long it is.
-- **Windows** does not say what its load is, so a server on Windows is "not known". Its block still says how
+  readings. Until then the card says that it is still measuring, and about when the first number comes. A restart
+  keeps the readings, and what was learned.
+- **Windows** does not say what its load is, so a server on Windows is "not known". Its card still says how
   many more its memory has room for.
 - **The disk** shows only for the computer that runs Bot Trace, and only when less than 10% of it is
   free: Orca has no command that tells it of another server. It decides nothing.
@@ -415,14 +425,14 @@ Orca takes the name its servers' mail gives it, or "This Orca".
 ## For a bot: right now as text
 
 **New in 0.17.0: which server has room for a new worker.** The text has a block for it near the top, so
-that a bot can look before it starts one, with the same words, numbers and order as the tab
+that a bot can look before it starts one, with the same numbers in the same order as the tab
 [Devices](#the-devices). These are data to decide with: Bot Trace does not say what to choose. In `now.json`, `roomForNewWorker` and `openWorkers` in `servers` are new, and
 everything it had is still there. The last 5 hours, which decide nothing, are only in `now.json`, as
 `usual`. There is nothing to set up, and the update asks for no new permission.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
-what the panel shows now to a file, and the bot reads it with one command. The tab Devices has it too, with
-a button to copy it:
+what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
+bot** copies it:
 
 ```sh
 date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"
@@ -628,7 +638,7 @@ The listing images in `media/` show the demo in `test/demo.ts`: the same made-up
 nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that
 has room. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
 the cover leaves out the lists below the graph. `live.png` has the list of what is live beside the
-graph, and `devices.png` the tab Devices in two columns. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
+graph, and `devices.png` the tab Devices twice: as it opens, with its details, and after a click on another device. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
 and the rest over 7 days. The picture of the Metrics tab shows the numbers and bots of
 `test/demo-metrics.ts`.
 

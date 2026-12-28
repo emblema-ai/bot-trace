@@ -1,10 +1,12 @@
-// The tab "Devices": what each block says, in the order of the text for a bot, and what a click does.
+// The tab "Devices": which device is in the card and what it says, the small lines in the order of the text
+// for a bot, the details, and what a click does.
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage } from '../test/crowd'
 import { DEMO_NOW, demoList, demoViews } from '../test/demo'
-import { nowCommand } from './devices-view'
+import { DEVICES_CSS, DEVICE_FOLDS, nowCommand } from './devices-view'
 import { nowOf } from './now'
+import { RULE } from './room'
 import { ALL, type Snapshot } from './snapshot'
 import { DEFAULT_UI, TABS, normalizeUi, renderApp, showingBot, type UiState, type ViewInput } from './view'
 
@@ -14,9 +16,13 @@ const show = (snap: Snapshot, ui: Partial<UiState> = {}, more: Partial<ViewInput
   renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, tab: 'devices', ...ui }, now: NOW, width: 580, ...more })
 /** What stands on the page, without its marks. */
 const words = (html: string) => html.replace(/<title>.*?<\/title>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
-const cards = (html: string) => html.split('<li class="card device">').slice(1).map((c) => c.split('</li>')[0])
-const names = (html: string) => cards(html).map((c) => /<h2>(.*?)<\/h2>/.exec(c)![1])
-const topLine = (html: string) => words(/<p class="most-room">.*?<\/p>/.exec(html)![0])
+const has = (html: string, ...parts: string[]) => parts.forEach((part) => assert.ok(html.includes(part), `${part} in: ${html}`))
+const between = (html: string, from: string, to: string) => (html.includes(from) ? html.slice(html.indexOf(from)).split(to)[0] : '')
+const card = (html: string) => words(between(html, '<section class="spot tone', '</section>'))
+const details = (html: string) => between(html, '<section class="spot-details"', '</section>')
+const lines = (html: string) => between(html, '<ul class="minis">', '</ul>').split('<li>').slice(1).map(words)
+const names = (html: string) => [...html.matchAll(/data-spot [^>]*>(.*?)<\/h2>|data-device="(.*?)"/g)].map((m) => m[1] ?? m[2])
+const open = (...which: (keyof typeof DEVICE_FOLDS)[]) => ({ folds: new Set(which.map((w) => DEVICE_FOLDS[w])) })
 
 const LONG = 'A Very Long Name For A Small Server In The Garage'
 /** Five devices of every kind. */
@@ -38,6 +44,22 @@ function five(): Snapshot {
   }
 }
 
+type Host = Snapshot['hosts'][number]
+/** Only these devices, and no worker unless `more` says so. */
+const only = (hosts: Host[], more: Partial<Snapshot> = {}): Snapshot => ({ ...five(), macs: hosts.map((h) => h.mac), hosts, liveWorkers: [], liveUnknown: [], notReached: [], ...more })
+const free = (mac: string, more: Partial<Host> = {}) => readOrca(mac, { usage: usage(steady(2, 100), 0.8), ...more })
+const busy = (mac: string, more: Partial<Host> = {}) => readOrca(mac, { usage: usage(steady(14, 100), 0.8), ...more })
+const full = (mac: string, more: Partial<Host> = {}) => readOrca(mac, { usage: usage(steady(24, 100), 0.8), ...more })
+const away = (mac: string, minutes: number, more: Partial<Host> = {}) => {
+  const at = NOW - minutes * MINUTE
+  return readOrca(mac, { ok: false, reached: false, errors: ['Could not connect'], usage: usage(steady(1, 100), 0.9, at, 0, learned(72, 1, 2, undefined, at)), readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, ...more })
+}
+/** A device whose first readings came each minute, the last one just now. */
+const young = (mac: string, readings: number, every = MINUTE) => {
+  const u = usage(steady(4, 2 * readings))
+  return readOrca(mac, { usage: { ...u, readings: u.readings.map((r, i) => ({ ...r, at: NOW - (readings - 1 - i) * every })) } })
+}
+
 test('the tab is the fourth, its name stands in one place, and the panel opens it again', () => {
   assert.deepEqual(Object.values(TABS), ['Graph', 'Who has the ball', 'Metrics', 'Devices'])
   const html = show(five())
@@ -47,50 +69,161 @@ test('the tab is the fourth, its name stands in one place, and the panel opens i
   assert.equal(normalizeUi({ tab: 'toString' }).tab, 'graph')
 })
 
-test('the devices stand in the order of the text for a bot, and the first line answers at once', () => {
+test('the card has the device that should take the next worker, and the lines the others, in the order of the text for a bot', () => {
   const demo = demoList().snapshot!
   const html = show(demo, demoViews().devices, { now: DEMO_NOW })
   assert.deepEqual(names(html), nowOf(demo).roomForNewWorker.servers.map((s) => s.server))
-  assert.equal(topLine(html), 'Most room: Spare Box room for 8 more, up to 14 more if slower is all right')
-  assert.deepEqual(cards(html).map((c) => words(/<p class="dev-word">.*?<\/p>/.exec(c)![0])), ['room room for 8 more, up to 14 more if slower is all right limit: processors, then memory', 'busy no room at full speed, up to 2 more if slower is all right processors, load 1.5x its cores', 'full memory, 19% free'])
+  assert.equal(card(html), 'Start the next worker on Spare Box No workers there now +8 fit at full speed Details')
+  assert.deepEqual(lines(html), ['Laptop +2 if slower', 'Build Box memory is the limit full'])
   const many = show(five())
   assert.deepEqual(names(many), ['Build Box', 'Laptop', LONG, 'Spare Box', 'Attic Box'])
-  assert.equal(topLine(many), 'No device has room now Build Box can take up to 2 more if slower is all right · 3 of 5 devices not known')
+  assert.deepEqual(lines(many), ['Laptop memory is the limit disk nearly full full', `${LONG} cannot be measured not known`, 'Spare Box still measuring not known', 'Attic Box not reachable, last answer 22m ago not known'])
 })
 
-test('a block: what one worker takes, load and memory of 15 minutes, the last 5 hours, its workers by bot, and no number of this moment', () => {
-  const [, card] = cards(show(five()))
-  const text = words(card)
-  for (const part of ['Laptop just measured', 'full processors, load 2.1x its cores; memory, 10% free', 'One worker 2 cores and 8 GB start value, still learning', '2.1x its 10 cores average of 15 minutes', '6.4 of 64 GB free', 'Disk only 4% free (41 of 994 GB)', 'Usually, last 4h 28m', 'Load, by its cores 0.6x 2.1x', 'Memory in use 90% 90%', '8 open workers, 6 started in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1']) assert.ok(text.includes(part), `${part} in: ${text}`)
-  // Both marks are on the picture, whatever the load.
-  assert.deepEqual([...card.matchAll(/class="tick" style="top:([\d.]+)%">([12]x)</g)].map((m) => m[2]), ['1x', '2x'])
-  // A limit that somebody set is named, and how sure the estimate is.
-  const [build] = cards(show(five()))
-  assert.ok(words(build).includes('1 open worker of at most 30, 0 started'))
-  const known = { ...five(), macs: ['Laptop'], hosts: [readOrca('Laptop', { usage: usage(steady(4, 40), 0.5, NOW, 8, learned(90, 1.8, 3, [2, 4, 8])) })] }
-  assert.ok(words(show(known)).includes('One worker about 1.8 cores and 3 GB learned from 4 days with 2 to 8 workers Load'))
+test('the line above the name says why this one is in the card, and claims nothing of a device nobody can tell of', () => {
+  const lead = (...hosts: Host[]) => words(/<p class="spot-lead">.*?<\/p>/.exec(show(only(hosts)))![0])
+  assert.equal(lead(busy('Laptop'), free('Spare Box')), 'Start the next worker on')
+  assert.equal(lead(busy('Laptop'), full('Spare Box')), 'No device is free. If slower is fine:')
+  assert.equal(lead(busy('Laptop'), away('Spare Box', 9)), 'No device is known to be free. If slower is fine:')
+  assert.equal(lead(full('Laptop'), full('Spare Box')), 'No device has room now. Closest to it:')
+  assert.equal(lead(full('Laptop'), away('Spare Box', 9)), 'No device is known to have room. Closest to it:')
+  assert.equal(lead(full('Laptop')), 'No room for another worker on')
+  assert.equal(lead(away('Laptop', 9), away('Spare Box', 9)), 'No device is known to have room')
+  assert.match(card(show(only([full('Laptop')]))), /Laptop No workers there now 0 full Details$/)
+  // One more is one worker, and two digits are as good as one.
+  assert.match(card(show(only([readOrca('Laptop', { usage: usage(steady(7, 100), 0.8) })]))), /\+1 fits at full speed/)
+  assert.match(card(show(only([free('Laptop', { usage: usage(steady(0.1, 100), 0.9, NOW, 0, learned(100, 0.5, 1)) })]))), /\+19 fit at full speed/)
+})
+
+test('while nothing is known yet, the card says that it is still measuring and about when the first number comes', () => {
+  assert.equal(card(show(only([young('Laptop', 2)]))), 'Still measuring Laptop No workers there now First number in about 3 minutes ? not known Details')
+  assert.ok(card(show(only([young('Laptop', 4)]))).includes('in about 1 minute ?'))
+  // After a sleep they come every 2 minutes.
+  assert.ok(card(show(only([young('Laptop', 3, 2 * MINUTE)]))).includes('in about 4 minutes ?'))
+  assert.ok(card(show(only([readOrca('Laptop', { usage: null })]))).includes('in about 5 minutes ?'))
+  // It is in the card also where another one, that nobody can tell of, comes before it by its name.
+  const html = show(only([readOrca('Attic Box', { usage: null, usageError: 'unknown command' }), young('Laptop', 2)]))
+  assert.deepEqual(names(html), ['Laptop', 'Attic Box'])
+  assert.ok(!words(html).includes('No device is free'))
+  // Of two, the one whose number comes first.
+  assert.deepEqual(names(show(only([young('Laptop', 1), young('Spare Box', 3)]))), ['Spare Box', 'Laptop'])
+  // One that is only looked at says all of it in one line, and it takes nobody's place who is known.
+  const beside = only([busy('Laptop'), young('Attic Box', 2)])
+  assert.ok(card(show(beside)).includes('Laptop'))
+  assert.equal(card(show(beside, {}, { device: 'Attic Box' })), 'You are looking at Attic Box No workers there now Still measuring, first number in about 3 minutes ? not known Details')
+})
+
+test('what is wrong is seen without a click, in the card and in the small line', () => {
+  const disk = { free: 41e9, total: 994e9 }
+  const wrong: [Host, string, string][] = [
+    [free('Laptop', { disk }), 'Disk nearly full, only 4% free (41 of 994 GB)', 'disk nearly full'],
+    [free('Laptop', { usage: usage(steady(2, 100), 0.18) }), 'Memory is the limit', 'memory is the limit'],
+    [away('Laptop', 22), 'Not reachable, last answer 22m ago', 'not reachable, last answer 22m ago'],
+    [readOrca('Laptop', { reached: false, usage: null, readAt: { mail: null, items: null, workers: null, sessions: null, chats: null } }), 'Not reachable, no answer yet', 'not reachable, no answer yet'],
+    [readOrca('Laptop', { usage: usage(steady(2, 100), 0.8, NOW - 22 * MINUTE) }), 'Last measured 22m ago', 'last measured 22m ago'],
+    [readOrca('Laptop', { usage: null, usageError: 'unknown command' }), 'Cannot be measured', 'cannot be measured']
+  ]
+  for (const [host, inCard, inLine] of wrong) {
+    const picked = show(only([host, free('Spare Box')]), {}, { device: 'Laptop' })
+    has(card(picked), inCard)
+    const [line] = lines(show(only([host, free('Spare Box', { usage: usage(steady(1, 100), 0.9) })])))
+    has(line, inLine)
+    assert.match(between(picked, 'class="spot-note"', '</p>'), /class="icon warn"/)
+  }
+  // Where memory ends the number that is shown, and not a later one.
+  const later = free('Laptop', { usage: usage(steady(2, 100), 0.8) })
+  assert.equal(nowOf(only([later])).roomForNewWorker.servers[0].more!.slowerLimit, 'memory')
+  assert.ok(!card(show(only([later]))).includes('Memory is the limit'))
+  // Nothing wrong, nothing said: also not that it was measured just now.
+  assert.ok(!show(only([free('Laptop'), busy('Spare Box')])).includes('class="icon warn"'))
+  assert.ok(!/measured (now|\d)|just measured/.test(words(show(five(), {}, open('details')))))
+})
+
+test('a click on a small line puts that device into the card; the one for the next worker stays marked', () => {
+  const snap = only([busy('Laptop'), free('Spare Box'), full('Build Box')])
+  const html = show(snap, {}, { device: 'Build Box' })
+  assert.equal(card(html), 'You are looking at Build Box No workers there now 0 full Details')
+  assert.deepEqual(lines(html), ['Spare Box next worker +4 at full speed', 'Laptop +3 if slower'])
+  assert.ok(!show(snap).includes('next worker<'), 'the card says it itself')
+  // One that is gone, or that is the first anyway, leaves the first one there.
+  for (const device of ['Attic Box', 'Spare Box', null]) assert.ok(card(show(snap, {}, { device })).startsWith('Start the next worker on Spare Box'))
+  // Where none has room, none is marked.
+  assert.ok(!show(only([full('Laptop'), full('Spare Box')]), {}, { device: 'Spare Box' }).includes('next worker<'))
+})
+
+test('one device has no list beside it, and of ten the first six lines show, with the rest named by what they are', () => {
+  assert.ok(!words(show(only([free('Laptop')]))).includes('Other devices'))
+  const ten = only([away('Old Box', 60), readOrca('New Box', { usage: null, usageError: 'unknown command' }), ...['A', 'B', 'C'].map((n) => full(`Full ${n}`)), ...['A', 'B', 'C', 'D'].map((n) => busy(`Busy ${n}`)), free('Spare Box')])
+  const html = show(ten)
+  assert.deepEqual(names(html), ['Spare Box', 'Busy A', 'Busy B', 'Busy C', 'Busy D', 'Full A', 'Full B'])
+  assert.ok(words(html).includes('3 more: 1 full, 1 not known, 1 not reachable'))
+  const all = show(ten, {}, open('rest'))
+  assert.deepEqual(names(all).slice(7), ['Full C', 'New Box', 'Old Box'])
+  assert.ok(words(all).includes('Show less'))
+  assert.deepEqual(names(all), nowOf(ten).roomForNewWorker.servers.map((s) => s.server))
+  // Seven devices fit.
+  assert.ok(!words(show({ ...ten, macs: ten.macs.slice(3), hosts: ten.hosts.slice(3) })).includes(' more:'))
+  const low = only([free('Spare Box'), ...['A', 'B', 'C', 'D', 'E', 'F', 'G'].map((n) => busy(`Busy ${n}`, n === 'G' ? { disk: { free: 1e9, total: 100e9 } } : {}))])
+  assert.ok(words(show(low)).includes('1 more: 1 with room if slower, 1 with a nearly full disk'))
+})
+
+test('the details are closed at first; open, they have the rest of the numbers and who works there, each once', () => {
+  assert.equal(details(show(five())), '')
+  const html = show(five(), {}, { device: 'Laptop', ...open('details') })
+  assert.equal(
+    words(details(html)),
+    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 15 minutes 2.1x its 10 cores Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
+  )
+  assert.ok(card(html).includes('8 workers there now'))
+  // A limit that somebody set stands with the workers, and how sure the estimate is with it.
+  const known = only([readOrca('Laptop', { usage: usage(steady(4, 40), 0.5, NOW, 8, learned(90, 1.8, 3, [2, 4, 8])), mostWorkers: 30 })])
+  has(card(show(known)), '0 of at most 30 workers there now')
+  has(words(details(show(known, {}, open('details')))), 'One worker takes about 1.8 cores and 3 GB learned from 4 days If slower is fine up to 7 more')
+  assert.ok(!details(show(known, {}, open('details'))).includes('Working there'), 'the card says that there are none')
   // A peak in the newest reading shows in the average only.
-  const peak = { ...five(), hosts: [readOrca('Laptop', { usage: usage([...steady(4, 40), 77]) })], macs: ['Laptop'], liveWorkers: [], liveUnknown: [] }
-  assert.ok(!words(show(peak)).includes('7.7x'))
+  assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 77]) })]), {}, open('details'))).includes('7.7x'))
+  // The bots that live there, the graph has.
+  const homes = only([free('Laptop')], { botHomes: [{ name: 'Docs Bot', mac: 'Laptop', id: null }] })
+  assert.ok(!show(homes, {}, open('details')).includes('Docs Bot'))
 })
 
-test('a device that cannot be read has its block, with since when, what ran there and why', () => {
-  const attic = cards(show(five())).at(-1)!
-  const text = words(attic)
-  assert.ok(text.startsWith('Attic Box measured 22m ago not known not reachable, last reached 22m ago Could not reach &lt;Attic&gt; Box'), text)
-  assert.ok(text.includes('3 workers ran there when last reached Docs Bot 2 bot not known 1'))
-  assert.ok(!text.includes('more'))
-  const never = { ...five(), macs: ['Attic Box'], hosts: [readOrca('Attic Box', { reached: false, usage: null, readAt: { mail: null, items: null, workers: null, sessions: null, chats: null } })], liveWorkers: [], liveUnknown: [], notReached: [] }
-  assert.ok(words(cards(show(never))[0]).startsWith('Attic Box not known not reachable, since when is not known'))
-  assert.equal(topLine(show(never)), 'No device has room now 1 of 1 device not known')
-})
-
-test('while nothing was measured nothing is drawn: the line has a hole', () => {
+test('the curve covers the time that was measured, up to 5 hours, and has a hole where nothing was', () => {
+  const plot = (u: Host['usage']) => {
+    const html = details(show(only([readOrca('Laptop', { usage: u })]), {}, open('details')))
+    return { line: /<path class="load" d="(.*?)"/.exec(html)![1], ends: words(between(html, '<div class="plot-ends">', '</div>')), ticks: [...html.matchAll(/class="tick" style="top:([\d.]+)%">([12]x)</g)].map((m) => Number(m[1])) }
+  }
+  const short = plot(usage(steady(4, 24)))
+  assert.match(short.line, /^M0\.0 .*L300\.0 [\d.]+$/)
+  assert.equal(short.ends, '22m ago now')
+  const long = plot(usage(steady(4, 9 * 60)))
+  assert.match(long.line, /^M0\.0 .*L300\.0 [\d.]+$/)
+  assert.equal(long.ends, `${RULE.keepFor / (60 * MINUTE) - 1}h 58m ago now`)
+  // Both marks are on the picture, whatever the load.
+  for (const load of [0, 9, 90]) for (const top of plot(usage(steady(load, 60))).ticks) assert.ok(top > 0 && top < 100, String(top))
   const [a, b] = [usage(steady(4, 20), 0.5, NOW - 60 * MINUTE), usage(steady(4, 20))]
-  const snap = { ...five(), macs: ['Laptop'], hosts: [readOrca('Laptop', { usage: { ...a, readings: [...a.readings, ...b.readings] } })] }
-  const line = /<path class="load" d="(.*?)"/.exec(show(snap))![1]
-  assert.equal(line.split('M').length - 1, 2)
-  assert.ok(!/NaN|Infinity/.test(show(five())))
+  assert.equal(plot({ ...a, readings: [...a.readings, ...b.readings] }).line.split('M').length - 1, 2)
+  // The area in the card is the same curve, without numbers and not read out.
+  const area = between(show(only([free('Laptop')])), '<svg class="spot-area"', '</svg>')
+  assert.ok(area.includes('aria-hidden="true"') && !/<text|NaN|Infinity/.test(area))
+  assert.ok(!show(only([young('Laptop', 2)])).includes('spot-area'), 'two readings are no curve')
+})
+
+test('a server that stopped answering shows since when and what ran there, and no estimate that looks fresh', () => {
+  const snap = only([away('Cellar Box', 4), busy('Laptop')], { notReached: [{ mac: 'Cellar Box', bot: 'Docs Bot', workers: 2 }, { mac: 'Cellar Box', bot: null, workers: 1 }] })
+  assert.deepEqual(names(show(snap)), ['Laptop', 'Cellar Box'], 'the one that is only busy comes first')
+  const html = show(snap, {}, { device: 'Cellar Box', ...open('details') })
+  assert.equal(card(html), 'You are looking at Cellar Box Not reachable, last answer 4m ago ? not known Details')
+  const text = words(details(html))
+  has(text, 'Worked there at the last answer Docs Bot 2 bot not known 1 Could not connect')
+  for (const part of ['One worker', 'its 10 cores', 'GB', 'learn']) assert.ok(!text.includes(part), part)
+  has(words(details(show(only([away('Cellar Box', 22)]), {}, open('details')))), '2h ago 22m ago')
+})
+
+test('a device without load numbers shows its memory and what it has room for', () => {
+  const { readings, ...rest } = usage(steady(0, 100), 0.6, NOW, 0, learned(90, 1, 3))
+  const html = show(only([readOrca('Attic Box', { usage: { ...rest, readings: readings.map((r) => ({ ...r, load: null })) } })]), {}, open('details'))
+  has(card(html), 'Attic Box No workers there now It does not say its load; its memory has room for 9 more ? not known')
+  assert.equal(words(details(html)), 'Memory 38 of 64 GB free One worker takes about 3 GB learned from 4 days')
 })
 
 test('nothing to filter: the tab has no filter, no counts and no list of what was not read', () => {
@@ -105,35 +238,28 @@ test('nothing to filter: the tab has no filter, no counts and no list of what wa
 
 test('a click on a bot shows it on the graph, where its chat is, also when a filter would hide it', () => {
   const snap = { ...five(), links: [], botHomes: [{ name: 'Docs Bot', mac: 'Build Box', id: 'bot-1' }, { name: 'Voice Builder', mac: 'Laptop', id: 'bot-2' }] }
-  assert.ok(show(snap).includes('data-show-bot="Docs Bot" data-on="Laptop"'))
+  assert.ok(show(snap, {}, { device: 'Laptop', ...open('details') }).includes('data-show-bot="Docs Bot" data-on="Laptop"'))
   const ui: UiState = { ...DEFAULT_UI, tab: 'devices', mac: 'Build Box' }
   const kept = showingBot(snap, ui, 'Docs Bot', NOW)
   assert.deepEqual([kept.tab, kept.mac, kept.selection], ['graph', 'Build Box', { kind: 'node', id: 'Docs Bot' }])
   const freed = showingBot(snap, ui, 'Voice Builder', NOW)
   assert.deepEqual([freed.tab, freed.mac, freed.bot, freed.selection], ['graph', ALL, ALL, { kind: 'node', id: 'Voice Builder' }])
-  const html = show(snap, freed)
-  assert.match(html, /<div class="pick-head"><h2>Voice Builder<\/h2>.*?data-action="open-chat"/)
+  assert.match(show(snap, freed), /<div class="pick-head"><h2>Voice Builder<\/h2>.*?data-action="open-chat"/)
 })
 
-test('many bots of a device are folded away until asked for', () => {
-  const snap: Snapshot = { ...five(), macs: ['Build Box'], hosts: [readOrca('Build Box')], botHomes: Array.from({ length: 12 }, (_, i) => ({ name: `Bot ${String(i + 1).padStart(2, '0')}`, mac: 'Build Box', id: null })) }
-  const count = (html: string) => [...html.matchAll(/data-show-bot="Bot \d+"/g)].length
-  assert.equal(count(show(snap)), 8)
-  assert.ok(show(snap).includes('4 more'))
-  assert.equal(count(show(snap, {}, { folds: new Set(['lives Build Box']) })), 12)
-})
-
-test('every name is escaped, and the rule stands at the end', () => {
+test('every name is escaped', () => {
   const evil = '<img src=x onerror=1>"'
-  const snap: Snapshot = { ...five(), macs: [evil], hosts: [readOrca(evil, { errors: [evil], usageError: evil, usage: null })], botHomes: [{ name: evil, mac: evil, id: null }], liveWorkers: [liveRow(evil, evil)], liveUnknown: [], notReached: [] }
-  const html = show(snap)
-  assert.ok(!html.includes('<img'))
-  assert.ok(html.includes('&lt;img src=x onerror=1&gt;&quot;'))
-  assert.match(words(html), /What the words mean\. Room for so many more: [^]* What one worker takes is learned [^]* they decide nothing\. The plugin(&#39;|')s settings can set the most workers of a device\.$/)
+  const snap = only([readOrca(evil, { errors: [evil], usageError: evil, usage: null }), readOrca(`${evil}2`, { reached: false, errors: [evil] })], { liveWorkers: [liveRow(evil, evil)] })
+  for (const device of [evil, `${evil}2`]) {
+    const html = show(snap, {}, { device, ...open('details', 'how') })
+    assert.ok(!html.includes('<img'))
+    assert.ok(html.includes('&lt;img src=x onerror=1&gt;&quot;'))
+  }
 })
 
-test('one line for people with bots: the command that reads the same as text, wherever this Orca keeps it', () => {
-  const command = (more: Partial<ViewInput> = {}) => /<code>(.*?)<\/code>/.exec(show(five(), {}, more))![1].replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+test('two small links: how it is worked out, closed at first, and the command that reads the same as text', () => {
+  const plain = (text: string) => text.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+  const command = (more: Partial<ViewInput> = {}) => plain(/data-action="copy" data-text="(.*?)"/.exec(show(five(), {}, more))![1])
   // Until the worker says where the file is, as the README has it.
   const readme = readFileSync(decodeURIComponent(new URL('../README.md', import.meta.url).pathname), 'utf8')
   assert.ok(readme.includes(`\n${command()}\n`), command())
@@ -141,28 +267,44 @@ test('one line for people with bots: the command that reads the same as text, wh
   const at = (nowFile: string) => command({ answer: { snapshot: five(), refreshing: false, error: null, nowFile } })
   assert.equal(at('/home/sam/.config/orca/plugins-data/local.bot-trace/now.txt'), "date -u; cat '/home/sam/.config/orca/plugins-data/local.bot-trace/now.txt'")
   assert.equal(at("/data/Sam's/now.txt"), "date -u; cat '/data/Sam'\\''s/now.txt'")
-  const html = show(five())
-  assert.ok(words(html).includes('For a bot on Laptop: the same numbers as text, to decide with.'))
-  assert.ok(html.includes('data-action="copy"'))
-  assert.ok(words(show({ ...five(), hosts: [] })).includes('For a bot on this computer:'))
+  assert.ok(words(show(five())).endsWith('How this is worked out Copy for a bot'))
+  const html = show(five(), {}, open('how'))
+  assert.equal(plain(/<code>(.*?)<\/code>/.exec(html)![1]), nowCommand())
+  assert.match(plain(words(html)), /Room for so many more: [^]* Not known: [^]* What one worker takes is learned [^]* it decides nothing\. The plugin's settings can set the most workers of a device\. For a bot on Laptop: the same numbers as text, to decide with\. date -u/)
+  assert.ok(words(show({ ...five(), hosts: [] }, {}, open('how'))).includes('For a bot on this computer:'))
 })
 
-test('a device without load numbers shows its memory and what it has room for', () => {
-  const { readings, ...rest } = usage(steady(0, 100), 0.6, NOW, 0, learned(90, 1, 3))
-  const [card] = cards(show({ ...five(), macs: ['Attic Box'], hosts: [readOrca('Attic Box', { usage: { ...rest, readings: readings.map((r) => ({ ...r, load: null })) } })], liveWorkers: [], liveUnknown: [], notReached: [] }))
-  const text = words(card)
-  assert.ok(text.includes('not known it does not say what its load is its memory has room for 9 more One worker about 3 GB learned from 4 days with 0 to 3 workers Memory 38 of 64 GB free'), text)
-  assert.ok(!card.includes('class="hours"'), 'nothing to draw')
+test('keyboard and screen reader: real buttons that say what is open, and each is found again after a refresh', () => {
+  const html = show(five(), {}, { device: 'Laptop', ...open('details', 'rest', 'how') })
+  const ids = [...html.matchAll(/ id="(.*?)"/g)].map((m) => m[1])
+  assert.equal(new Set(ids).size, ids.length)
+  for (const [, list] of html.matchAll(/aria-(?:controls|describedby|labelledby)="(.*?)"/g)) for (const id of list.split(' ')) assert.ok(ids.includes(id), id)
+  // What is closed is not on the page, so nothing points there.
+  assert.ok(!show(five()).includes('aria-controls'))
+  assert.equal([...show(five()).matchAll(/aria-expanded="false"/g)].length, 2)
+  // The panel finds the focus again by the tag and the data attributes.
+  const buttons = [...html.matchAll(/<button[^>]*>/g)].map(([tag]) => [...tag.matchAll(/ data-[\w-]+(?:="[^"]*")?/g)].join(''))
+  assert.ok(buttons.every(Boolean))
+  assert.equal(new Set(buttons).size, buttons.length)
+  assert.match(html, /<h2 id="spot-name"[^>]* tabindex="-1" data-spot/)
+  assert.match(DEVICES_CSS, /prefers-reduced-motion: reduce/)
 })
 
-test('a server that stopped answering says so and since when; what was learned there does not look fresh', () => {
-  const at = NOW - 4 * MINUTE
-  const off = readOrca('Cellar Box', { ok: false, reached: false, errors: ['Could not connect'], usage: usage(steady(1, 100), 0.9, at, 0, learned(72, 1, 2, undefined, at)), readAt: { mail: at, items: at, workers: at, sessions: at, chats: at } })
-  const snap: Snapshot = { ...five(), macs: ['Cellar Box', 'Laptop'], hosts: [off, readOrca('Laptop', { usage: usage(steady(14, 20), 0.6, NOW) })], liveWorkers: [], liveUnknown: [], notReached: [] }
-  const html = show(snap)
-  assert.deepEqual(names(html), ['Laptop', 'Cellar Box'], 'the one that is only busy comes first')
-  const text = words(cards(html)[1])
-  assert.ok(text.startsWith('Cellar Box measured 4m ago not known not reachable, last reached 4m ago Could not connect'), text)
-  for (const part of ['One worker', 'room for', 'cores and', 'learned']) assert.ok(!text.includes(part), part)
-  assert.ok(!topLine(html).includes('Cellar Box'))
+test('all text of the card, its details and the small lines has a contrast of at least 4.5 to 1, in dark and in light', () => {
+  type Rgb = number[]
+  const hex = (c: string): Rgb => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
+  const mix = (a: Rgb, part: number, b: Rgb): Rgb => a.map((v, i) => v * part + b[i] * (1 - part))
+  const light = (c: Rgb) => c.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+  const contrast = (a: Rgb, b: Rgb) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+  const part = (name: string) => Number(new RegExp(`--${name}: color-mix\\(in srgb, var\\(--[\\w-]+\\) (\\d+)%`).exec(DEVICES_CSS)![1]) / 100
+  const tones = [...DEVICES_CSS.matchAll(/\.t-([\w-]+) \{ --tone: (#\w{6}); \}/g)]
+  assert.deepEqual(tones.map((t) => t[1]), ['room', 'busy', 'full', 'not-known'])
+  // Orca's own two looks: ground, text and quiet text.
+  for (const [back, text, muted] of [['#ffffff', '#0a0a0a', '#737373'], ['#0a0a0a', '#fafafa', '#a1a1a1']].map((t) => t.map(hex)))
+    for (const [, name, colour] of tones) {
+      const ground = mix(hex(colour), part('ground'), back)
+      const ink = mix(hex(colour), part('ink'), text)
+      const pairs = { text: [text, ground], soft: [mix(text, part('soft'), ground), ground], number: [ink, ground], line: [ink, back], hover: [ink, mix(text, 0.04, back)], quiet: [mix(text, part('quiet'), back), mix(text, 0.04, back)], links: [muted, back] }
+      for (const [what, [a, b]] of Object.entries(pairs)) assert.ok(contrast(a, b) >= 4.5, `${what} of ${name} on ${back}: ${contrast(a, b).toFixed(2)}`)
+    }
 })

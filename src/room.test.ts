@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage } from '../test/crowd'
 import { nowOf, nowText } from './now'
-import { CAN_CHANGE, LEARN_WORDS, ROOM_NOTE, RULE, RULE_WORDS, learnedWords, roomLine, roomsOf, usualFor, type Room } from './room'
+import { CAN_CHANGE, LEARN_WORDS, ROOM_NOTE, RULE, RULE_WORDS, learnedWords, roomLine, roomsOf, type Room } from './room'
 import type { Snapshot } from './snapshot'
 
 const NOW = CROWD_NOW
@@ -139,9 +139,7 @@ test('the last 5 hours tell the middle and the high value and never the word; wi
   assert.equal(says(r), 'room: room for 1 more')
   assert.deepEqual(r.usual?.load, { middle: 2.4, high: 2.8 })
   assert.deepEqual(r.usual?.memory, { middle: 0.7, high: 0.7 })
-  assert.equal(usualFor(r.usual!.since, NOW), 'last 4h 38m')
-  assert.equal(usualFor(room({ usage: usage(steady(4, 80)) }).usual!.since, NOW), 'last 1h 18m')
-  assert.equal(usualFor(room({ usage: usage(steady(4, 300)) }).usual!.since, NOW), 'last 5 hours')
+  assert.equal(NOW - r.usual!.since, 278 * MINUTE)
   // Older ones do not count, also where they are still stored.
   assert.deepEqual(room({ usage: usage([...steady(40, 300), ...steady(4, 300)]) }).usual?.load, { middle: 0.4, high: 0.4 })
   assert.equal(room({}, 0, NOW + 6 * HOUR).usual, null)

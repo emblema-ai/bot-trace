@@ -1,61 +1,85 @@
-// The tab "Devices": a block for each server with how many more workers it can take, how busy it was in the
-// last 15 minutes and how it usually is, the one that can take the most first. What has room, room.ts says; the text for
-// a bot has the same, in the same order. Pure functions. No number of this very moment is in it: one
-// reading of a load says little.
-import { HOST_COLORS } from './graph'
-import type { Reading } from './model'
-import { deviceDot } from './live-view'
-import { attr, esc, foldButton, plural, span } from './parts'
-import { LEARN_WORDS, RULE, RULE_WORDS, diskWords, learnedWords, limitWords, memoryForWords, memoryWords, moreWords, readingsOf, roomsOf, seenWords, startedWords, takesWords, timesWords, usualFor, type Room } from './room'
+// The tab "Devices", from loud to quiet: one large card for the device that should take the next worker, a
+// small line for each other one, the details of the one in the card, and how all of it is worked out. What
+// has room, room.ts says; the text for a bot has the same, in the same order. Pure functions. No number of
+// this very moment is in it: one reading of a load says little.
+import type { Reading, Usage } from './model'
+import { attr, esc, foldButton, icon, plural, span } from './parts'
+import { HOW_WORDS, LEARN_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, memoryForWords, memoryWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
-/** More bots than this are folded away. */
-const MAX_BOTS = 8
+/** What is folded open, beside the cards of the other tabs. */
+export const DEVICE_FOLDS = { details: 'device details', rest: 'device rest', how: 'device how' } as const
+/** More lines than this are folded away. */
+const MAX_LINES = 6
+/** A longer name is written smaller, so that it stays in a few lines. */
+const LONG_NAME = 20
 
-const percent = (part: number) => `${Math.round(part * 100)}%`
+/** What is wrong or special with a device: a sentence for the card, and few words for its small line. `bad`:
+ * something to look after, and not only to wait for. */
+type Note = { card: string; line: string; bad: boolean }
+/** A device with all that is said about it. `wait`: how long until its first number, if it is still measured. */
+type Shown = { room: Room; notes: Note[]; wait: number | null }
 
-/** "Most room: Spare Box", or that there is none, what the first can take then, and how many devices nobody can tell of. */
-function answerLine(rooms: readonly Room[]): string {
-  const [first] = rooms
-  const unknown = rooms.filter((r) => r.word === 'not known').length
-  const [answer, more] = first?.word === 'room' ? [`Most room: ${first.mac}`, [first.why]] : ['No device has room now', first?.more?.slower ? [`${first.mac} can take up to ${first.more.slower} more if slower is all right`] : []]
-  const rest = [...more, ...(unknown > 0 ? [`${unknown} of ${plural(rooms.length, 'device')} not known`] : [])].join(' · ')
-  return `<p class="most-room"><b>${esc(answer)}</b>${rest ? ` <span class="muted">${esc(rest)}</span>` : ''}</p>`
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+const same = (line: string, bad = true): Note => ({ card: capital(line), line, bad })
+
+/** Why nothing is known, if that is so. */
+function unknownNote(room: Room, host: Snapshot['hosts'][number] | undefined, wait: number | null, now: number): Note | null {
+  if (room.word !== 'not known') return null
+  if (!host) return same('Bot Trace does not read it')
+  if (room.openWorkers === null) return same(`not reachable, ${room.reachedAt === null ? 'no answer yet' : `last answer ${span(now - room.reachedAt)} ago`}`)
+  if (wait !== null) return { card: `Still measuring, first number in about ${plural(Math.ceil(wait / 60_000), 'minute')}`, line: 'still measuring', bad: false }
+  if (room.memoryFor !== null) return { card: `It does not say its load; ${memoryForWords(room.memoryFor)}`, line: 'does not say its load', bad: false }
+  return same(room.readAt === null ? 'cannot be measured' : room.why)
 }
 
-/** A bot, as a button that shows it on the graph, where its details and its chat are. */
-const botChip = (bot: string, n: number | null, mac: string) =>
-  `<button class="count-chip"${attr('data-show-bot', bot)}${attr('data-on', mac)}${attr('title', `Show ${bot} on the graph`)}>${esc(bot)}${n === null ? '' : ` <b>${n}</b>`}</button>`
-
-/** The bots of some workers with how many each has, the one with the most first. */
-function workerChips(rows: readonly { bot: string | null; n: number }[], mac: string): string {
-  const sums = new Map<string | null, number>()
-  for (const { bot, n } of rows) sums.set(bot, (sums.get(bot) ?? 0) + n)
-  const known = [...sums].flatMap(([bot, n]) => (bot === null ? [] : [{ bot, n }])).sort((a, b) => b.n - a.n || a.bot.localeCompare(b.bot))
-  const unknown = sums.get(null) ?? 0
-  return known.map(({ bot, n }) => botChip(bot, n, mac)).join('') + (unknown > 0 ? `<span class="count-chip off">bot not known <b>${unknown}</b></span>` : '')
+function shownOf(room: Room, snap: Snapshot, now: number): Shown {
+  const host = snap.hosts.find((h) => h.mac === room.mac)
+  const wait = firstNumberIn(room, host, now)
+  const unknown = unknownNote(room, host, wait, now)
+  const { more, memoryFor } = room
+  // What ends the number that is shown, and also a memory that has room for none beside a processor that has none.
+  const byMemory = more !== null && (memoryFor === 0 || (room.word === 'room' ? more.fastLimit : more.slowerLimit) === 'memory')
+  return {
+    room,
+    wait,
+    notes: [
+      ...(unknown ? [unknown] : []),
+      ...(byMemory ? [same('memory is the limit')] : []),
+      ...(room.disk ? [{ card: `Disk nearly full, ${diskWords(room.disk)}`, line: 'disk nearly full', bad: true }] : [])
+    ]
+  }
 }
 
-const chips = (label: string, inner: string) => `<div class="dev-chips"><span class="dev-what">${esc(label)}</span>${inner}</div>`
-
-/** What one worker takes, and since when that is known: a bot reads the same words. */
-function workerFact(one: NonNullable<Room['oneWorker']>): string {
-  const learned = learnedWords(one)
-  return `<dt>One worker</dt><dd><b>${esc(takesWords(one))}</b><span class="muted"${attr('title', LEARN_WORDS)}>${esc(learned + (learned.startsWith('start') ? '' : seenWords(one)))}</span></dd>`
+/** The number of a device, with what it means in the card and in a small line. */
+function numberOf({ word, more }: Room): { big: string; card: string; line: string } {
+  if (word === 'full') return { big: '0', card: 'full', line: '' }
+  if (word === 'not known' || !more) return { big: '?', card: 'not known', line: '' }
+  const n = word === 'room' ? more.fast : more.slower
+  const [card, line] = word === 'room' ? [' at full speed', 'at full speed'] : [', but slower', 'if slower']
+  return { big: `+${n}`, card: `${n === 1 ? 'fits' : 'fit'}${card}`, line }
 }
 
-function memoryFact(memory: NonNullable<Room['memory']>): string {
-  const free = memory.available / memory.total
-  return `<dt>Memory</dt><dd><b>${esc(memoryWords(memory))}</b><span class="mem" role="img"${attr('aria-label', `${percent(free)} of the memory is free`)}><i class="mem-free" style="width:${(free * 100).toFixed(1)}%"></i><i class="mark" style="left:${RULE.leastMemory * 100}%"${attr('title', `No room for another worker once only ${percent(RULE.leastMemory)} is left`)}></i></span></dd>`
+/** The small line above the name: why this device is in the card. */
+function leadWords(spot: Shown, next: Shown, all: readonly Shown[]): string {
+  const { word } = spot.room
+  if (spot !== next) return 'You are looking at'
+  if (word === 'room') return 'Start the next worker on'
+  if (word === 'not known') return spot.wait === null ? 'No device is known to have room' : 'Still measuring'
+  if (word === 'full' && all.length === 1) return 'No room for another worker on'
+  const known = all.every((s) => s.room.word !== 'not known')
+  if (word === 'busy') return `${known ? 'No device is free' : 'No device is known to be free'}. If slower is fine:`
+  return `${known ? 'No device has room now' : 'No device is known to have room'}. Closest to it:`
 }
+
+const tone = (room: Room) => `tone t-${room.word.replace(' ', '-')}`
+const noteMark = (note: Note) => (note.bad ? icon('warn') : '')
 
 // ---------------------------------------------------------------------------------------------
-// The last 5 hours
+// The load, as far back as it was measured, up to 5 hours
 
 const W = 300
-const H = 46
-const LOW = 12
 /** The scale reaches at least so far, in times the cores, so that both marks are on it, and no farther
  * than this: a peak above it leaves the picture, and "high" says how high it usually gets. */
 const SCALE = [2.4, 4] as const
@@ -72,78 +96,141 @@ function runs(readings: readonly Reading[]): Reading[][] {
   return out
 }
 
-/** The load as a line against the cores, and under it how many workers ran. */
-function hoursPlot(usage: NonNullable<Snapshot['hosts'][number]['usage']>, room: Room, now: number): string {
-  const all = readingsOf(usage, RULE.keepFor, now)
-  const x = (at: number) => (W * (1 - (now - at) / RULE.keepFor)).toFixed(1)
-  const measured = all.flatMap((r) => (r.load === null ? [] : [r.load / usage.cores]))
-  const top = Math.min(SCALE[1], Math.max(SCALE[0], ...measured))
-  const y = (times: number) => (H * (1 - Math.min(times, top) / top)).toFixed(1)
-  const line = runs(all.filter((r) => r.load !== null)).map((run) => `M${run.map((r) => `${x(r.at)} ${y((r.load ?? 0) / usage.cores)}`).join('L')}${run.length === 1 ? 'h0' : ''}`).join('')
-  const most = Math.max(0, ...all.map((r) => r.workers ?? 0))
-  const step = (n: number) => (LOW * (1 - n / Math.max(1, most))).toFixed(1)
-  // Each count holds until the next reading.
-  const workers = runs(all.filter((r) => r.workers !== null))
-    .map((run) => `M${x(run[0].at)} ${LOW}${run.map((r) => `V${step(r.workers ?? 0)}H${x(Math.min(now, r.at + RULE.readEvery))}`).join('')}V${LOW}z`)
-    .join('')
-  const marks = [RULE.fastLoad, RULE.slowLoad]
-  if (!line && most === 0) return ''
-  const words = room.usual?.load ? `Load by the cores: usually ${timesWords(room.usual.load.middle)}, high ${timesWords(room.usual.load.high)}` : 'The load is not known'
-  return (
-    `<div class="hours">` +
-    (line
-      ? `<div class="hours-plot"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img"${attr('aria-label', words)}>` +
-        `<title>${esc(`${words}. The grey strip is the last ${RULE.averageOver / 60_000} minutes: what is free now comes from them`)}</title><rect class="brake" x="${x(now - RULE.averageOver)}" y="0" width="${(W * RULE.averageOver) / RULE.keepFor}" height="${H}"/>` +
-        marks.map((m) => `<path class="limit" d="M0 ${y(m)}H${W}"/>`).join('') +
-        `<path class="load" d="${line}"/></svg>${marks.map((m) => `<span class="tick" style="top:${((Number(y(m)) / H) * 100).toFixed(1)}%">${m}x</span>`).join('')}</div>`
-      : '') +
-    (most > 0 ? `<div class="hours-plot low"><svg viewBox="0 0 ${W} ${LOW}" preserveAspectRatio="none" role="img"${attr('aria-label', `Open workers: at most ${most}`)}><path class="ran" d="${workers}"/></svg><span class="tick" style="top:50%">${most}</span></div>` : '') +
-    `<div class="hours-axis"><span>${RULE.keepFor / 3_600_000}h ago</span><span>${most > 0 ? 'load, and open workers' : 'load'}</span><span>now</span></div></div>`
-  )
+type Curve = { from: number; to: number; y: (times: number) => string; lines: string[]; areas: string[] }
+
+/** The load by the cores as lines from the first reading to the last, in a picture this high. */
+function curveOf(usage: Usage | null, height: number, now: number): Curve | null {
+  const all = readingsOf(usage, RULE.keepFor, now).filter((r) => r.load !== null)
+  const [from, to] = [all[0]?.at ?? 0, all.at(-1)?.at ?? 0]
+  if (!usage || to <= from) return null
+  const times = (r: Reading) => (r.load ?? 0) / usage.cores
+  const top = Math.min(SCALE[1], Math.max(SCALE[0], ...all.map(times)))
+  const x = (at: number) => ((W * (at - from)) / (to - from)).toFixed(1)
+  const y = (n: number) => (height * (1 - Math.min(n, top) / top)).toFixed(1)
+  const parts = runs(all).map((run) => ({ run, line: run.map((r) => `${x(r.at)} ${y(times(r))}`).join('L') }))
+  return {
+    from,
+    to,
+    y,
+    lines: parts.map(({ run, line }) => `M${line}${run.length === 1 ? 'h0' : ''}`),
+    areas: parts.map(({ run, line }) => `M${x(run[0].at)} ${height}L${line}V${height}z`)
+  }
 }
 
-function usualPart(room: Room, usage: Snapshot['hosts'][number]['usage'], now: number): string {
-  const { usual } = room
-  if (!usual || !usage) return ''
-  const row = (label: string, of: { middle: number; high: number } | null, say: (n: number) => string) => (of ? `<tr><th scope="row">${label}</th><td>${say(of.middle)}</td><td>${say(of.high)}</td></tr>` : '')
+const AREA = 54
+/** The load at the lower edge of the card: to see at a glance, without numbers. */
+function quietArea(usage: Usage | null, now: number): string {
+  const curve = curveOf(usage, AREA, now)
+  return curve ? `<svg class="spot-area" viewBox="0 0 ${W} ${AREA}" preserveAspectRatio="none" aria-hidden="true"><path class="under" d="${curve.areas.join('')}"/><path class="edge" d="${curve.lines.join('')}"/></svg>` : ''
+}
+
+const PLOT = 64
+function loadPlot(room: Room, usage: Usage | null, now: number): string {
+  const curve = curveOf(usage, PLOT, now)
+  const usual = room.usual?.load
+  if (!curve || !usual) return ''
+  const marks = [RULE.fastLoad, RULE.slowLoad]
   return (
-    `<div class="dev-usual"><table><caption>Usually, ${esc(usualFor(usual.since, now))}</caption>` +
-    `<thead><tr><td></td><th scope="col" title="Half of the readings are not above it">middle</th><th scope="col"${attr('title', `${RULE.high * 10} of 10 readings are not above it`)}>high</th></tr></thead><tbody>` +
-    row('Load, by its cores', usual.load, timesWords) +
-    row('Memory in use', usual.memory, percent) +
-    `</tbody></table>${hoursPlot(usage, room, now)}</div>`
+    `<figure class="dev-plot"><figcaption>Load by its cores: usually <b>${timesWords(usual.middle)}</b>, high <b>${timesWords(usual.high)}</b></figcaption>` +
+    `<div class="plot" aria-hidden="true"><svg viewBox="0 0 ${W} ${PLOT}" preserveAspectRatio="none">${marks.map((m) => `<path class="limit" d="M0 ${curve.y(m)}H${W}"/>`).join('')}<path class="load" d="${curve.lines.join('')}"/></svg>` +
+    `${marks.map((m) => `<span class="tick" style="top:${((Number(curve.y(m)) / PLOT) * 100).toFixed(1)}%">${m}x</span>`).join('')}</div>` +
+    `<div class="plot-ends"><span>${esc(span(now - curve.from))} ago</span><span>${now - curve.to <= RULE.tooOld ? 'now' : `${esc(span(now - curve.to))} ago`}</span></div></figure>`
   )
 }
 
 // ---------------------------------------------------------------------------------------------
+// The card and its details
 
-function deviceCard(room: Room, snap: Snapshot, now: number, ctx: OpenContext): string {
-  const { mac, word, more, memoryFor, oneWorker, load, memory, openWorkers, startedLately, mostWorkers, disk, readAt, reachedAt } = room
-  const host = snap.hosts.find((h) => h.mac === mac)
-  const index = snap.macs.indexOf(mac)
-  const reached = openWorkers !== null
-  const since = reached ? '' : reachedAt === null ? ', since when is not known' : `, last reached ${span(now - reachedAt)} ago`
-  const facts = [
-    oneWorker ? workerFact(oneWorker) : '',
-    load ? `<dt>Load</dt><dd><b>${esc(`${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`)}</b><span class="muted">average of ${RULE.averageOver / 60_000} minutes</span></dd>` : '',
-    memory ? memoryFact(memory) : '',
-    disk ? `<dt>Disk</dt><dd>${esc(diskWords(disk))}</dd>` : ''
-  ].join('')
-  const workers = [...snap.liveWorkers.map((w) => ({ mac: w.mac, bot: w.bot, n: 1 })), ...snap.liveUnknown.map((w) => ({ mac: w.mac, bot: null, n: 1 }))].filter((w) => w.mac === mac)
-  const away = snap.notReached.filter((r) => r.mac === mac).map((r) => ({ bot: r.bot, n: r.workers }))
-  const ran = away.reduce((sum, r) => sum + r.n, 0)
-  const homes = snap.botHomes.filter((b) => b.mac === mac).map((b) => b.name).sort((a, b) => a.localeCompare(b))
-  const key = `lives ${mac}`
-  const open = ctx.folds.has(key)
-  const lives = (open || homes.length <= MAX_BOTS + 1 ? homes : homes.slice(0, MAX_BOTS)).map((bot) => botChip(bot, null, mac)).join('')
+/** The bots of some workers with how many each has, the one with the most first: a button shows the bot on
+ * the graph, where its details and its chat are. */
+function workerChips(rows: readonly { bot: string | null; n: number }[], mac: string): string {
+  const sums = new Map<string | null, number>()
+  for (const { bot, n } of rows) sums.set(bot, (sums.get(bot) ?? 0) + n)
+  const known = [...sums].flatMap(([bot, n]) => (bot === null ? [] : [{ bot, n }])).sort((a, b) => b.n - a.n || a.bot.localeCompare(b.bot))
+  const unknown = sums.get(null) ?? 0
   return (
-    `<li class="card device"><div class="card-in"><div class="dev-head">${deviceDot(index < 0 ? HOST_COLORS : index)}<h2>${esc(mac)}</h2>${readAt === null ? '' : `<span class="muted age">${now - readAt < 60_000 ? 'just measured' : `measured ${esc(span(now - readAt))} ago`}</span>`}</div>` +
-    `<p class="dev-word"><span class="word w-${word.replace(' ', '-')}"><i></i>${word}</span><span>${esc(word === 'busy' && more ? moreWords(more) : room.why + since)}</span>${more && word !== 'full' ? `<span class="muted">${esc(word === 'busy' ? room.why : limitWords(more))}</span>` : !more && memoryFor !== null ? `<span class="muted">${esc(memoryForWords(memoryFor))}</span>` : ''}</p>` +
-    (room.error ? `<p class="meta">${esc(room.error)}</p>` : '') +
-    `<div class="dev-parts">${facts ? `<dl class="dev-facts">${facts}</dl>` : ''}${usualPart(room, host?.usage ?? null, now)}</div>` +
-    (reached ? chips(`${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}${openWorkers > 0 ? `, ${startedWords(startedLately ?? 0)}` : ''}`, workerChips(workers, mac)) : ran > 0 ? chips(`${plural(ran, 'worker')} ran there when last reached`, workerChips(away, mac)) : '') +
-    (homes.length > 0 ? chips(`${plural(homes.length, 'bot')} ${homes.length === 1 ? 'lives' : 'live'} there`, lives + (homes.length > MAX_BOTS + 1 ? foldButton(key, `${homes.length - MAX_BOTS} more`, open) : '')) : '') +
-    '</div></li>'
+    known.map(({ bot, n }) => `<button class="count-chip"${attr('data-show-bot', bot)}${attr('data-on', mac)}${attr('title', `Show ${bot} on the graph`)}>${esc(bot)} <b>${n}</b></button>`).join('') +
+    (unknown > 0 ? `<span class="count-chip off">bot not known <b>${unknown}</b></span>` : '')
+  )
+}
+
+/** What the card leaves out, or nothing where there is no more to say. */
+function detailsOf(room: Room, snap: Snapshot, now: number): string {
+  const { mac, word, more, oneWorker, load, memory, openWorkers, startedLately, error } = room
+  const fact = (name: string, value: string, note = '') => `<div><dt>${esc(name)}</dt><dd><b>${esc(value)}</b>${note ? ` <span>${esc(note)}</span>` : ''}</dd></div>`
+  const learned = oneWorker && learnedWords(oneWorker)
+  const facts = [
+    load ? fact(`Load, last ${RULE.averageOver / 60_000} minutes`, `${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`) : '',
+    memory ? fact('Memory', memoryWords(memory)) : '',
+    oneWorker ? fact('One worker takes', takesWords(oneWorker), learned?.startsWith('start') ? 'still learning' : (learned ?? '')) : '',
+    word === 'room' && more && more.slower > more.fast ? fact('If slower is fine', `up to ${more.slower} more`) : ''
+  ].join('')
+  const workers = [...snap.liveWorkers, ...snap.liveUnknown.map((w) => ({ mac: w.mac, bot: null }))].filter((w) => w.mac === mac).map((w) => ({ bot: w.bot, n: 1 }))
+  const away = snap.notReached.filter((r) => r.mac === mac).map((r) => ({ bot: r.bot, n: r.workers }))
+  const [who, rows] = openWorkers === null ? ['Worked there at the last answer', away] : [`Working there now, ${startedWords(startedLately ?? 0)}`, workers]
+  return [
+    loadPlot(room, snap.hosts.find((h) => h.mac === mac)?.usage ?? null, now),
+    facts && `<dl class="dev-facts">${facts}</dl>`,
+    rows.length > 0 ? `<div class="dev-who"><h3>${esc(who)}</h3>${workerChips(rows, mac)}</div>` : '',
+    error ? `<p class="dev-error">${esc(error)}</p>` : ''
+  ].join('')
+}
+
+function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapshot, now: number, open: boolean): string {
+  const { room, notes, wait } = spot
+  const { mac, openWorkers, mostWorkers, load } = room
+  const n = numberOf(room)
+  const lead = leadWords(spot, next, all)
+  const workers = openWorkers === null ? '' : mostWorkers !== null ? `${openWorkers} of at most ${plural(mostWorkers, 'worker')} there now` : `${plural(openWorkers, 'worker').replace(/^0/, 'No')} there now`
+  const area = load ? quietArea(snap.hosts.find((h) => h.mac === mac)?.usage ?? null, now) : ''
+  const details = detailsOf(room, snap, now)
+  // The line above the name has the first half of this sentence already.
+  const said = (note: Note) => (wait !== null && spot === next ? capital(note.card.replace('Still measuring, ', '')) : note.card)
+  return (
+    `<section class="spot ${tone(room)}" aria-labelledby="spot-name"><div class="spot-top"><p class="spot-lead">${esc(lead)}</p>` +
+    `<div class="spot-who"><h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number spot-say">${esc(mac)}</h2>` +
+    `<div id="spot-say">${workers ? `<p>${esc(workers)}</p>` : ''}${notes.map((note) => `<p class="spot-note">${noteMark(note)}<span>${esc(said(note))}</span></p>`).join('')}</div></div>` +
+    `<div class="spot-number" id="spot-number"><b${n.big === '?' ? ' aria-hidden="true"' : ''}>${n.big}</b> <span>${n.card}</span></div></div>` +
+    (details ? `<button class="spot-more" data-action="fold"${attr('data-key', DEVICE_FOLDS.details)} aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
+    `${area}</section>` +
+    (details && open ? `<section class="spot-details" id="spot-details"${attr('aria-label', `Details of ${mac}`)}>${details}</section>` : '')
+  )
+}
+
+// ---------------------------------------------------------------------------------------------
+// The other devices, and the two links at the end
+
+/** `next`: this one should take the next worker, while the card shows another. */
+function smallLine({ room, notes }: Shown, next: boolean): string {
+  const n = numberOf(room)
+  const value = n.line ? `<b>${n.big}</b> ${n.line}` : `<b>${n.card}</b>`
+  return (
+    `<li><button class="mini ${tone(room)}"${attr('data-device', room.mac)}><i class="dot"></i><span class="mini-who"><span class="mini-name">${esc(room.mac)}</span> ` +
+    `${next ? '<span class="mini-next">next worker</span> ' : ''}${notes.map((note) => `<span class="mini-note">${noteMark(note)}${esc(note.line)}</span> `).join('')}</span><span class="mini-value">${value}</span></button></li>`
+  )
+}
+
+/** "4 more: 3 full, 1 not reachable": what is folded away hides nothing that is wrong. */
+function restWords(hidden: readonly Shown[]): string {
+  const kinds: [string, (s: Shown) => boolean][] = [
+    ['with room', (s) => s.room.word === 'room'],
+    ['with room if slower', (s) => s.room.word === 'busy'],
+    ['full', (s) => s.room.word === 'full'],
+    ['not known', (s) => s.room.word === 'not known' && s.room.openWorkers !== null],
+    ['not reachable', (s) => s.room.word === 'not known' && s.room.openWorkers === null],
+    ['with a nearly full disk', (s) => s.room.disk !== null]
+  ]
+  return `${hidden.length} more: ${kinds.flatMap(([word, is]) => (hidden.some(is) ? [`${hidden.filter(is).length} ${word}`] : [])).join(', ')}`
+}
+
+function otherDevices(others: readonly Shown[], next: Shown, open: boolean): string {
+  if (others.length === 0) return ''
+  const hidden = others.slice(MAX_LINES)
+  const worth = next.room.word === 'room' || next.room.word === 'busy'
+  return (
+    `<section aria-labelledby="other-devices"><h2 class="dev-sub" id="other-devices">Other devices</h2>` +
+    `<ul class="minis">${(open ? others : others.slice(0, MAX_LINES)).map((s) => smallLine(s, worth && s === next)).join('')}</ul>` +
+    `${hidden.length > 0 ? foldButton(DEVICE_FOLDS.rest, restWords(hidden), open) : ''}</section>`
   )
 }
 
@@ -152,77 +239,114 @@ function deviceCard(room: Room, snap: Snapshot, now: number, ctx: OpenContext): 
 export const nowCommand = (file?: string | null): string =>
   `date -u; cat ${file ? `'${file.replace(/'/g, "'\\''")}'` : '"${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"'}`
 
-function forBots(snap: Snapshot, file?: string | null): string {
+function footer(snap: Snapshot, open: boolean, file?: string | null): string {
   const here = snap.hosts.find((h) => h.local)?.mac
+  const command = nowCommand(file)
   return (
-    `<div class="for-bots"><span>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</span>` +
-    `<code>${esc(nowCommand(file))}</code><button class="btn" data-action="copy" title="Copy the command for your bot">Copy</button></div>`
+    `<div class="dev-links"><button class="link" data-action="fold"${attr('data-key', DEVICE_FOLDS.how)} aria-expanded="${open}"${open ? ' aria-controls="dev-how"' : ''}>How this is worked out</button>` +
+    `<button class="link" data-action="copy"${attr('data-text', command)} title="Copy the command that gives your bot the same numbers as text">Copy for a bot</button><span class="meta" role="status"></span></div>` +
+    (open
+      ? `<div class="dev-how" id="dev-how"><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p>` +
+        `<p>${esc(`${LEARN_WORDS} The curve of up to ${RULE.keepFor / 3_600_000} hours is to look at: it decides nothing. The plugin's settings can set the most workers of a device.`)}</p>` +
+        `<p>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</p><code>${esc(command)}</code></div>`
+      : '')
   )
 }
 
-export function renderDevicesTab(snap: Snapshot, now: number, ctx: OpenContext, nowFile?: string | null): string {
-  const rooms = roomsOf(snap, now)
+/** `picked`: the device whose small line was clicked, while the panel is open. */
+export function renderDevicesTab(snap: Snapshot, now: number, folds: OpenContext['folds'], picked: string | null = null, nowFile?: string | null): string {
+  const all = roomsOf(snap, now).map((room) => shownOf(room, snap, now))
+  // While nothing is known of any, the one that will be known first.
+  const soon = all.filter((s) => s.wait !== null).sort((a, b) => (a.wait ?? 0) - (b.wait ?? 0))
+  const next = all[0]?.room.word === 'not known' ? (soon[0] ?? all[0]) : all[0]
+  const spot = all.find((s) => s.room.mac === picked) ?? next
   return (
-    answerLine(rooms) +
-    `<ul class="cards devices-list">${rooms.map((r) => deviceCard(r, snap, now, ctx)).join('')}</ul>` +
-    forBots(snap, nowFile) +
-    `<p class="rule"><b>What the words mean.</b> ${esc(RULE_WORDS)}</p>` +
-    `<p class="rule">${esc(`${LEARN_WORDS} The last ${RULE.keepFor / 3_600_000} hours are to look at: they decide nothing. The plugin's settings can set the most workers of a device.`)}</p>`
+    (spot ? spotCard(spot, next, all, snap, now, folds.has(DEVICE_FOLDS.details)) : '<p class="muted">No device was read yet.</p>') +
+    otherDevices(all.filter((s) => s !== spot), next, folds.has(DEVICE_FOLDS.rest)) +
+    footer(snap, folds.has(DEVICE_FOLDS.how), nowFile)
   )
 }
 
 export const DEVICES_CSS = `
-.most-room { font-size: 14px; margin: 12px 0 10px; }
-.most-room .muted { font-size: 12px; margin-left: 4px; }
-.dev-head { display: flex; align-items: center; gap: 7px; }
-.dev-head h2 { font-size: 14px; margin: 0; min-width: 0; }
-.dev-head .key-dot { flex: none; }
-.dev-head .age { margin-left: auto; font-size: 11.5px; white-space: nowrap; }
-.device .dev-word { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 7px; margin: 6px 0 9px; font-weight: 600; }
-.word { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 650; padding: 1px 9px 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--word) 18%, transparent); white-space: nowrap; }
-.word i { box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--word); }
-.w-room { --word: #22c55e; }
-.w-busy { --word: #f59e0b; }
-.w-busy i { background: linear-gradient(to top, var(--word) 50%, transparent 50%); }
-.w-full { --word: #ef4444; }
-.w-full i { background: var(--word); }
-.w-not-known { --word: #94a3b8; }
-.w-not-known i { border-style: dotted; }
-.dev-parts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(236px, 100%), 1fr)); gap: 10px 22px; align-items: start; }
-.dev-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 10px; margin: 0; font-size: 12.5px; }
-.dev-facts dt { color: var(--orca-muted-foreground); }
-.dev-facts dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 1px 7px; }
-.dev-facts b { font-weight: 600; }
-.dev-facts .muted { font-size: 11.5px; }
-.mem { flex-basis: 100%; position: relative; height: 7px; margin-top: 4px; border-radius: 4px; background: color-mix(in srgb, var(--orca-foreground) 13%, transparent); }
-.mem-free { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: color-mix(in srgb, var(--orca-foreground) 62%, transparent); }
-.mem .mark { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--bt-raise); }
-.dev-usual table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
-.dev-usual caption { text-align: left; color: var(--orca-muted-foreground); font-size: 12px; }
-.dev-usual :is(th, td) { padding: 0; font-weight: 400; text-align: right; width: 56px; }
-.dev-usual tbody td { font-weight: 600; }
-.dev-usual :is(th[scope="row"], thead td) { text-align: left; width: auto; }
-.dev-usual thead th { color: var(--orca-muted-foreground); font-size: 11px; }
-.hours { margin-top: 6px; }
-.hours-plot { position: relative; height: ${H}px; margin-right: 20px; border-bottom: 1px solid var(--bt-line); }
-.hours-plot.low { height: ${LOW}px; margin-top: 4px; }
-.hours-plot svg { display: block; width: 100%; height: 100%; overflow: hidden; }
-.hours-plot path { vector-effect: non-scaling-stroke; }
-.hours-plot .load { fill: none; stroke: #6366f1; stroke-width: 1.75; stroke-linejoin: round; stroke-linecap: round; }
-.hours-plot .limit { fill: none; stroke: var(--orca-muted-foreground); stroke-width: 1; stroke-dasharray: 5 4; opacity: .6; }
-.hours-plot .brake { fill: color-mix(in srgb, var(--orca-foreground) 11%, transparent); }
-.hours-plot .ran { fill: color-mix(in srgb, #22c55e 70%, transparent); }
-.hours-plot .tick { position: absolute; right: -20px; width: 16px; text-align: right; transform: translateY(-50%); font-size: 10px; line-height: 1; color: var(--orca-muted-foreground); }
-.hours-axis { display: flex; justify-content: space-between; gap: 6px; margin: 2px 20px 0 0; font-size: 10px; color: var(--orca-muted-foreground); }
-.hours-axis span { white-space: nowrap; }
-.dev-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 9px; }
-.dev-chips .dev-what { font-size: 12px; color: var(--orca-muted-foreground); margin-right: 2px; }
-.dev-chips .count-chip b { color: inherit; font-weight: 650; }
-.dev-chips .off { border-style: dashed; cursor: default; }
-.dev-chips .quiet { padding: 1px 6px; }
-.for-bots { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 14px 0 0; font-size: 12px; color: var(--orca-muted-foreground); }
-.for-bots span { flex-basis: 100%; }
-.for-bots code { flex: 1 1 0; min-width: 0; overflow-x: auto; white-space: nowrap; user-select: all; font-size: 11px; padding: 4px 7px; border: 1px solid var(--bt-line); border-radius: 6px; color: var(--orca-foreground); }
-.dev-word .muted { font-weight: 400; font-size: 12px; }
-.rule { font-size: 12px; color: var(--orca-muted-foreground); margin: 12px 0 0; }
+.t-room { --tone: #16a34a; }
+.t-busy { --tone: #d97706; }
+.t-full { --tone: #dc2626; }
+.t-not-known { --tone: #64748b; }
+.tone { --ink: color-mix(in srgb, var(--tone) 70%, var(--orca-foreground)); }
+.spot-details, .minis { --quiet: color-mix(in srgb, var(--orca-foreground) 62%, var(--orca-background)); }
+.spot { --ground: color-mix(in srgb, var(--tone) 12%, var(--orca-background)); --soft: color-mix(in srgb, var(--orca-foreground) 72%, var(--ground)); display: flex; flex-direction: column; margin-top: 14px; padding-top: 18px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--tone) 32%, transparent); background: var(--ground); overflow: hidden; scroll-margin: 10px; }
+.spot-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: start; padding: 0 20px; }
+.spot p { margin: 0; }
+.spot-lead { grid-column: 1; font-size: 13px; color: var(--soft); }
+.spot h2 { margin: 0; font-size: 30px; line-height: 1.14; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.spot h2.long { font-size: 22px; line-height: 1.2; letter-spacing: -.01em; }
+.spot h2:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 3px; border-radius: 4px; }
+#spot-say { margin-top: 6px; font-size: 14px; line-height: 1.4; }
+.spot-note { display: flex; gap: 6px; font-weight: 600; }
+.spot-note .icon { margin-top: 3px; color: var(--ink); }
+.spot-number { grid-column: 2; grid-row: 1 / span 2; padding-top: 4px; text-align: right; }
+.spot-number b { display: block; font-size: 60px; line-height: .95; font-weight: 740; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink); }
+.spot-number span { display: block; margin-top: 5px; font-size: 12px; color: var(--soft); }
+.spot-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 12px 12px; padding: 4px 8px; font: inherit; font-size: 12px; border: 0; border-radius: 6px; background: none; color: var(--soft); cursor: pointer; }
+.spot-more:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--tone) 14%, transparent); }
+.spot-top:last-child { padding-bottom: 18px; }
+.spot-area { display: block; width: 100%; height: ${AREA}px; margin-top: auto; }
+.spot-area .under { fill: var(--tone); opacity: .17; }
+.spot-area .edge { fill: none; stroke: var(--tone); stroke-width: 2; stroke-linejoin: round; opacity: .75; vector-effect: non-scaling-stroke; }
+.spot-details { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px 24px; align-items: start; margin-top: 10px; padding: 14px 16px; border-radius: 12px; background: var(--bt-raise); font-size: 12px; }
+.dev-plot:not(:has(+ .dev-facts)), .dev-facts:first-child, .dev-who, .dev-error { grid-column: 1 / -1; }
+.dev-plot { margin: 0; }
+.dev-plot figcaption { color: var(--quiet); }
+.dev-plot b, .dev-facts b { font-weight: 600; color: var(--orca-foreground); }
+.plot { position: relative; height: ${PLOT}px; margin: 8px 22px 0 0; border-bottom: 1px solid var(--bt-line); }
+.plot svg { display: block; width: 100%; height: 100%; overflow: hidden; }
+.plot path { fill: none; vector-effect: non-scaling-stroke; }
+.plot .load { stroke: #6366f1; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .limit { stroke: var(--orca-muted-foreground); stroke-width: 1; stroke-dasharray: 5 4; opacity: .55; }
+.plot .tick { position: absolute; right: -22px; width: 17px; text-align: right; transform: translateY(-50%); font-size: 11px; line-height: 1; color: var(--quiet); }
+.plot-ends { display: flex; justify-content: space-between; gap: 6px; margin: 3px 22px 0 0; font-size: 11px; color: var(--quiet); }
+.dev-facts { display: grid; gap: 9px; margin: 0; }
+.dev-facts dt { color: var(--quiet); }
+.dev-facts dd { margin: 0; font-size: 13px; }
+.dev-facts dd span { font-size: 12px; color: var(--quiet); }
+.dev-who { display: flex; flex-wrap: wrap; gap: 6px; }
+.dev-who h3 { flex-basis: 100%; margin: 0; font-weight: 400; color: var(--quiet); }
+.dev-who .count-chip { font-size: 12px; padding: 3px 10px; }
+.dev-who .count-chip b { color: inherit; font-weight: 650; }
+.dev-who .off { border-style: dashed; cursor: default; }
+.dev-error { margin: 0; color: var(--quiet); overflow-wrap: anywhere; }
+.dev-sub { margin: 20px 0 4px 4px; font-size: 12px; font-weight: 600; color: var(--orca-muted-foreground); }
+.minis { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.mini { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; width: 100%; padding: 8px 12px; font: inherit; text-align: left; border: 0; border-radius: 8px; background: none; color: var(--orca-foreground); cursor: pointer; }
+.mini:hover { background: var(--bt-raise); }
+.dot { box-sizing: border-box; align-self: baseline; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--tone); }
+.t-busy .dot { background: linear-gradient(to top, var(--tone) 50%, transparent 50%); }
+.t-full .dot { background: var(--tone); }
+.t-not-known .dot { border-style: dotted; }
+.mini-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; }
+.mini-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.mini-next { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--ink); background: color-mix(in srgb, var(--tone) 12%, var(--orca-background)); white-space: nowrap; }
+.mini-note { font-size: 12px; color: var(--quiet); }
+.mini-note .icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1.5px; color: var(--ink); }
+.mini-value { color: var(--quiet); white-space: nowrap; }
+.mini-value b { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
+.minis + .quiet { margin-left: 6px; text-align: left; }
+.dev-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 18px 0 0 4px; }
+.link { padding: 4px 0; font: inherit; font-size: 12px; border: 0; background: none; color: var(--orca-muted-foreground); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
+.link:hover { color: var(--orca-foreground); }
+.dev-how { max-width: 64ch; margin: 6px 4px 0; font-size: 12px; color: var(--orca-muted-foreground); }
+.dev-how p { margin: 0 0 8px; }
+.dev-how code { display: block; padding: 6px 9px; font-size: 11px; border: 1px solid var(--bt-line); border-radius: 6px; color: var(--orca-foreground); white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+@media (max-width: 440px) {
+  .spot { padding-top: 14px; }
+  .spot-top { padding: 0 14px; column-gap: 12px; }
+  .spot-lead { grid-column: 1 / -1; }
+  .spot-number { grid-row: 2; padding-top: 0; }
+  .spot h2 { font-size: 23px; }
+  .spot h2.long { font-size: 18px; }
+  .spot-number b { font-size: 46px; }
+  .spot-more { margin-left: 6px; }
+  .spot-details { grid-template-columns: minmax(0, 1fr); padding: 12px 14px; }
+}
+@media (prefers-reduced-motion: reduce) { .icon.down { transition: none; } }
 `
