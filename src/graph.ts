@@ -280,6 +280,8 @@ export type Layout = {
   nodes: Map<string, Placed>
   /** How thick the lines are drawn: 1 is as `strokeFor` says. */
   thickness: number
+  /** How it draws a bot, if not as one dot in the colour of its server. Rings and marks stay as they are. */
+  dot?: (p: Placed) => string
   line: (e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number) => Line
 }
 
@@ -287,8 +289,6 @@ export const NODE_R = 13
 export const YOU_R = 22
 /** Between a name and the word after it. */
 export const AFTER_GAP = 5
-/** How far to the right of a dot's middle, and above it, its badge is: a small dot stays in sight. */
-export const badgeAt = (r: number) => Math.max(r * 0.72, 9.5 - r * 0.34)
 // ---------------------------------------------------------------------------------------------
 // Drawing
 
@@ -423,11 +423,11 @@ export function nodeGroup(pen: Pen, n: GraphNode, inner: string, { as = '', note
 
 type Dot = Pick<Placed, 'x' | 'y' | 'r' | 'lean' | 'dots'>
 
-/** A bot's dot in its server's colour, inside a red ring (a stuck worker) or an orange one (idle). */
-export function nodeDot(n: GraphNode, p: Dot): string {
+/** A bot's dot in its server's colour, or its `own` drawing, inside a red ring (a stuck worker) or an orange one (idle). */
+export function nodeDot(n: GraphNode, p: Dot, own?: string): string {
   const at = `cx="${n1(p.x)}" cy="${n1(p.y)}"`
   const ring = n.stuck > 0 ? 'stuck-ring' : n.idle ? 'idle-ring' : ''
-  return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + `<circle class="node-dot" ${at} r="${p.r}"/>`
+  return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + (own ?? `<circle class="node-dot" ${at} r="${p.r}"/>`)
 }
 
 /** How many of what is live show as a mark each; the rest is a number. */
@@ -454,8 +454,8 @@ export function nodeMarks(n: GraphNode, p: Dot): string {
     if (n.live.length > shown.length) parts.push(`<text class="live-more" x="${n1(x0 + shown.length * 7)}" y="${n1(p.y + p.r + 9)}">+${n.live.length - shown.length}</text>`)
   }
   if (n.needsYou > 0) {
-    const bx = n1(p.x + badgeAt(p.r))
-    const by = n1(p.y - badgeAt(p.r))
+    const bx = n1(p.x + p.r * 0.72)
+    const by = n1(p.y - p.r * 0.72)
     parts.push(`<circle class="badge" cx="${bx}" cy="${by}" r="8"/><text class="badge-count" x="${bx}" y="${by}" dy="3.5">${n.needsYou}</text>`)
   }
   return parts.join('')
@@ -468,7 +468,7 @@ export const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right 
 export function markBoxes(n: GraphNode, p: Dot): Box[] {
   const r = p.r + (n.stuck > 0 || n.idle ? 5.5 : 1)
   const boxes = [{ left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r }]
-  if (n.needsYou > 0) boxes.push({ left: p.x + badgeAt(p.r) - 9, top: p.y - badgeAt(p.r) - 9, right: p.x + badgeAt(p.r) + 9, bottom: p.y })
+  if (n.needsYou > 0) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
   if (n.live.length > 0) {
     const shown = Math.min(p.dots ?? MAX_DOTS, n.live.length)
     const half = (shown - 1) * 3.5 + 3
@@ -555,7 +555,7 @@ export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): stri
     if (n.kind === 'you') return nodeGroup(pen, n, `${nodeDot(n, p)}<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>${nodeMarks(n, p)}`)
     if (!p.label) return ''
     const label = nodeLabel(p, p.label)
-    return nodeGroup(pen, n, label.hit + nodeDot(n, p) + label.text + nodeMarks(n, p), p)
+    return nodeGroup(pen, n, label.hit + nodeDot(n, p, layout.dot?.(p)) + label.text + nodeMarks(n, p), p)
   })
   // The nodes lie over the lines.
   return svgOf(pen, layout.width, layout.height, `<g class="edges">${edges.join('')}</g><g class="nodes">${nodes.join('')}</g>`, layout.name)

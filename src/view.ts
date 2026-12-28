@@ -14,7 +14,7 @@ import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span
 import { VERSION, knownVersion } from './news'
 import { NEWS_CSS, newsFoot, newsTop, type OpenNews } from './news-view'
 import type { ListAnswer } from './protocol'
-import { countedSince, hours, notRead, partsOf, timeByBot, timeNote, type BotTime } from './time'
+import { countedSince, hours, notRead, partsOf, timeByBot, timeDot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
@@ -228,7 +228,7 @@ function markChips(graph: Graph, moving: number, listed: boolean): string {
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
   circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.',
-  time: 'The places are those of the Circle. The bigger a bot, the longer it worked, and the busiest say how long. Everything else steps back, but for what needs you.',
+  time: 'The places are those of the Circle. The ring around a bot fills up with the time it worked, and the busiest say how long. Everything else steps back, but for what needs you.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
   timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
@@ -269,7 +269,10 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
       return [[cell('bright'), `${mail}, the one of the row and the one of the column. Bigger means more`], [cell('square'), 'The same with a bot that has no column. +2 means two more of them'], ...levels(cell), asks]
     case 'time':
       return [
-        ['<span class="key-sizes"><i></i><i></i></span>', `How long a bot worked in ${period}: its own chats and all its workers together, on every server. Twice the area is twice the time. Two workers side by side for an hour are 2 hours, so a bot can have more hours than the clock`],
+        [
+          `<svg class="key-time" width="22" height="22" aria-hidden="true">${timeDot({ x: 11, y: 11, r: 10 }, 0.7)}</svg>`,
+          `How long a bot worked in ${period}. A full ring is the bot that worked most, or one hour if none worked that long. Faint as a whole: no work, or next to none. Its own chats and all its workers count together, on every server, so a bot can have more hours than the clock`
+        ],
         ...mailRows,
         toYou
       ]
@@ -1043,13 +1046,14 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .key-live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; vertical-align: 1px; }
 .key-live.chat { width: 3.2px; height: 3.2px; border: 1.4px solid var(--bt-green); background: none; }
 .key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: -1px; }
-.key-dot.mac-0, .bar .mac-0, .bt-graph .mac-0 .node-dot { background: #14b8a6; fill: #14b8a6; }
-.key-dot.mac-1, .bar .mac-1, .bt-graph .mac-1 .node-dot { background: #3b82f6; fill: #3b82f6; }
-.key-dot.mac-2, .bar .mac-2, .bt-graph .mac-2 .node-dot { background: #a855f7; fill: #a855f7; }
-.key-dot.mac-3, .bar .mac-3, .bt-graph .mac-3 .node-dot { background: #f97316; fill: #f97316; }
-.key-dot.mac-4, .bar .mac-4, .bt-graph .mac-4 .node-dot { background: #ec4899; fill: #ec4899; }
-.key-dot.mac-5, .bar .mac-5, .bt-graph .mac-5 .node-dot { background: #a16207; fill: #a16207; }
-.key-dot.mac-6, .bar .mac-6, .bt-graph .mac-6 .node-dot { background: #94a3b8; fill: #94a3b8; }
+.mac-0 { --bt-server: #14b8a6; }
+.mac-1 { --bt-server: #3b82f6; }
+.mac-2 { --bt-server: #a855f7; }
+.mac-3 { --bt-server: #f97316; }
+.mac-4 { --bt-server: #ec4899; }
+.mac-5 { --bt-server: #a16207; }
+.mac-6 { --bt-server: #94a3b8; }
+.key-dot, .bar i, .bt-graph .node-dot { background: var(--bt-server); fill: var(--bt-server); }
 .bt-graph { display: block; margin: 0 auto; font-family: var(--orca-font-sans, system-ui, sans-serif); }
 .bt-graph .node { cursor: pointer; }
 .bt-graph .node-dot { stroke: var(--orca-background); stroke-width: 2; }

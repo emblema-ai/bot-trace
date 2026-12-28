@@ -21,8 +21,8 @@ it has saved.
    **live** above the graph for [a list of them all](#the-list-of-what-is-live).
 5. **Which bots are idle because of you.** An orange ring: the bot needs you and nothing of it runs
    until you answer. That is lost time, so answer these bots first.
-6. **Which bots worked most.** Pick **Working time** in the Layout menu: the bigger a bot, the longer it
-   and its workers worked. See [Working time](#working-time).
+6. **Which bots worked most.** Pick **Working time** in the Layout menu: the ring around a bot fills up with
+   the time it and its workers worked. See [Working time](#working-time).
 
 A green dot is a worker the bot started. Its session is open, which does not mean that it is busy. A
 small green ring is a chat in the bot's own folder, and it is there only while that chat works. A chat
@@ -106,7 +106,7 @@ keeps the one you pick.
 | Layout | How it shows your bots |
 | --- | --- |
 | **Circle**, the default | In a ring around You: bots that write to each other most sit side by side, and those without mail at the bottom. |
-| **Working time** | The Circle again, with each bot as big as the time it worked. See [Working time](#working-time). |
+| **Working time** | The Circle again, with a ring around each bot that fills up with the time it worked. See [Working time](#working-time). |
 | **Lines** | One row for each bot: on the left bows for the mail between them, on the right what each asks you. |
 | **Closer to you** | You are the bar, and the longer a bot waits for you, the closer it stands. |
 | **Timeline** | One row for each bot, with time from left to right: how long each item waits, and when each message went. |
@@ -122,15 +122,17 @@ you see Circle now. The tab keeps its name.
 
 ### Working time
 
-**New in 0.18.0.** This layout has every bot where the Circle has it. The area of a bot is how long it worked
-in the last 24 hours or 7 days: its own chats and all its workers together, on every server. The busiest, up
-to six, say it beside their name, such as "5h 20m", from 10 hours on in whole hours. Point at a bot, or click
-it, to see how much of it was its own chats and how much its workers; the details also say on which server.
-The mail and the bots that worked little step back. What needs you is as strong as in the Circle.
+**New in 0.18.0.** This layout has every bot where the Circle has it, a dot with a ring around it. The ring
+fills up, clockwise from the top, with the time the bot worked in the last 24 hours or 7 days: its own chats
+and all its workers together, on every server. **A full ring is the bot that worked most**, or one hour if
+none worked that long. The busiest, up to six, say their time beside their name, such as "5h 20m", from 10
+hours on in whole hours. Point at a bot, or click it, to see how much of it was its own chats and how much its
+workers; the details also say on which server. The mail steps back, and what needs you is as strong as in the
+Circle.
 
-One measure holds for all: twice the area is twice the time. A bot that did not work is a small dot, and one
-that worked very much gets as big as there is room, while the others get smaller by as much. Two workers side
-by side for an hour are 2 hours, so a bot can have more than 24 hours in a day.
+One measure holds for all: half a ring is half the time of a full one. Under 3% is drawn as 3%, so that it can
+be seen. A bot that is faint as a whole did not work, or less than half a percent of a full ring. Two workers
+side by side for an hour are 2 hours, so a bot can have more than 24 hours in a day.
 
 Orca does not keep how long a bot worked, so Bot Trace adds it up itself. Each minute it looks at which chats
 work and since when, with commands it runs anyway. It reads no chat for this, and counts no tokens.

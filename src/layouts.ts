@@ -77,10 +77,13 @@ export const LAYOUT_CSS = `
 :where(.bt-graph.time) .edge:where(:not(.near, :hover, :focus-visible)) .edge-count { display: none; }
 :where(.bt-graph.time) .node.quiet { opacity: 1; }
 .bt-graph.time :is(.some, .none):not(.asks, .selected) .node-label { fill: var(--orca-muted-foreground); }
-.bt-graph.time .some .node-dot { opacity: .72; }
-.bt-graph.time .none .node-dot { opacity: .38; }
-.bt-graph.time .stuck-ring { stroke-width: 2; opacity: .75; }
-.bt-graph.time :is(.live-dot, .live-ring, .live-more) { opacity: .75; }
+.time-back { fill: var(--orca-background); stroke: var(--orca-background); stroke-width: 2; }
+.bt-graph .node.selected .time-back { stroke: #6366f1; }
+.bt-graph .node:focus-visible .time-back { stroke: var(--orca-ring); }
+.time-ring, .time-rest { fill: none; stroke: var(--bt-server); }
+.time-rest { opacity: .26; }
+.time-dot { fill: var(--bt-server); }
+.bt-graph .none .time-dot { opacity: .4; }
 .bt-graph .after { font-weight: 700; }
 .graph-note { margin: 2px 0 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .bt-graph.timeline :is(.bright, .medium, .faint) { opacity: 1; }
@@ -110,9 +113,7 @@ export const LAYOUT_CSS = `
 .key-wait { display: inline-block; width: 26px; height: 9px; border: 1.5px solid #f59e0b; border-radius: 3px; background: color-mix(in srgb, #f59e0b 14%, var(--orca-background)); }
 .key-wait.idle { background: #f59e0b; }
 .key-pull { display: inline-block; width: 26px; height: 5px; background: #f59e0b; vertical-align: 2px; }
-.key-sizes { display: inline-flex; align-items: center; gap: 3px; }
-.key-sizes i { width: 6px; height: 6px; border-radius: 50%; background: var(--orca-muted-foreground); }
-.key-sizes i + i { width: 17px; height: 17px; background: var(--orca-foreground); }
+.key-time { --bt-server: var(--orca-foreground); vertical-align: -6px; }
 .key-cell { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--orca-foreground); vertical-align: -1px; }
 .key-cell.medium { opacity: .55; }
 .key-cell.faint { opacity: .2; }

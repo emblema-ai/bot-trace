@@ -1,9 +1,9 @@
-// The Working time layout: the Circle (circle.ts), where the area of a bot is how long it worked in the picked
-// period: its own chats and all its workers together, on every server (worktime.ts). The places are those of the
-// Circle, so a bot that worked much more than the others only gets as big as there is room, and all the others
-// are smaller by as much. The busiest say their time beside their name; the rest steps back (LAYOUT_CSS).
-import { layoutCircle, leastWidth, widthAfter, type Spot } from './circle'
-import { badgeAt, graphSvg, type DrawOptions, type Graph, type Layout } from './graph'
+// The Working time layout: the Circle (circle.ts), where each bot is a dot in a ring that fills up with the time
+// it worked in the picked period: its own chats and all its workers together, on every server (worktime.ts). A
+// full ring is the bot that worked most. The busiest say their time beside their name; the rest steps back
+// (LAYOUT_CSS).
+import { layoutCircle } from './circle'
+import { graphSvg, type DrawOptions, type Graph, type Layout, type Placed } from './graph'
 import { HOUR, WINDOWS, type Window } from './model'
 import { hhmm } from './parts'
 import type { Ring } from './ring'
@@ -19,8 +19,12 @@ export function hours(ms: number): string {
   return m % 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m / 60}h`
 }
 
-/** As it stands beside a name: from 10 hours on without the minutes, which the tooltip has. */
-const shortHours = (ms: number) => (ms >= 10 * HOUR ? `${Math.round(ms / HOUR)}h` : hours(ms))
+/** As it stands beside a name: from 10 hours on without the minutes, which the tooltip has. And as "5.3h", for
+ * where a narrow panel has no room for "5h 20m". */
+const shortHours = (ms: number): string[] => {
+  if (ms >= 10 * HOUR) return [`${Math.round(ms / HOUR)}h`]
+  return ms >= HOUR ? [hours(ms), `${Math.round((10 * ms) / HOUR) / 10}h`] : [hours(ms)]
+}
 
 /** How long one bot worked in a period, all of it in whole minutes, so that the parts add up. */
 export type BotTime = Worked & { all: number; servers: { server: string; all: number }[] }
@@ -60,57 +64,40 @@ export function timeNote(times: WorkTimes | null, period: Window, now: number): 
 }
 
 // ---------------------------------------------------------------------------------------------
-// The sizes
+// The dot and its ring
 
-/** The radius of a bot that did not work, or next to nothing. */
-export const LEAST_R = 4.5
-/** The biggest one, by the width of the panel: beside it there is still room for its name. */
-const mostR = (width: number) => Math.min(30, Math.max(20, width / 18))
-/** A busiest bot with less than this is not drawn at full size: soon after the start nobody worked much. */
+/** A full ring is at least this much: soon after the start nobody worked much. */
 const FULL_FROM = HOUR
-/** A name keeps this much room beside its bot, or what it needs in two lines. */
-const LEAST_NAME = 52
+/** Less than this part of a full ring is as good as no work, and what is more fills at least a part one can see. */
+const COUNTS_FROM = 0.005
+const LEAST_PART = 0.03
 /** The time is said of this many bots at most, and of none with less than this part of the longest. */
 const SAID = 6
 const SAID_FROM = 0.1
 
-type Round = { x: number; y: number; r: number }
-/** What of a bot must stay clear of others. A row of live dots counts by its middle: it can move aside. */
-const roundOf = ({ x, y, r, node }: Spot): Round[] => [
-  { x, y, r: r + (node.stuck > 0 || node.idle ? 5.5 : 1.5) },
-  ...(node.needsYou > 0 ? [{ x: x + badgeAt(r), y: y - badgeAt(r), r: 9 }] : []),
-  ...(node.live.length > 0 ? [{ x, y: y + r + 6, r: 4 }] : [])
-]
-
-/** Whether every bot is clear of the others and of You, and its name still has room. */
-function allClear(spots: readonly Spot[], room: { width: number; youR: number }): boolean {
-  const rounds = spots.map(roundOf)
-  const meet = (a: readonly Round[], b: readonly Round[]) => a.some((p) => b.some((q) => Math.hypot(p.x - q.x, p.y - q.y) < p.r + q.r + 1))
-  const you: Round[] = [{ x: 0, y: 0, r: room.youR + 6 }]
-  return spots.every((s, i) => {
-    // Straight over or under You a name stands in the middle and has the whole width.
-    const beside = room.width / 2 - Math.abs(s.x) - Math.abs(s.nx) * (s.r + 12) - 4
-    const least = Math.max(Math.min(LEAST_NAME, leastWidth(s.node.label)), widthAfter(s.after))
-    if (Math.abs(s.nx) > 0.02 && s.r > LEAST_R && beside < least) return false
-    return !meet(rounds[i], you) && rounds.every((other, j) => j <= i || !meet(rounds[i], other))
-  })
+/** How much of its ring a time fills, from 0 to 1. `longest`: the time of the bot that worked most. */
+export function partOf(time: number, longest: number): number {
+  const part = time / Math.max(FULL_FROM, longest)
+  return part < COUNTS_FROM ? 0 : Math.max(LEAST_PART, part)
 }
 
-/** Makes the area of each bot as its time, by one measure for all: the biggest at which nothing covers anything. */
-function resize(spots: readonly Spot[], timeOf: (s: Spot) => number, room: { width: number; youR: number }): void {
-  const longest = Math.max(FULL_FROM, ...spots.map(timeOf))
-  const fits = (biggest: number) => {
-    for (const s of spots) s.r = Math.round(10 * Math.max(LEAST_R, biggest * Math.sqrt(timeOf(s) / longest))) / 10
-    return allClear(spots, room)
-  }
-  let [low, high] = [LEAST_R, mostR(room.width)]
-  if (fits(high)) return
-  for (let turn = 0; turn < 8; turn++) {
-    const middle = (low + high) / 2
-    if (fits(middle)) low = middle
-    else high = middle
-  }
-  fits(low)
+const n2 = (n: number) => Math.round(n * 100) / 100
+
+/**
+ * A dot in a ring that is full, clockwise from the top, up to `part`. The outer edge of the ring is that of the
+ * dot in the Circle. Under both lies the background, so that no line shows between them.
+ */
+export function timeDot({ x, y, r }: Pick<Placed, 'x' | 'y' | 'r'>, part: number): string {
+  // Drawn for a radius of 10.5: a ring 3.2 wide, and a dot 5.6 smaller than its edge.
+  const wide = n2((r * 3.2) / 10.5)
+  const middle = r - wide / 2
+  const circle = (cls: string, radius: number, more = '') => `<circle class="${cls}" cx="${n2(x)}" cy="${n2(y)}" r="${n2(radius)}"${more}/>`
+  const stroke = ` stroke-width="${wide}"`
+  const angle = part * 2 * Math.PI
+  const end = `${n2(x + middle * Math.sin(angle))},${n2(y - middle * Math.cos(angle))}`
+  const full =
+    part <= 0 ? '' : part >= 0.999 ? circle('time-ring', middle, stroke) : `<path class="time-ring" d="M${n2(x)},${n2(y - middle)} A${n2(middle)},${n2(middle)} 0 ${part > 0.5 ? 1 : 0} 1 ${end}"${stroke}/>`
+  return circle('time-back', r + 1) + circle('time-rest', middle, stroke) + full + circle('time-dot', (r * 4.9) / 10.5)
 }
 
 type Times = ReadonlyMap<string | null, BotTime> | null
@@ -118,19 +105,17 @@ type Times = ReadonlyMap<string | null, BotTime> | null
 export function layoutTime(g: Graph, width: number, ring: Ring, times: Times): Layout {
   const timeOf = (id: string) => times?.get(id)?.all ?? 0
   const bots = g.nodes.filter((n) => n.kind === 'bot' && timeOf(n.id) > 0).sort((a, b) => timeOf(b.id) - timeOf(a.id))
-  const said = new Set(bots.slice(0, SAID).filter((n) => timeOf(n.id) >= SAID_FROM * timeOf(bots[0].id)).map((n) => n.id))
-  const layout = layoutCircle(g, width, ring, (spots, room) => {
-    for (const s of spots) if (said.has(s.node.id)) s.after = shortHours(timeOf(s.node.id))
-    resize(spots, (s) => timeOf(s.node.id), room)
-  })
+  const longest = bots.length > 0 ? timeOf(bots[0].id) : 0
+  const said = new Map(bots.slice(0, SAID).filter((n) => timeOf(n.id) >= SAID_FROM * longest).map((n) => [n.id, shortHours(timeOf(n.id))]))
+  const layout = layoutCircle(g, width, ring, said)
   for (const n of g.nodes) {
     const p = layout.nodes.get(n.id)
     if (!p || n.kind === 'you') continue
     const time = times?.get(n.id)
-    p.as = `${said.has(n.id) ? 'busy' : time ? 'some' : 'none'}${n.needsYou > 0 ? ' asks' : ''}`
+    p.as = `${said.has(n.id) ? 'busy' : partOf(timeOf(n.id), longest) > 0 ? 'some' : 'none'}${n.needsYou > 0 ? ' asks' : ''}`
     if (times) p.note = time ? `worked ${hours(time.all)}: ${partsOf(time)}` : 'no work counted'
   }
-  return { ...layout, name: 'time', thickness: 0.5 }
+  return { ...layout, name: 'time', thickness: 0.5, dot: (p) => timeDot(p, partOf(timeOf(p.id), longest)) }
 }
 
 export const drawTime = (g: Graph, opts: DrawOptions & { width: number; ring: () => Ring; times?: Times }): string => graphSvg(g, layoutTime(g, opts.width, opts.ring(), opts.times ?? null), opts)

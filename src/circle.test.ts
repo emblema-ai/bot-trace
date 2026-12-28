@@ -24,18 +24,17 @@ function pointsOf(d: string): { x: number; y: number }[] {
 
 const lineOf = (l: Layout, e: GraphEdge) => l.line(e, l.nodes.get(e.from)!, l.nodes.get(e.to)!, e.kind === 'mail' ? e.ways.map((w) => w.to) : [e.to], 9)
 
-/** How long the bots worked, in minutes by their place in the ring: what the Working time layout has to draw. */
-const WORKED: Record<string, (index: number, bots: number) => number> = {
+/** How long the bots worked, in minutes by their place in the ring: the Working time layout writes some of it
+ * beside their names. */
+const WORKED: Record<string, (index: number) => number> = {
   'a normal day': (i) => [310, 95, 0, 1210, 18, 640, 0, 430][i % 8],
-  'one worked far more': (i, bots) => (i === Math.floor(bots / 2) ? 6000 : (i % 4) * 9),
-  // The longest words that a time can be.
-  'all the same': () => 599,
-  'two beside each other': (i) => (i < 2 ? 900 : 0)
+  // The longest words that a time can be, side by side.
+  'all the same': () => 599
 }
 
 type Drawn = { g: Graph; layout: Layout; where: string; ring: Ring }
 let drawn: Drawn[] | null = null
-/** Every crowd at every width: as the Circle, and with the bots as big as their working time makes them. */
+/** Every crowd at every width: as the Circle, and as Working time, with its words beside the names. */
 function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => void): void {
   drawn ??= CROWDS.flatMap((options) => {
     const snap = crowd(options)
@@ -43,7 +42,7 @@ function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => vo
     const ring = newRing(snap, NOW)
     const order = [...ring.talk, ...ring.quiet]
     const times = (minutes: (typeof WORKED)[string]) =>
-      new Map(order.map((name, i): [string, BotTime] => [name, { own: 0, workers: 0, servers: [], all: minutes(i, order.length) * 60_000 }]).filter(([, t]) => t.all > 0))
+      new Map(order.map((name, i): [string, BotTime] => [name, { own: 0, workers: 0, servers: [], all: minutes(i) * 60_000 }]).filter(([, t]) => t.all > 0))
     return WIDTHS.flatMap((width) => {
       const where = `${options.bots} bots${options.full ? ', all marks,' : ''} at ${width}`
       return [{ g, layout: layoutCircle(g, width, ring), where, ring }, ...Object.entries(WORKED).map(([what, minutes]) => ({ g, layout: layoutTime(g, width, ring, times(minutes)), where: `${what}: ${where}`, ring }))]
