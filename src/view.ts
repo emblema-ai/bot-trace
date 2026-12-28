@@ -14,7 +14,7 @@ import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span
 import { VERSION, knownVersion } from './news'
 import { NEWS_CSS, newsFoot, newsTop, type OpenNews } from './news-view'
 import type { ListAnswer } from './protocol'
-import { countedSince, hours, notRead, partsOf, timeByBot, timeDot, timeNote, type BotTime } from './time'
+import { countedSince, hours, notRead, partsOf, stuckDot, timeByBot, timeDot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
@@ -204,22 +204,25 @@ function named(names: string[], none: string, some: string): string {
 /** The items that wait on the user, and how many bots they are from, for the tooltip of their number. */
 const itemsFrom = (items: readonly NeedsYouItem[]) => `${plural(items.length, 'item')} from ${plural(new Set(items.map((i) => i.bot)).size, 'bot')} in Needs you. Go to the list`
 
+/** The dot of a bot with a stuck worker in Working time. */
+const KEY_STUCK = `<svg class="key-stuck" width="12" height="12" aria-hidden="true">${stuckDot(6, 6, 6)}</svg>`
+
 /**
  * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs you
  * counts the items, as the number on You does: a bot can have many. Idle and stuck count the bots
- * that carry the ring. Live counts the small marks under the bots: a dot for each worker, a ring for
- * each chat of a bot's own at work; it opens the list of them. Moving counts pieces of work, which have
- * no mark.
+ * that carry the ring; in Working time, where no bot has an outer ring, stuck has the red dot and idle
+ * no mark. Live counts the small marks under the bots: a dot for each worker, a ring for each chat of a
+ * bot's own at work; it opens the list of them. Moving counts pieces of work, which have no mark.
  */
-function markChips(graph: Graph, moving: number, listed: boolean): string {
+function markChips(graph: Graph, moving: number, listed: boolean, layout: LayoutName): string {
   const m: Marks = graphMarks(graph)
   const live = liveCount(m.live)
   const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
   return (
     '<div class="chips marks">' +
     `<button ${cls('waiting', m.needsYou)} data-jump="waiting"${attr('title', itemsFrom(graph.items))}><i class="key-badge blank"></i>${times('needs you', m.needsYou)}</button>` +
-    `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}><i class="key-ring idle"></i>${times('idle', m.idle.length)}</span>` +
-    `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}><i class="key-ring"></i>${times('stuck', m.stuck.length)}</button>` +
+    `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}>${layout === 'time' ? '' : '<i class="key-ring idle"></i>'}${times('idle', m.idle.length)}</span>` +
+    `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}>${layout === 'time' ? KEY_STUCK : '<i class="key-ring"></i>'}${times('stuck', m.stuck.length)}</button>` +
     `<button ${cls('live', live.all)} data-action="live" aria-expanded="${listed}"${listed ? ' aria-controls="live-list"' : ''}${attr('title', `${named(m.live.map((b) => `${b.name} ×${b.workers + b.chats}`), 'No bot has a live worker or a chat at work', `${liveWords(live)}. In ${plural(m.live.length, 'bot')}`)}. ${listed ? 'Close' : 'Open'} the list`)}><i class="key-live"></i><i class="key-live chat"></i>${times('live', live.all)}${icon('down')}</button>` +
     `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck, waiting on you nor done">${times('moving', moving)}</span>` +
     '</div>'
@@ -229,7 +232,7 @@ function markChips(graph: Graph, moving: number, listed: boolean): string {
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
   circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.',
-  time: 'The places are those of the Circle. The ring around a bot fills up with the time it worked, and the busiest say how long. Everything else steps back, but for what needs you.',
+  time: 'The places are those of the Circle. The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
   timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
@@ -288,13 +291,25 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
 function graphKey(devices: readonly Device[], period: string, layout: LayoutName, more: string): string {
   const macs = devices.filter((d) => d.index < HOST_COLORS)
   const unknown = devices.reduce((sum, d) => sum + (d.workers?.unknownBot ?? 0), 0)
+  const [asks, stuck, idle]: [string, string][][] =
+    layout === 'time'
+      ? [
+          [['<span class="key-badge">3</span>', 'How many items wait on you. If nothing of the bot is running, it is idle until you answer: answer these bots first. Point at a bot, or at idle above the graph, to see which are']],
+          [[KEY_STUCK, 'A worker of this bot is stuck, and the bot needs nothing from you. One that needs you too has its orange number; point at it to see that a worker is stuck']],
+          []
+        ]
+      : [
+          [['<span class="key-badge">3</span>', 'How many items wait on you']],
+          [['<span class="key-ring"></span>', 'A worker of this bot is stuck']],
+          [['<span class="key-ring idle"></span>', 'Idle: it needs you and nothing of it is running. Answer these bots first']]
+        ]
   const rows: [string, string][] = [
     ...lineKey(period, layout),
-    ['<span class="key-badge">3</span>', 'How many items wait on you'],
-    ['<span class="key-ring"></span>', 'A worker of this bot is stuck'],
+    ...asks,
+    ...stuck,
     ['<span class="key-live"></span>', 'One dot is one live worker. Live means its session is open, not that it is busy'],
     ['<span class="key-live chat"></span>', "One small ring is one chat of the bot's own that works right now: its Home chat or another one. A chat that is only open, or waits for an answer, has none"],
-    ['<span class="key-ring idle"></span>', 'Idle: it needs you and nothing of it is running. Answer these bots first'],
+    ...idle,
     ...(macs.length > 0
       ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The server a bot lives on: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${m.mac}`).join(', ')}`] as [string, string]]
       : [])
@@ -395,7 +410,7 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
     const moving = filterMoving(snap.traces, f, now).length
     out.push(
       graph
-        ? markChips(graph, moving, ui.selection?.kind === 'live')
+        ? markChips(graph, moving, ui.selection?.kind === 'live', ui.layout)
         : '<div class="chips">' +
             `<button class="chip s-waiting" data-jump="waiting"${attr('title', itemsFrom(items))}>${items.length} waiting on you</button>` +
             `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${filterStuck(snap.stuck, snap.traces, f, now).length} stuck</button>` +
@@ -1046,6 +1061,7 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .key-badge.blank { min-width: 11px; width: 11px; height: 11px; border-radius: 50%; }
 .key-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #ef4444; vertical-align: -1px; }
 .key-ring.idle { border-color: #f59e0b; }
+.key-stuck { display: inline-block; vertical-align: -2px; }
 .key-live { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #22c55e; vertical-align: 1px; }
 .key-live.chat { width: 3.2px; height: 3.2px; border: 1.4px solid var(--bt-green); background: none; }
 .key-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: -1px; }

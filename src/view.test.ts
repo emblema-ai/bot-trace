@@ -553,9 +553,11 @@ test('the picked layout is remembered, and one it does not know falls back to Ci
   assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify({ ring }))).ring, ring)
 })
 
-test('a layout changes the picture and what Explain says of it, and nothing else on the page', () => {
+test('a layout changes the picture, its marks and what Explain says of it, and nothing else on the page', () => {
   const place = /<div class="legend-body">[^]*?<\/div><\/details>(<p class="graph-note">[^<]*<\/p>)?/
-  const rest = (html: string) => html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, '')
+  // Working time has no outer rings, so the badges over it show none: a red dot for stuck, and nothing for idle.
+  const marks = (html: string) => html.replace(/(<(?:span|button) class="chip m-(?:idle|stuck)[^>]*>)(?:<i class="key-ring(?: idle)?"><\/i>|<svg class="key-stuck".*?<\/svg>)?/g, '$1')
+  const rest = (html: string) => marks(html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, ''))
   const svg = (html: string) => /<svg [^>]*class="bt-graph[^]*?<\/svg>/.exec(html)![0]
   const seen = new Set<string | undefined>()
   for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
@@ -567,6 +569,13 @@ test('a layout changes the picture and what Explain says of it, and nothing else
   }
   // Every layout has a picture and an explanation of its own.
   assert.equal(seen.size, 2 * Object.keys(LAYOUTS).length)
+  // The badges over it have the marks of the picture. That of idle says its names in either case.
+  const badge = (layout: LayoutName, name: string) => new RegExp(`<(?:span|button) class="chip m-${name}[^>]*>(?:<[iu]|<svg|[^<]*<b)[^>]*>`).exec(view({ layout }))![0]
+  for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
+    assert.equal(/class="key-ring idle"/.test(badge(layout, 'idle')), layout !== 'time', layout)
+    assert.match(badge(layout, 'idle'), /title="Idle until you answer: /)
+    assert.match(badge(layout, 'stuck'), layout === 'time' ? /data-jump="stuck".*<svg class="key-stuck"/ : /data-jump="stuck".*<i class="key-ring"/)
+  }
 })
 
 test('Explain has the marks of the layout that shows, and no others', () => {
@@ -576,6 +585,9 @@ test('Explain has the marks of the layout that shows, and no others', () => {
     ['<svg class="key-line needs-you', /class="edge needs-you( near)?"/],
     ['class="key-pull"', /class="edge needs-you pull/],
     ['class="key-age"', /class="ask-age"/],
+    ['class="key-ring"', /class="stuck-ring"/],
+    ['class="key-ring idle"', /class="idle-ring"/],
+    ['class="key-stuck"', /class="time-dot stuck"/],
     ['class="key-wait idle"', /class="wait-box"/],
     ['class="key-cell bright"', /<circle class="cell-dot"/],
     ['class="key-cell square"', /<rect class="cell-dot"/]
@@ -585,7 +597,7 @@ test('Explain has the marks of the layout that shows, and no others', () => {
     const page = view({ layout, explain: true }, { answer: { snapshot: snap, refreshing: false, error: null }, now: CROWD_NOW })
     const [, key, picture] = /<div class="legend-body">([^]*?)<\/details>[^]*?(<svg [^>]*class="bt-graph[^]*?<\/svg>)/.exec(page)!
     for (const [mark, drawn] of marks) assert.equal(key.includes(mark), drawn.test(picture), `${mark} in ${layout}`)
-    for (const mark of ['key-badge', 'key-ring', 'key-live', 'key-live chat', 'key-ring idle', 'key-dot mac-0']) assert.ok(key.includes(`class="${mark}"`), `${mark} in ${layout}`)
+    for (const mark of ['key-badge', 'key-live', 'key-live chat', 'key-dot mac-0']) assert.ok(key.includes(`class="${mark}"`), `${mark} in ${layout}`)
   }
 })
 

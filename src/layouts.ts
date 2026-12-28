@@ -83,7 +83,9 @@ export const LAYOUT_CSS = `
 .time-ring, .time-rest { fill: none; stroke: var(--bt-server); }
 .time-rest { opacity: .26; }
 .time-dot { fill: var(--bt-server); }
-.bt-graph .none .time-dot { opacity: .4; }
+.time-dot.stuck { fill: #ef4444; }
+.time-bar { fill: none; stroke: #fff; stroke-linecap: round; }
+.bt-graph .none .time-dot:not(.stuck) { opacity: .4; }
 .bt-graph .after { font-weight: 700; }
 .graph-note { margin: 2px 0 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .bt-graph.timeline :is(.bright, .medium, .faint) { opacity: 1; }

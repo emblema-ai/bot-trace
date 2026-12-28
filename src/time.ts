@@ -1,7 +1,8 @@
 // The Working time layout: the Circle (circle.ts), where each bot is a dot in a ring that fills up with the time
 // it worked in the picked period: its own chats and all its workers together, on every server (worktime.ts). A
 // full ring is the bot that worked most. The busiest say their time beside their name; the rest steps back
-// (LAYOUT_CSS).
+// (LAYOUT_CSS). The ring says nothing else, and no bot has another one around it: how a bot stands is in the
+// middle, as the number of items that need you, or a red dot for a stuck worker.
 import { layoutCircle } from './circle'
 import { graphSvg, type DrawOptions, type Graph, type Layout, type Placed } from './graph'
 import { HOUR, WINDOWS, type Window } from './model'
@@ -84,10 +85,19 @@ export function partOf(time: number, longest: number): number {
 const n2 = (n: number) => Math.round(n * 100) / 100
 
 /**
- * A dot in a ring that is full, clockwise from the top, up to `part`. The outer edge of the ring is that of the
- * dot in the Circle. Under both lies the background, so that no line shows between them.
+ * The dot of a bot with a stuck worker: red, with a white bar. Red alone is too near to the colours of some servers,
+ * and to more of them for who sees red and green badly.
  */
-export function timeDot({ x, y, r }: Pick<Placed, 'x' | 'y' | 'r'>, part: number): string {
+export function stuckDot(x: number, y: number, r: number): string {
+  const half = r * 0.56
+  return `<circle class="time-dot stuck" cx="${n2(x)}" cy="${n2(y)}" r="${n2(r)}"/><path class="time-bar" d="M${n2(x - half)},${n2(y)}H${n2(x + half)}" stroke-width="${n2(r * 0.38)}"/>`
+}
+
+/**
+ * A dot in a ring that is full, clockwise from the top, up to `part`. The outer edge of the ring is that of the
+ * dot in the Circle. Under both lies the background, so that no line shows between them. `stuck`: the dot says so.
+ */
+export function timeDot({ x, y, r }: Pick<Placed, 'x' | 'y' | 'r'>, part: number, stuck = false): string {
   // Drawn for a radius of 10.5: a ring 3.2 wide, and a dot 5.6 smaller than its edge.
   const wide = n2((r * 3.2) / 10.5)
   const middle = r - wide / 2
@@ -97,7 +107,8 @@ export function timeDot({ x, y, r }: Pick<Placed, 'x' | 'y' | 'r'>, part: number
   const end = `${n2(x + middle * Math.sin(angle))},${n2(y - middle * Math.cos(angle))}`
   const full =
     part <= 0 ? '' : part >= 0.999 ? circle('time-ring', middle, stroke) : `<path class="time-ring" d="M${n2(x)},${n2(y - middle)} A${n2(middle)},${n2(middle)} 0 ${part > 0.5 ? 1 : 0} 1 ${end}"${stroke}/>`
-  return circle('time-back', r + 1) + circle('time-rest', middle, stroke) + full + circle('time-dot', (r * 4.9) / 10.5)
+  const dot = (r * 4.9) / 10.5
+  return circle('time-back', r + 1) + circle('time-rest', middle, stroke) + full + (stuck ? stuckDot(x, y, dot) : circle('time-dot', dot))
 }
 
 /** The badge of a bot that needs you takes the place of its dot, inside the ring: beside it, it would lie on the
@@ -112,6 +123,8 @@ export function layoutTime(g: Graph, width: number, ring: Ring, times: Times): L
   const bots = g.nodes.filter((n) => n.kind === 'bot' && timeOf(n.id) > 0).sort((a, b) => timeOf(b.id) - timeOf(a.id))
   const longest = bots.length > 0 ? timeOf(bots[0].id) : 0
   const said = new Map(bots.slice(0, SAID).filter((n) => timeOf(n.id) >= SAID_FROM * longest).map((n) => [n.id, shortHours(timeOf(n.id))]))
+  // What the owner can act on goes first: a bot that needs them has its number, stuck or not.
+  const stuck = new Set(g.nodes.filter((n) => n.stuck > 0 && n.needsYou === 0).map((n) => n.id))
   const layout = layoutCircle(g, width, ring, said)
   for (const n of g.nodes) {
     const p = layout.nodes.get(n.id)
@@ -121,7 +134,7 @@ export function layoutTime(g: Graph, width: number, ring: Ring, times: Times): L
     p.middle = badgeIn(p.r)
     if (times) p.note = time ? `worked ${hours(time.all)}: ${partsOf(time)}` : 'no work counted'
   }
-  return { ...layout, name: 'time', thickness: 0.5, dot: (p) => timeDot(p, partOf(timeOf(p.id), longest)) }
+  return { ...layout, name: 'time', thickness: 0.5, dot: (p) => timeDot(p, partOf(timeOf(p.id), longest), stuck.has(p.id)) }
 }
 
 export const drawTime = (g: Graph, opts: DrawOptions & { width: number; ring: () => Ring; times?: Times }): string => graphSvg(g, layoutTime(g, opts.width, opts.ring(), opts.times ?? null), opts)

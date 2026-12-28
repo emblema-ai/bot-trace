@@ -36,7 +36,7 @@ test('every layout shows every bot, every line and You once, at any width', () =
       }
 })
 
-test('in every layout a bot keeps its server colour, its live marks, its badge and its ring', () => {
+test('in every layout a bot keeps its server colour, its live marks, its badge and its ring, which in Working time is in its middle', () => {
   for (const full of [false, true]) {
     const snap = crowd({ bots: 24, items: 12, pairs: 30, full })
     const g = graphOf(snap)
@@ -56,8 +56,10 @@ test('in every layout a bot keeps its server colour, its live marks, its badge a
         assert.ok(rings + dots <= 5 && rings + dots >= Math.min(3, n.live.length), where)
         for (const [kind, drawn] of [['chat', rings], ['worker', dots]] as const) assert.equal(drawn > 0, n.live.some((l) => l.kind === kind), `${kind}: ${where}`)
         assert.equal(/class="badge-count[^>]*>(\d+)</.exec(html)?.[1] ?? '0', String(n.needsYou), where)
-        assert.equal(html.includes('class="stuck-ring"'), n.stuck > 0, where)
-        assert.equal(html.includes('class="idle-ring"'), n.idle && n.stuck === 0, where)
+        const outer = name !== 'time'
+        assert.equal(html.includes('class="stuck-ring"'), outer && n.stuck > 0, where)
+        assert.equal(html.includes('class="idle-ring"'), outer && n.idle && n.stuck === 0, where)
+        assert.equal(html.includes('class="time-dot stuck"'), !outer && n.stuck > 0 && n.needsYou === 0, where)
       }
       assert.ok(marks.needsYou > 0 && marks.stuck.length > 0)
       assert.ok(marks.live.some((b) => b.chats > 0) && marks.live.some((b) => b.workers > 0))

@@ -259,7 +259,8 @@ export type Placed = {
   /** A class of the layout's own for this bot, and what its tooltip says besides. */
   as?: string
   note?: string
-  /** The radius of its badge where that is in the middle of the bot, as its layout draws one with room there. */
+  /** The radius of its badge where that is in the middle of the bot, as its layout draws one with room there. The
+   * middle then says all there is to say of how the bot stands, so it has no outer ring. */
   middle?: number
   /** Where the label of a bot is: its near end (or, for `center`, its middle) and its middle line. */
   label?: { x: number; y: number; width: number; height: number; leader: string | null }
@@ -282,7 +283,7 @@ export type Layout = {
   nodes: Map<string, Placed>
   /** How thick the lines are drawn: 1 is as `strokeFor` says. */
   thickness: number
-  /** How it draws a bot, if not as one dot in the colour of its server. Rings and marks stay as they are. */
+  /** How it draws a bot, if not as one dot in the colour of its server. Outer rings and marks stay as they are. */
   dot?: (p: Placed) => string
   line: (e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number) => Line
 }
@@ -425,10 +426,13 @@ export function nodeGroup(pen: Pen, n: GraphNode, inner: string, { as = '', note
 
 type Dot = Pick<Placed, 'x' | 'y' | 'r' | 'lean' | 'dots' | 'middle'>
 
-/** A bot's dot in its server's colour, or its `own` drawing, inside a red ring (a stuck worker) or an orange one (idle). */
+/** The outer ring of a bot: a red one for a stuck worker, an orange one for idle, or none. */
+export const outerRing = (n: GraphNode, p: Pick<Placed, 'middle'>) => (p.middle ? '' : n.stuck > 0 ? 'stuck-ring' : n.idle ? 'idle-ring' : '')
+
+/** A bot's dot in its server's colour, or its `own` drawing, inside its outer ring. */
 export function nodeDot(n: GraphNode, p: Dot, own?: string): string {
   const at = `cx="${n1(p.x)}" cy="${n1(p.y)}"`
-  const ring = n.stuck > 0 ? 'stuck-ring' : n.idle ? 'idle-ring' : ''
+  const ring = outerRing(n, p)
   return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + (own ?? `<circle class="node-dot" ${at} r="${p.r}"/>`)
 }
 
@@ -471,7 +475,7 @@ export const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right 
 
 /** The room a bot's dot, ring and marks take, for what must not lie on them. */
 export function markBoxes(n: GraphNode, p: Dot): Box[] {
-  const r = p.r + (n.stuck > 0 || n.idle ? 5.5 : 1)
+  const r = p.r + (outerRing(n, p) ? 5.5 : 1)
   const boxes = [{ left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r }]
   if (n.needsYou > 0 && !p.middle) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
   if (n.live.length > 0) {

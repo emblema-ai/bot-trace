@@ -1,7 +1,7 @@
 // The Working time layout: the ring of a bot is its working time, all else is as in the Circle, and what is quiet
 // is quiet. That no two bots, names or marks lie on each other at any width circle.test.ts checks for both.
 import { assert, test } from 'orca/testing'
-import { CROWD_NOW as NOW, crowd, workTimes } from '../test/crowd'
+import { CROWD_NOW as NOW, crowd, liveRow, workTimes } from '../test/crowd'
 import { layoutCircle } from './circle'
 import { YOU, buildGraph, graphSvg, type Graph } from './graph'
 import { HOUR, WINDOWS, type Window } from './model'
@@ -28,7 +28,7 @@ test('the time is in hours and minutes, never in days', () => {
 function ringsOf(svg: string): Map<string, { part: number; dot: number; middle: number; wide: number }> {
   const out = new Map<string, { part: number; dot: number; middle: number; wide: number }>()
   for (const [, id, inner] of svg.matchAll(/<g class="node mac-[^"]*" data-node="([^"]*)"[^>]*>(.*?)<\/g>/g)) {
-    const at = (cls: string) => /cx="([-\d.]+)" cy="([-\d.]+)" r="([-\d.]+)"/.exec(inner.slice(inner.indexOf(`class="${cls}"`)))!.slice(1).map(Number)
+    const at = (cls: string) => /cx="([-\d.]+)" cy="([-\d.]+)" r="([-\d.]+)"/.exec(inner.slice(inner.indexOf(`class="${cls}`)))!.slice(1).map(Number)
     const [x, y, middle] = at('time-rest')
     const path = /class="time-ring" d="M([-\d.]+),([-\d.]+) A([-\d.]+),\3 0 ([01]) 1 ([-\d.]+),([-\d.]+)"/.exec(inner)?.slice(1).map(Number)
     let part = inner.includes('<circle class="time-ring"') ? 1 : 0
@@ -108,16 +108,65 @@ test('the dot, the gap and the ring keep their proportions, and the ring ends wh
 
 test('a bot is drawn in the one colour of its server, in two tones', () => {
   const html = view(crowd({ bots: 12, items: 3, pairs: 8, worked: (i) => (i % 3) * 200 }))
-  const colours = [...new Set(PANEL_CSS.split('\n').filter((l) => /\.time-(ring|rest|dot|back)\b/.test(l)).flatMap((l) => l.match(/var\(--[\w-]+\)|#[0-9a-f]{3,6}/g) ?? []))].sort()
+  const colours = [...new Set(PANEL_CSS.split('\n').filter((l) => /\.time-(ring|rest|dot|back)\b/.test(l)).filter((l) => !l.startsWith('.time-dot.stuck ')).flatMap((l) => l.match(/var\(--[\w-]+\)|#[0-9a-f]{3,6}/g) ?? []))].sort()
   assert.deepEqual(colours, ['#6366f1', 'var(--bt-server)', 'var(--orca-background)', 'var(--orca-ring)'], 'and what is under it, the selection and the focus')
   assert.match(PANEL_CSS, /\.time-rest \{ opacity: \.26; \}/)
-  assert.match(PANEL_CSS, /\.none \.time-dot \{ opacity: \.4; \}/)
+  assert.match(PANEL_CSS, /\.none \.time-dot:not\(\.stuck\) \{ opacity: \.4; \}/)
   for (const [, cls, inner] of html.matchAll(/<g class="(node mac-[^"]*)"[^>]*>(.*?)<\/g>/g)) assert.equal(/\bnone\b/.test(cls), !inner.includes('time-ring'), cls)
-  // Stuck and idle lie further out than the ring of the time, with a gap.
-  for (const [, inner] of view(crowd({ bots: 24, items: 12, pairs: 30, full: true, worked: () => 60 })).matchAll(/<g class="node mac-[^"]*"[^>]*>(.*?)<\/g>/g)) {
-    const outer = /class="(?:stuck|idle)-ring"[^>]* r="([\d.]+)"/.exec(inner)
-    const ring = /class="time-rest"[^>]* r="([\d.]+)" stroke-width="([\d.]+)"/.exec(inner)!.map(Number)
-    if (outer) assert.ok(Number(outer[1]) - 1.5 - (ring[1] + ring[2] / 2) > 2.4, inner)
+})
+
+test('a bot has one ring, for its time; how it stands is in the middle, and in words when you point at it', () => {
+  // Every mix of what a bot can be, for one that worked and for one that did not.
+  const mixes = [0, 1].flatMap((worked) => [0, 3].flatMap((items) => [0, 1].flatMap((stuck) => [0, 1].map((live) => ({ worked, items, stuck, live })))))
+  const snap = crowd({ bots: mixes.length, pairs: 20, worked: (i) => mixes[i].worked * (60 + i) })
+  const names = snap.botHomes.map((b) => b.name)
+  const macOf = (bot: string) => snap.botHomes.find((b) => b.name === bot)!.mac
+  const some = crowd({ bots: 8, items: 1, pairs: 0 })
+  const stuckOne = some.stuck[0]
+  snap.items = names.flatMap((bot, i) => Array.from({ length: mixes[i].items }, (_, k) => ({ ...some.items[0], key: `${bot}:${k}`, mac: macOf(bot), bot, number: 10 * i + k })))
+  snap.stuck = names.filter((_, i) => mixes[i].stuck).map((bot) => ({ ...stuckOne, bot, lane: `worker:${bot}`, mac: macOf(bot) }))
+  snap.liveWorkers = names.filter((_, i) => mixes[i].live).map((bot, i) => liveRow(bot, macOf(bot), { dispatch: `ctx_${i}` }))
+  snap.ownChats = []
+  const [time, circle] = [view(snap), view(snap, { layout: 'circle' })]
+  const outer = new Set<string>()
+  names.forEach((bot, i) => {
+    const { worked, items, stuck, live } = mixes[i]
+    const inner = new RegExp(`data-node="${bot}"[^]*?</g>`).exec(time)![0]
+    const where = `${bot}: ${JSON.stringify(mixes[i])}`
+    assert.ok(!/(stuck|idle)-ring/.test(inner), where)
+    outer.add(/class="time-back"[^>]* r="([\d.]+)"/.exec(inner)![1])
+    assert.equal(inner.includes('class="time-ring"'), worked > 0, where)
+    assert.equal(/class="badge middle"/.test(inner), items > 0, where)
+    // Red only where nothing waits on the user: the number is what they can act on.
+    assert.equal(/class="time-dot stuck"[^>]*><path class="time-bar"/.test(inner), stuck > 0 && items === 0, where)
+    // The words are those of the Circle, and say both.
+    const words = label(time, bot)
+    assert.equal(words.replace(/ · (worked|no work) .*/, ''), label(circle, bot), where)
+    assert.ok(words.includes(` · ${stuck === 1 ? '1 stuck worker' : '0 stuck workers'} · `), words)
+    assert.equal(words.includes('idle until you answer'), items > 0 && live === 0, words)
+    assert.ok(inner.includes(`<title>${words}</title>`), where)
+    // A dashed line begins as near to every bot: nothing keeps the room of a ring that is not there.
+    const from = new RegExp(`data-edge="[^"]*" data-from="${bot}" data-to="${YOU}"[^]*?class="edge-line" d="M([-\\d.]+),([-\\d.]+)`).exec(time)
+    assert.equal(from !== null, items > 0, where)
+    if (!from) return
+    const [, x, y, r] = /class="time-back" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/.exec(inner)!.map(Number)
+    const gap = Math.hypot(Number(from[1]) - x, Number(from[2]) - y) - (r - 1)
+    assert.ok(Math.abs(gap - 3) < 0.2 || (live === 1 && Math.abs(gap - 10) < 0.2), `${gap}, ${where}`)
+  })
+  assert.equal(outer.size, 1, 'all are of one size')
+  assert.ok(/stuck-ring/.test(circle) && /idle-ring/.test(circle), 'the Circle keeps its outer rings')
+})
+
+test('the dot of a stuck bot is as large as the others and never faint, with a bar inside it that is no matter of colour', () => {
+  assert.match(PANEL_CSS, /\.time-dot\.stuck \{ fill: #ef4444; \}/)
+  assert.match(PANEL_CSS, /\.time-bar \{ fill: none; stroke: #fff;/)
+  for (const r of [8, 10.5, 13]) {
+    const [plain, stuck] = [false, true].map((is) => timeDot({ x: 40, y: 30, r }, 0.4, is))
+    const dot = Number(/class="time-dot" cx="40" cy="30" r="([\d.]+)"/.exec(plain)![1])
+    assert.equal(stuck.replace(/ stuck"/, '"').replace(/<path class="time-bar".*/, ''), plain)
+    const [from, to, wide] = /class="time-bar" d="M([\d.]+),30H([\d.]+)" stroke-width="([\d.]+)"/.exec(stuck)!.slice(1).map(Number)
+    // Round ends and all it stays inside the red, and it is wide enough to see.
+    assert.ok(Math.abs((from + to) / 2 - 40) < 0.011 && (to - from + wide) / 2 < dot * 0.8 && wide > 1.4, stuck)
   }
 })
 
@@ -179,7 +228,7 @@ test('what needs you is drawn as in the Circle, and nothing in the styles of thi
   const snap = crowd({ bots: 24, items: 12, pairs: 30, worked: (i) => i * 20 })
   const marks = (html: string, cls: string) => [...html.matchAll(new RegExp(`<(circle|text) class="${cls}[ "]`, 'g'))].length
   const [time, circle] = [view(snap), view(snap, { layout: 'circle' })]
-  for (const cls of ['badge', 'badge-count', 'idle-ring', 'stuck-ring', 'live-dot', 'live-ring']) assert.equal(marks(time, cls), marks(circle, cls), cls)
+  for (const cls of ['badge', 'badge-count', 'live-dot', 'live-ring']) assert.equal(marks(time, cls), marks(circle, cls), cls)
   const dashed = (html: string) => [...html.matchAll(/<g class="(edge needs-you[^"]*)"[^>]*>[^]*?stroke-width="([\d.]+)"/g)].map((m) => [m[1], m[2]])
   assert.deepEqual(dashed(time), dashed(circle))
   const own = PANEL_CSS.split('\n').filter((l) => l.includes('.bt-graph.time)') || l.includes('.bt-graph.time '))

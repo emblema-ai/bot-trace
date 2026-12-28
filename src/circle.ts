@@ -1,7 +1,7 @@
 // The Circle layout: the bots in a ring in the order of src/ring.ts, You in its centre. Lines
 // between bots bend round You; only the dashed ones of bots that need you reach it. In a narrow
 // panel the ring is higher than wide, so that it has room for every bot and its label.
-import { AFTER_GAP, MAX_DOTS, NODE_R, YOU, YOU_R, arrowhead, markBoxes, n1, overlap, placeNumbers, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Line, type Placed } from './graph'
+import { AFTER_GAP, MAX_DOTS, NODE_R, YOU, YOU_R, arrowhead, markBoxes, n1, outerRing, overlap, placeNumbers, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Line, type Placed } from './graph'
 import { textWidth, twoLines } from './parts'
 import { inRing, type Ring } from './ring'
 
@@ -266,7 +266,7 @@ export function layoutCircle(g: Graph, width: number, ring: Ring, after?: Readon
   const gapOf = (p: Placed, uy: number) => {
     const node = spotOf.get(p.id)?.node
     if (!node) return p.r + 3
-    return p.r + (node.stuck > 0 || node.idle ? 7 : 3) + (node.live.length > 0 && uy > 0.5 ? 7 : 0)
+    return p.r + (outerRing(node, p) ? 7 : 3) + (node.live.length > 0 && uy > 0.5 ? 7 : 0)
   }
 
   function line(e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number): Line {
