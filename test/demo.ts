@@ -20,16 +20,16 @@ const ago = (minutes: number) => DEMO_NOW - minutes * 60_000
 type Row = Record<string, unknown>
 type Job = { id: string; bot: string; title: string; place: string; here?: boolean; state: 'working' | 'done'; since: number; started: number; items: Row[] }
 const item = (bot: string, number: number, title: string, changed: number, status = 'in_progress'): Row => ({ number, title, status, owner: { name: bot }, bot, lastActivityAt: ago(changed) })
-/** The workers beside the two of the fixtures. `here`: on the laptop, although their bots live on Build Box. */
+/** The workers beside the two of the fixtures; the first is a second follow-up, open for over 5 hours. `here`: on the laptop, although their bots live on Build Box. */
 const JOBS: Job[] = [
   { id: 'doc102', bot: 'Docs Bot', title: 'Take the pictures for the tutorials', place: 'tutorials', here: true, state: 'working', since: 4, started: 21, items: [item('Docs Bot', 65, 'Pictures in all three tutorials', 4), item('Docs Bot', 67, 'A short film for the start page', 95, 'waiting'), item('Docs Bot', 68, 'One size for all pictures', 200, 'planned')] },
   { id: 'inf102', bot: 'Infra Keeper', title: 'Renew the certificate', place: 'certificates', state: 'working', since: 2, started: 43, items: [item('Infra Keeper', 91, 'The preview server has a new certificate', 2)] },
   { id: 'map103', bot: 'Roadmap Bot', title: 'Compare the last two surveys', place: 'surveys', state: 'done', since: 18, started: 75, items: [item('Roadmap Bot', 82, 'What the surveys say about dark mode', 18)] },
   { id: 'dat104', bot: 'Data Loader', title: 'Try the import on a small file', place: 'small-import', here: true, state: 'working', since: 7, started: 9, items: [] }
 ]
-const link = (id: string, here = false): Row => ({ kind: 'dispatch', ref: `ctx_${id}`, latest: null, state: 'working', host: here ? LOCAL_NAME : null, startedAt: ago(75) })
+const link = (id: string, minutes: number, here = false): Row => ({ kind: 'dispatch', ref: `ctx_${id}`, latest: null, state: 'working', host: here ? LOCAL_NAME : null, startedAt: ago(minutes) })
 const ITEMS: Row[] = [
-  ...JOBS.flatMap((j) => j.items.map((i) => ({ ...i, links: [link(j.id, j.here)] }))),
+  ...JOBS.flatMap((j) => j.items.map((i) => ({ ...i, links: [link(j.id, j.started, j.here)] }))),
   ...openItems.filter((i) => i.number !== 45 && i.number !== 58),
   { ...item('Style Guide', 71, 'New heading styles for the docs', 26), links: [] },
   { ...item('Release Desk', 45, 'Write down how a release goes', 120), links: [] }
@@ -71,6 +71,7 @@ function demoModel(): Model {
   if (model) return model
   const local = localHost({
     usage: LAPTOP_USE,
+    starts: new Map([['ctx_doc102', { at: ago(21), after: 'ctx_doc101' }], ['ctx_doc101', { at: ago(150), after: 'ctx_doc100' }], ['ctx_doc100', { at: ago(323), after: null }]]),
     bots: localBots.filter((b) => b.server !== undefined || LOCAL_KEPT.has(String(b.name))),
     worktrees: [...localWorktrees.filter((w) => LOCAL_KEPT.has(String(w.bot))), ...placesOn(true)],
     workers: workersOn(true)

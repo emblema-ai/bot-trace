@@ -52,6 +52,10 @@ test('demo: the graph, a selected bot, the list of what is live, Who has the bal
     assert.ok(!html.includes('could not draw'), layout)
     for (const b of bots) assert.ok(html.includes(`data-node="${b.id}"`), `${b.id} in ${layout}`)
   }
+  // The list goes by how long each is open. The tutorials are a second follow-up, given out 21 minutes ago, on the
+  // laptop, while its bot lives on Build Box.
+  const list = renderApp({ answer: demoList(), busy: false, requestError: null, detail: undefined, ui: demoViews().live, now: DEMO_NOW, width: 600 })
+  assert.deepEqual([...list.matchAll(/class="live-for"[^>]*>([^<]*)<[^]*?data-show-bot="([^"]*)"/g)].map((m) => `${m[1]} ${m[2]}`), ['2d 1h Infra Keeper', '5h 23m Docs Bot', '2h 30m Docs Bot', '1h 15m Roadmap Bot', '43m Infra Keeper', '9m Data Loader', '3m Style Guide'])
   const trace = demoViews().trace
   const detail = demoDetail(trace.trace!)
   assert.ok(detail && detail.lanes.length >= 3, 'the release trace has a lane per bot and worker')

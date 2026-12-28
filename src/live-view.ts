@@ -1,6 +1,6 @@
 // What is live, one by one: the list behind the badge "live", the same rows in the details of a bot,
 // and the two rows that say how the bots and the workers are split between the devices. Pure functions.
-import { DOING, HOST_COLORS, graphMarks, liveCount, type Device, type Graph, type GraphNode, type LiveMark } from './graph'
+import { DOING, HOST_COLORS, graphMarks, liveCount, type Device, type Graph, type LiveMark } from './graph'
 import type { OwnChat, WorkItem } from './model'
 import { attr, esc, foldButton, hhmm, icon, openNote, plural, span, textWidth } from './parts'
 import { ALL, type LiveRow, type Snapshot } from './snapshot'
@@ -23,16 +23,18 @@ const openChat = (bot: string, ctx: OpenContext): Target => {
 }
 const openItem = (item: WorkItem): Target => (item.botId ? { kind: 'item', item } : null)
 
+const actionOf = (key: string, target: NonNullable<Target>): string =>
+  target.kind === 'item'
+    ? `data-action="open-item"${attr('data-key', target.item.key)}${attr('data-row', key)}`
+    : `data-action="open-chat"${attr('data-key', key)}${attr('data-server', target.server)}${attr('data-name', target.bot)}`
+
 /**
  * A row that opens something in Orca: a real button, so the keyboard has it too. Without a target it
  * only says what it says. `key` names this one row, as two rows can open the same item.
  */
 function rowButton(key: string, target: Target, inner: string, ctx: OpenContext, cls = 'live-open'): string {
   if (!target) return `<div class="${cls}">${inner}</div>`
-  const [action, title] =
-    target.kind === 'item'
-      ? [`data-action="open-item"${attr('data-key', target.item.key)}${attr('data-row', key)}`, `Open ${target.item.bot}'s item ${target.item.number} in Orca`]
-      : [`data-action="open-chat"${attr('data-key', key)}${attr('data-server', target.server)}${attr('data-name', target.bot)}`, `Show ${target.bot} and its Home chat in Orca`]
+  const [action, title] = [actionOf(key, target), target.kind === 'item' ? `Open ${target.item.bot}'s item ${target.item.number} in Orca` : `Show ${target.bot} and its Home chat in Orca`]
   const state = ctx.states[key]
   const note = state?.state === 'opening' ? '<span class="meta">Opening…</span>' : openNote(state, target.kind === 'item' ? 'the item' : `the chat of ${target.bot}`)
   return `<button class="${cls}" ${action}${attr('title', title)}${state?.state === 'opening' ? ' disabled' : ''}>${inner}${icon('open')}</button>${note ? `<p class="live-note">${note}</p>` : ''}`
@@ -44,33 +46,46 @@ const body = (lines: readonly string[]) => `<span class="live-body">${lines.filt
 const lasting = (words: string, since: number | null, now: number) =>
   since === null ? `<b>${esc(words)}</b>` : `<span${attr('title', `Since ${hhmm(since, now)} UTC`)}><b>${esc(words)}</b> for ${esc(span(now - since))}</span>`
 
-function chatRow(c: OwnChat, label: string, key: string, now: number, ctx: OpenContext): string {
-  const meta = `<span class="meta">${lasting('working', c.since, now)} · the bot's own chat</span>`
-  return `<li class="live-row">${rowButton(key, openChat(c.bot, ctx), `<i class="key-live chat"></i>${body([`<span class="live-title">${esc(label)}</span>`, meta])}`, ctx)}</li>`
+/** Whose rows they are: the button with the name of a bot, or nothing in the details of that bot. */
+type Who = (bot: string) => string
+
+/** How long, at the right end of the first line, so that the eye finds it down the list. */
+function longFor(since: number | null, title: string, now: number): string {
+  if (since === null) return '<span class="live-for" title="Not known">–</span>'
+  return `<span class="live-for"${attr('title', `${title} ${hhmm(since, now)} UTC`)}>${esc(now - since < 60_000 ? '<1m' : span(now - since))}</span>`
+}
+
+/**
+ * A row: the first lines open its item or its chat, and so does a click on the facts below them, but not one
+ * on the name of its bot there. A button cannot be inside another one.
+ */
+function liveRow(key: string, target: Target, lines: string, facts: readonly string[], ctx: OpenContext, fold = ''): string {
+  const said = facts.filter(Boolean).join(' · ')
+  const opens = target && ctx.states[key]?.state !== 'opening' ? ` ${actionOf(key, target)}` : ''
+  return `<li class="live-row"><div class="live-main">${rowButton(key, target, lines, ctx)}${said ? `<div class="live-facts meta"${opens}>${said}</div>` : ''}</div>${fold}</li>`
+}
+
+function chatRow({ chat, label }: LiveMark & { kind: 'chat' }, key: string, now: number, ctx: OpenContext, who: Who): string {
+  const lines = `<i class="key-live chat"></i>${body([`<span class="live-title">${esc(label)}</span>`])}${longFor(chat.since, 'Working since', now)}`
+  return liveRow(key, openChat(chat.bot, ctx), lines, [who(chat.bot)], ctx)
 }
 
 /**
  * A worker. The items it is linked to come first, as a worker keeps the title of its first job; its own
  * title is below them. Which of several items it works on this minute, Orca does not say.
  */
-function workerRow(w: LiveRow, now: number, ctx: OpenContext): string {
+function workerRow(w: LiveRow, now: number, ctx: OpenContext, who: Who): string {
   const key = `row ${w.dispatch || `${w.bot} ${w.label}`}`
   const [first, ...others] = w.items ?? []
-  const own = w.work === null ? w.label : `${w.work.followUp ? 'Follow-up of ' : ''}${w.work.title}`
+  const own = w.work === null ? w.label : `${w.work.ofEarlier ? 'Follow-up of ' : ''}${w.work.title}`
   const noItem = w.items === null ? '<span title="The items of its bot could not be read">item not known</span>' : '<span title="No open item in Orca is linked to this worker">no item</span>'
-  const started = w.work?.startedAt ?? null
-  const home = ctx.bots.get(w.bot)?.server
   const facts = [
+    who(w.bot),
     first ? '' : noItem,
     lasting(w.doing === null ? 'state not known' : DOING[w.doing], w.since, now),
-    started === null ? '' : `<span${attr('title', `Since ${hhmm(started, now)} UTC`)}>started ${esc(span(now - started))} ago</span>`,
-    w.mac === home ? '' : `on ${esc(w.mac)}`
+    w.mac === ctx.bots.get(w.bot)?.server ? '' : `on ${esc(w.mac)}`
   ]
-  const lines = [
-    `<span class="live-title">${first ? `${esc(first.title)} ${itemTag(first, w.bot)}` : esc(own)}</span>`,
-    first ? `<span class="live-own">Worker: ${esc(own)}</span>` : '',
-    `<span class="meta">${facts.filter(Boolean).join(' · ')}</span>`
-  ]
+  const lines = [`<span class="live-title">${first ? `${esc(first.title)} ${itemTag(first, w.bot)}` : esc(own)}</span>`, first ? `<span class="live-own">Worker: ${esc(own)}</span>` : '']
   const more = `more ${key}`
   const open = ctx.folds.has(more)
   const fold =
@@ -79,12 +94,27 @@ function workerRow(w: LiveRow, now: number, ctx: OpenContext): string {
         (open ? `<ul class="list">${others.map((i) => `<li>${rowButton(`${key} ${i.key}`, openItem(i), body([`<span>${esc(i.title)} ${itemTag(i, w.bot)}</span>`]), ctx, 'live-open small')}</li>`).join('')}</ul>` : '') +
         '</div>'
       : ''
-  return `<li class="live-row">${rowButton(key, (first && openItem(first)) ?? openChat(w.bot, ctx), `<i class="key-live"></i>${body(lines)}`, ctx)}${fold}</li>`
+  return liveRow(key, (first && openItem(first)) ?? openChat(w.bot, ctx), `<i class="key-live"></i>${body(lines)}${longFor(w.began, `Open${w.followUp ? ', with its follow-ups,' : ''} since`, now)}`, facts, ctx, fold)
 }
 
-/** A row for each of these marks: what the graph draws is what the list shows. */
-export function liveRows(live: readonly LiveMark[], now: number, ctx: OpenContext): string {
-  return `<ul class="list live-rows">${live.map((l, i) => (l.kind === 'chat' ? chatRow(l.chat, l.label, `row chat ${l.chat.bot} ${i}`, now, ctx) : workerRow(l.worker, now, ctx))).join('')}</ul>`
+/** The longest first, and one of which that is not known last. Equal ones keep their order from read to read. */
+const byLength = (since: (l: LiveMark) => number | null, name: (l: LiveMark) => string) => (a: LiveMark, b: LiveMark) =>
+  (since(a) ?? Infinity) - (since(b) ?? Infinity) || name(a).localeCompare(name(b)) || 0
+const isWorker = (l: LiveMark): l is LiveMark & { kind: 'worker' } => l.kind === 'worker'
+
+/**
+ * A row for each of these marks, as what the graph draws is what the list shows: first the workers, by how
+ * long their session is open, then the bots' own chats, by how long they work. `titles`: of the two blocks.
+ */
+export function liveRows(live: readonly LiveMark[], now: number, ctx: OpenContext, titles: { workers: string; chats: string }, who: Who = () => ''): string {
+  const block = (title: string, column: string, about: string, rows: readonly string[]) =>
+    rows.length === 0 ? '' : `<h3 class="live-head">${esc(title)} (${rows.length})<span${attr('title', about)}>${column}</span></h3><ul class="list live-rows">${rows.join('')}</ul>`
+  const workers = live.filter(isWorker).sort(byLength((l) => (isWorker(l) ? l.worker.began : null), (l) => (isWorker(l) ? `${l.worker.bot} ${l.worker.dispatch}` : '')))
+  const chats = live.filter((l) => !isWorker(l))
+  return (
+    block(titles.workers, 'open for', 'Since the session of the worker first started, with all its follow-ups. How much of that time it worked is not known.', workers.map((l) => workerRow(l.worker, now, ctx, who))) +
+    block(titles.chats, 'working for', 'Since the chat began to work', chats.map((l, i) => chatRow(l, `row chat ${l.chat.bot} ${i}`, now, ctx, who)))
+  )
 }
 
 /**
@@ -132,18 +162,17 @@ export function notCounted(snap: Snapshot, devices: readonly Device[], bot: stri
 /** The dot of a device, in its one colour. */
 export const deviceDot = (index: number) => `<i class="key-dot mac-${Math.min(index, HOST_COLORS)}"></i>`
 
-/** The list behind the badge: a row for each mark on the graph, by bot, the one with the most first. */
+/** The list behind the badge: a row for each mark on the graph, over all bots, the longest first. */
 export function renderLiveList(g: Graph, snap: Snapshot, devices: readonly Device[], bot: string, now: number, ctx: OpenContext): string {
   const live = liveCount(graphMarks(g).live)
-  const bots = g.nodes.filter((n) => n.live.length > 0).sort((a, b) => b.live.length - a.live.length || a.label.localeCompare(b.label))
-  const head = (n: GraphNode) => {
-    const at = devices.find((d) => d.mac === n.mac)
-    return `<h3 class="live-bot">${deviceDot(at?.index ?? HOST_COLORS)}<span>${esc(n.label)}</span> <span class="n">${n.live.length}</span><span class="muted">${esc(n.mac ?? '')}</span></h3>`
+  const who: Who = (name) => {
+    const mac = g.nodes.find((n) => n.id === name)?.mac ?? null
+    return `<button class="live-who"${attr('data-show-bot', name)}${attr('title', `Show ${name} on the graph${mac === null ? '' : `. It lives on ${mac}`}`)}>${deviceDot(devices.find((d) => d.mac === mac)?.index ?? HOST_COLORS)}${esc(name)}</button>`
   }
   return (
     `<section class="block pick live-list" id="live-list"><div class="pick-head"><h2>Live ${live.all}</h2><span class="muted">${esc(`${plural(live.workers, 'worker')}, ${plural(live.chats, 'bot chat')}`)}</span>` +
     '<button class="btn ghost" data-action="live" data-close title="Close">Close</button></div>' +
-    (bots.length > 0 ? bots.map((n) => head(n) + liveRows(n.live, now, ctx)).join('') : '<p class="muted">No worker is live, and no chat of a bot works.</p>') +
+    (live.all > 0 ? liveRows(g.nodes.flatMap((n) => n.live), now, ctx, { workers: 'Workers', chats: 'Bot chats at work' }, who) : '<p class="muted">No worker is live, and no chat of a bot works.</p>') +
     notCounted(snap, devices, bot).map((line) => `<p class="live-hint">${esc(line)}</p>`).join('') +
     looseItems(g, snap, now, ctx) +
     '</section>'
@@ -232,14 +261,21 @@ export const LIVE_CSS = `
 .dev-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .dev-off { font-style: italic; }
 .devices .bar { display: flex; align-items: stretch; gap: 2px; height: 6px; }
-.live-bot { display: flex; align-items: center; gap: 6px; margin: 14px 0 2px; font-size: 13px; color: var(--orca-foreground); }
-.live-bot .n { color: var(--bt-green); }
-.live-bot .muted { margin-left: auto; font-size: 11.5px; font-weight: 400; }
+.live-head { display: flex; align-items: baseline; gap: 8px; }
+.live-head span { margin-left: auto; padding-right: 29px; font-size: 11.5px; font-weight: 400; color: var(--orca-muted-foreground); }
 .live-rows > li.live-row { padding: 0; border-bottom: 1px solid var(--bt-line); }
 .live-open { display: flex; align-items: flex-start; gap: 9px; width: 100%; box-sizing: border-box; font: inherit; text-align: left; color: inherit; background: none; border: 0; border-radius: 6px; padding: 7px 6px; }
 .live-open.small { padding: 4px 6px; font-size: 12.5px; }
-button.live-open { cursor: pointer; }
-button.live-open:hover { background: var(--orca-accent); }
+button.live-open, .live-facts[data-action] { cursor: pointer; }
+button.live-open.small:hover, .live-main:has(> button.live-open:enabled):hover { background: var(--orca-accent); border-radius: 6px; }
+.live-main > .live-open:has(+ .live-facts) { padding-bottom: 1px; }
+.live-main > div.live-open { padding-right: 28px; }
+.live-main .live-note { margin-top: 2px; }
+.live-for { flex: none; margin-left: 4px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-facts { padding: 0 6px 7px 24px; overflow-wrap: anywhere; }
+.live-facts b { font-weight: 600; color: var(--orca-foreground); }
+.live-who { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; font: inherit; font-weight: 600; text-align: left; color: var(--orca-foreground); background: none; border: 0; border-radius: 4px; padding: 1px 3px; margin: -1px -3px; cursor: pointer; }
+.live-who:hover { text-decoration: underline; text-underline-offset: 2px; }
 .live-open > .key-live { flex: none; margin: 6px 1px 0 2px; }
 .live-open > .key-live.chat { box-sizing: border-box; width: 6px; height: 6px; }
 .live-open > .icon { color: var(--orca-muted-foreground); margin-top: 3px; opacity: .55; }

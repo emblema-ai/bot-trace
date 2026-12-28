@@ -640,8 +640,6 @@ function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[]
   const stuck = graph.stuck.filter((s) => s.bot === bot)
   const traces = filterTraces(snap.traces, { ...f, bot }, now)
   const chat = headChat(bot)
-  const chats = node.live.filter((l) => l.kind === 'chat')
-  const workers = node.live.filter((l) => l.kind === 'worker')
   const away = snap.notReached.some((r) => r.bot === bot) ? notCounted(snap, [], bot) : []
   return (
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
@@ -649,8 +647,8 @@ function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[]
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
-    (chats.length > 0 ? `<h3>Own chats at work (${chats.length})</h3>${liveRows(chats, now, current)}` : '') +
-    `<h3>Live workers (${workers.length})</h3>${workers.length > 0 ? liveRows(workers, now, current) : '<p class="muted">No live worker.</p>'}` +
+    (node.live.some((l) => l.kind === 'worker') ? '' : '<h3>Live workers (0)</h3><p class="muted">No live worker.</p>') +
+    liveRows(node.live, now, current, { workers: 'Live workers', chats: 'Own chats at work' }) +
     away.map((line) => `<p class="live-hint">${esc(line)}</p>`).join('') +
     looseItems(graph, snap, now, current, bot) +
     `<h3>${esc(`Traces in ${PERIOD_LABEL[ui.window]} (${traces.length})`)}</h3>${renderTraceRows(traces, now)}` +

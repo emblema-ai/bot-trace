@@ -46,6 +46,9 @@ export type HostData = {
   /** When a worker was first in the list of those with an open session, by dispatch: only of those that
    * were not in the read shortly before. */
   firstSeen?: ReadonlyMap<string, number>
+  /** Of each worker with an open session, by dispatch, and of the ones before it in that session. */
+  starts?: ReadonlyMap<string, Start>
+  startsError?: string | null
   messages: Obj[]
   runs: Obj[]
   /** `run`: the run it belongs to. `session`: the chat it is. `activity`: what it does now. A row with
@@ -65,6 +68,8 @@ export type Reading = { at: number; load: number | null; free: number; workers: 
  * first. The newest reading stays however old it is. */
 export type Usage = { cores: number; total: number; readings: Reading[] }
 export type Disk = { free: number; total: number }
+/** When a worker got its work, and the one it is a follow-up of: of these two, nothing ever changes. */
+export type Start = { at: number | null; after: string | null }
 
 /**
  * When each part of what is known of an Orca was last read without an error; null: never. A pass
@@ -247,8 +252,10 @@ export type LiveWorker = {
   items: WorkItem[] | null
   /** The dispatches that ran in its session or workspace before it, newest first. */
   earlier: string[]
-  /** When it started, as closely as any source tells: the lists of work and the items say it, else the
-   * read that had it first. Null: not known, and not lately. */
+  /** It goes on in the session of a worker before it. */
+  followUp: boolean
+  /** Since when its session is open, over all its follow-ups: the oldest start that any source tells, else
+   * the read that had it first. Null: not known, and not lately. */
   began: number | null
 }
 
@@ -300,7 +307,7 @@ export type Model = {
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
-  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; places: number | null; disk: Disk | null }[]
+  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; places: number | null; disk: Disk | null; starts: [string, Start][] }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1334,7 +1341,8 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       usage: h.usage ?? null,
       usageError: h.usageError ?? null,
       places: h.places ?? null,
-      disk: h.disk ?? null
+      disk: h.disk ?? null,
+      starts: [...(h.starts ?? [])]
     }))
   }
 }
@@ -1467,6 +1475,11 @@ const byKey = <T>(rows: readonly T[], keys: (row: T) => readonly string[]): Map<
   for (const row of rows) for (const key of new Set(keys(row))) out.set(key, [...(out.get(key) ?? []), row])
   return out
 }
+/** The oldest of the times that are known. */
+export const oldestOf = (times: readonly (number | null | undefined)[]): number | null => {
+  const known = times.filter((t): t is number => typeof t === 'number' && t > 0)
+  return known.length > 0 ? Math.min(...known) : null
+}
 /** What all of them are, when they are all the same. */
 const agreed = (all: Iterable<string | null>): string | null => {
   const some = new Set([...all].filter((x): x is string => x !== null))
@@ -1514,11 +1527,20 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
     const home = hosts.find((h) => botIsOn(h, bot))
     return home ? itemsRead(home) : hosts.every(itemsRead)
   }
-  /** Of a worker by itself, not of the one it is a follow-up of. */
-  const beganAt = (id: string, host: HostData): number | null => {
-    const times = [...(listed.get(id) ?? []).map((r) => r.startedAt), ...(linksOf.get(id) ?? []).filter((l) => l.newest === id).map((l) => l.startedAt)].filter((t) => t > 0)
-    return times[0] ?? host.firstSeen?.get(id) ?? null
+  /** The worker, then the ones it goes on from, the first of its session last. */
+  const chainOf = (id: string, host: HostData): string[] => {
+    const chain: string[] = []
+    for (let next: string | null = id; next !== null && !chain.includes(next); next = host.starts?.get(next)?.after ?? null) chain.push(next)
+    return chain
   }
+  const isFollowUp = (id: string, host: HostData) => chainOf(id, host).length > 1 || (linksOf.get(id) ?? []).some((l) => l.newest === id && l.ref !== id)
+  /** `since`: what it does now, it does in an open session. */
+  const beganAt = (id: string, host: HostData, since: number | null): number | null =>
+    oldestOf([
+      since,
+      host.firstSeen?.get(id),
+      ...chainOf(id, host).flatMap((d) => [host.starts?.get(d)?.at, ...(listed.get(d) ?? []).map((r) => r.startedAt), ...(linksOf.get(d) ?? []).filter((l) => l.newest === d).map((l) => l.startedAt)])
+    ])
   const itemsOf = (ids: readonly string[]) => [...new Set(ids.flatMap((id) => linksOf.get(id) ?? []).map((l) => l.item))].sort(compareWorkItems)
 
   const liveWorkers: LiveWorker[] = []
@@ -1564,12 +1586,12 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       const [listDoing, chatDoing] = [doingOf(str(w.activity)), doingOf(str(chat?.state))]
       const doing = chatDoing === null || (listDoing === 'command' && chatDoing === 'resting') ? listDoing : chatDoing
       const mac = macOf(row)
-      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began: beganAt(id, host) })
+      const since = chatDoing === null ? null : Number(chat?.stateStartedAt) || null
+      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began: beganAt(id, host, since) })
       else
         liveWorkers.push({
-          bot, mac, label: dir.lane(`dispatch:${id}`, host.mac).label, state: str(w.state) ?? '?', dispatch: id, session, doing,
-          since: chatDoing === null ? null : Number(chat?.stateStartedAt) || null,
-          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier, began: beganAt(id, host)
+          bot, mac, label: dir.lane(`dispatch:${id}`, host.mac).label, state: str(w.state) ?? '?', dispatch: id, session, doing, since,
+          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier, followUp: isFollowUp(id, host), began: beganAt(id, host, since)
         })
     }
   }

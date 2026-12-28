@@ -119,21 +119,27 @@ you see Circle now. The tab keeps its name.
 
 ### The list of what is live
 
-**New in 0.16.0.** Click **live** above the graph, or press Enter or Space on it, and the list opens
-under the graph, where the details of a bot open too. A second click or **Close** shuts it. It has one
-row for each live worker and for each bot's own chat at work, so as many rows as the number says and as
-there are green marks under the bots, also with a filter. They stand by bot, the bot with the most first.
+Click **live** above the graph, or press Enter or Space on it, and the list opens under the graph, where the
+details of a bot open too. A second click or **Close** shuts it. It has one row for each live worker and
+for each bot's own chat at work, so as many rows as the number says and as there are green marks under the
+bots, also with a filter.
 
-- **A worker** shows the item it works for, then its own title, whether it works, waits for a command it
-  started, waits for an answer or is at rest, and since when. If it runs on another server than the one
-  its bot lives on, the row names that one. "no item" means that no open item is linked to it.
+**New in 0.17.0.** It is one list over all bots, with the worker on top that is **open for** the longest. The
+bots' own chats at work come after the workers, the one that works for the longest first.
+
+- **A worker** shows the item it works for, then its own title. Below them are its bot, with the colour of
+  the server it lives on, whether the worker works, waits for a command it started, waits for an answer or is
+  at rest, and since when. If it runs on another server than its bot, the row names that one. "no item" means
+  that no open item is linked to it.
+- **Open for**, at the right end of the row, is the time since the worker's session first started, with all its
+  follow-ups. It is not how long it worked: Orca does not say how much of that time that was.
 - **One with several items** shows one of them and "+3 more items": those in progress come first, then
   the ones that changed last. Point at that, or click it, for the others. Orca does not say which of them
   the worker works on this minute, so Bot Trace does not either.
-- **A bot's own chat** says so, and since when it works.
+- **A bot's own chat** has its title, its bot and how long it works.
 
-Click a row to open its item in Orca, or the bot's chat if there is no item. The details of a bot have the
-same rows.
+Click a row to open its item in Orca, or the bot's chat if there is no item. Click the name of the bot to
+see the bot on the graph, with its details. Those have the same rows of its own, in the same order.
 
 **In progress, no worker** is a short block under the rows: items that are in progress while no open worker
 is linked to them. They are not part of the live number. "No worker" does not mean that nobody works on
@@ -151,6 +157,9 @@ What to keep in mind:
 - **A server that cannot be read now** shows "not reachable" in place of a number, as a zero would look
   free. Its workers are not counted until it answers again, and the list says how many ran there. An
   item with a worker there is not called "no worker": it says that its worker can't be seen.
+- **How far back "open for" goes.** Orca's list of workers says nothing of a follow-up, so Bot Trace asks Orca
+  once for each worker which one it goes on from, back to the first. If one of them cannot be read, the row has
+  the oldest start that is known, and never a later one than since when it works.
 - **The filters.** The list and the live number follow both. The row **Workers** always has every
   server, whatever server you pick, so that none looks free that is not; if you pick a bot, it counts
   that bot's workers only.
@@ -243,6 +252,7 @@ For what it shows, only these read commands, on this Orca and, with `--environme
 | `orca orchestration worker-list --full --json --limit 100` | the newest workers: which one works in which workspace and run, which are live, which chat each is, what it does now, and which run on another server |
 | `orca orchestration worker-list --json --limit 100 --cursor <cursor>` | the older ones, in short (2 more pages) |
 | `orca orchestration worker-list --full --json --limit 100 --terminal-state <state>` | the same of the workers with an open session (`active` and `retained`), also those that run for days (up to 3 pages) |
+| `orca orchestration worker-show --json --full --dispatch <id>` | since when a worker with an open session is open: its start and the worker it is a follow-up of, once for each |
 | `orca worktree ps --json` | which workspace and chat belongs to which bot, and which chats work right now |
 | `orca bot list --json` | the bots on each Orca |
 | `orca bot item list --json --limit 100 --bot <name>` | the open items, one bot at a time: those in Needs you, and the workers linked to each (up to 3 pages) |
@@ -285,7 +295,7 @@ and changes no items, bots, terminals or workspaces.
 
 It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short
 reason (an error message, or the command a permission prompt asks about). For live workers it stores
-the title of their task, when they started, their pull request and the numbers, titles and states of
+the title of their task, since when they are open, their pull request and the numbers, titles and states of
 their items, for items in progress without a worker the same, and for a bot's own chat at work its title
 and when it began. For each server it stores the readings of the last 5 hours: the load, the part of the
 memory that was available and the number of open workers, under 10 KB for each. For the Metrics tab it stores
@@ -330,7 +340,8 @@ each Orca.
 
 **New in 0.17.0.** The workers with an open session are read every minute with the panel closed too, as
 each one takes a place on its server, and the first pass that comes 2 minutes after the last measuring
-measures every computer again. One measuring takes the computer about 50 ms of one processor core, as
+measures every computer again. Since when a worker is open is asked for once for each new one, and kept over
+a restart. One measuring takes the computer about 50 ms of one processor core, as
 Orca lists its processes for it.
 
 The Metrics tab is on none of these timers. Its history is read when you open the tab and the
@@ -401,7 +412,7 @@ every version. The text takes about 7 to 10 KB for 30 bots:
 - what needs you, the longest wait first, and which bots are idle until you answer;
 - stuck workers and why, those of the last day apart from older ones;
 - the bots' own chats that work now, and since when, and the live workers of each bot with the title of
-  their task and their items;
+  their task, their items and how long they are open;
 - how many workers run on each server and what they do, and the items in progress without an open worker;
 - who holds the work that moves, and the questions between bots without an answer.
 
@@ -418,9 +429,9 @@ Each open worker takes a place, also one at rest; a new one shows here about a m
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)
 Workers, live while their session is open. When they were read: 5 working, 1 waiting for their own command, 2 at rest.
-The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started; its items are the open ones it is linked to.
-- Release Desk 5: "Build the installer for v2.5.0" (items 41 "Ship v2.5.0", 44, 47, working, for 6m, PR 120 draft); "Check the signature on a clean machine" (item 41 "Ship v2.5.0", working, for 42m); follow-up of "Write the release notes" (no item, working); "Run every test on the release branch" (no item, waits for its own command, for 2h 11m); "Compare the two price pages" (no item, at rest, for 1d 2h, PR 117 draft)
-- Docs Bot 2: "Search the docs by 'exact words'" (item 57 "Search in the docs", working, for 18m); "Rename the first guide" (no item, at rest, for 3h 20m)
+The bot with the most workers is first; of one bot, those at work, then the newest. "open for" is since its session first started, with all its follow-ups, not how long it worked; its items are the open ones it is linked to.
+- Release Desk 5: "Build the installer for v2.5.0" (items 41 "Ship v2.5.0", 44, 47, working, open for 6m, PR 120 draft); "Check the signature on a clean machine" (item 41 "Ship v2.5.0", working, open for 42m); follow-up of "Write the release notes" (no item, working, open for 3h 20m); "Run every test on the release branch" (no item, waits for its own command, open for 2h 11m); "Compare the two price pages" (no item, at rest, open for 1d 2h, PR 117 draft)
+- Docs Bot 2: "Search the docs by 'exact words'" (item 57 "Search in the docs", working, open for 18m); "Rename the first guide" (no item, at rest, open for 3h 20m)
 - Test Bench 1: "Worker 8192a3 · Checkout" (no title, item not known, working)
 Workers by the server they run on: Laptop 2 (2 working); Build Box 6 (3 working, 1 waiting, 2 at rest); Spare Box 0
 TITLES NOT READ, so missing or old: Test Bench ("no answer in time")

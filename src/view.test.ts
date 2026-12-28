@@ -257,14 +257,14 @@ test('clicking a bot lists its items, stuck workers, live workers and traces', (
   assert.match(html, /<h3>Waiting on you \(1\)<\/h3>/)
   assert.ok(html.includes('#90</span>'))
   assert.match(html, /<h3>Stuck workers \(1\)<\/h3>/)
-  assert.match(html, /<h3>Live workers \(1\)<\/h3><ul class="list live-rows"><li class="live-row">[^]*?<span class="live-title">Worker lim001 · Cache warmup<\/span>/)
+  assert.match(html, /<h3 class="live-head">Live workers \(1\)<span[^>]*>open for<\/span><\/h3><ul class="list live-rows"><li class="live-row">[^]*?<span class="live-title">Worker lim001 · Cache warmup<\/span>/)
   // Its own chats have a list only while one works: it says which one and for how long.
   assert.ok(!html.includes('Own chats at work'))
   const list = fixtureList()
   const chats = [{ title: 'Home', since: FIXTURE_NOW - 240_000 }, { title: 'Is <b> bold?', since: null }].map((c) => ({ bot: 'Infra Keeper', mac: BOX, ...c }))
   const busy = view({ selection: { kind: 'node', id: 'Infra Keeper' } }, { answer: { ...list, snapshot: { ...list.snapshot!, ownChats: chats } } })
-  const own = /<h3>Own chats at work \(2\)<\/h3>([^]*?)<h3>Live workers \(1\)<\/h3>/.exec(busy)![1]
-  assert.deepEqual([...own.matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1])), ["Home chatworking for 4m · the bot's own chat", "Chat &quot;Is &lt;b&gt; bold?&quot;working · the bot's own chat"])
+  const own = /<h3 class="live-head">Own chats at work \(2\)<span[^>]*>working for<\/span><\/h3>([^]*?)<h3>/.exec(busy)![1]
+  assert.deepEqual([...own.matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1])), ['Home chat4m', 'Chat &quot;Is &lt;b&gt; bold?&quot;–'])
   assert.match(html, /<h3>Traces in the last 7 days \(\d+\)<\/h3>/)
   assert.match(html, /class="node mac-1 near selected" data-node="Infra Keeper"/)
   // The lists under the graph give way to the selection.

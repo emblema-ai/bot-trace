@@ -8,10 +8,10 @@ import { CROWD_NOW, crowd, liveRow, readOrca, steady, usage, workItem } from './
 const ago = (minutes: number) => CROWD_NOW - minutes * 60_000
 const HOME: Record<string, string> = { 'Release Desk': 'Build Box', 'Docs Bot': 'Build Box', 'Test Bench': 'Laptop', 'Idea Box': 'Laptop' }
 
-const worker = (bot: string, id: string, doing: LiveRow['doing'], work: LiveRow['work'], more: Partial<LiveRow> = {}): LiveRow =>
-  liveRow(bot, HOME[bot], { label: `Worker ${id} · Checkout`, dispatch: `ctx_${id}`, doing, since: ago(3), work, began: work?.startedAt ?? null, ...more })
+const worker = (bot: string, id: string, doing: LiveRow['doing'], minutes: number | null, work: LiveRow['work'], more: Partial<LiveRow> = {}): LiveRow =>
+  liveRow(bot, HOME[bot], { label: `Worker ${id} · Checkout`, dispatch: `ctx_${id}`, doing, since: ago(3), work, began: minutes === null ? null : ago(minutes), ...more })
 const item = (bot: string, number: number, title: string, minutes: number, status = 'in_progress') => workItem(bot, HOME[bot], number, { title, status, changedAt: ago(minutes) })
-const work = (title: string, minutes: number, pr: number | null = null): LiveRow['work'] => ({ title, followUp: false, startedAt: ago(minutes), pr: pr === null ? null : { number: pr, state: 'draft', url: `https://example.com/pull/${pr}` } })
+const work = (title: string, pr: number | null = null, ofEarlier = false): LiveRow['work'] => ({ title, ofEarlier, pr: pr === null ? null : { number: pr, state: 'draft', url: `https://example.com/pull/${pr}` } })
 
 const piece = (id: number, holder: string, label: string, minutes: number, answered = false): TraceRow => ({
   id: `tr_${id}`, label, state: 'moving', answered, holderLabel: holder, heldSince: ago(minutes), lastAt: ago(minutes), macs: [HOME[holder]], bots: [holder], stuck: [], count: 3, items: []
@@ -26,14 +26,14 @@ export function exampleSnapshot(): Snapshot {
     hosts: [readOrca('Laptop', { local: true, usage: usage(steady(14, 20), 0.34) }), readOrca('Build Box', { usage: usage(steady(8, 20), 0.4), places: 6 }), readOrca('Spare Box', { usage: usage(steady(3, 20), 0.72) })],
     botHomes: Object.entries(HOME).map(([name, mac]) => ({ name, mac, id: null })),
     liveWorkers: [
-      worker('Release Desk', '1a2b3c', 'working', work('Build the installer for v2.5.0', 6, 120), { items: [installer, item('Release Desk', 44, 'Renew the signing key', 90), item('Release Desk', 47, 'Send the beta to the testers', 300, 'waiting')] }),
-      worker('Release Desk', '2b3c4d', 'working', work('Check the signature on a clean machine', 42), { mac: 'Laptop', items: [installer] }),
-      worker('Release Desk', '3c4d5e', 'command', work('Run every test on the release branch', 131)),
-      worker('Release Desk', '4d5e6f', 'working', { title: 'Write the release notes', followUp: true, startedAt: null, pr: null }),
-      worker('Release Desk', '5e6f70', 'resting', work('Compare the two price pages', 26 * 60, 117)),
-      worker('Docs Bot', '6f7081', 'working', work('Search the docs by "exact words"', 18), { items: [item('Docs Bot', 57, 'Search in the docs', 18)] }),
-      worker('Docs Bot', '708192', 'resting', work('Rename the first guide', 200)),
-      worker('Test Bench', '8192a3', 'working', null, { items: null })
+      worker('Release Desk', '1a2b3c', 'working', 6, work('Build the installer for v2.5.0', 120), { items: [installer, item('Release Desk', 44, 'Renew the signing key', 90), item('Release Desk', 47, 'Send the beta to the testers', 300, 'waiting')] }),
+      worker('Release Desk', '2b3c4d', 'working', 42, work('Check the signature on a clean machine'), { mac: 'Laptop', items: [installer] }),
+      worker('Release Desk', '3c4d5e', 'command', 131, work('Run every test on the release branch')),
+      worker('Release Desk', '4d5e6f', 'working', 200, work('Write the release notes', null, true), { followUp: true }),
+      worker('Release Desk', '5e6f70', 'resting', 26 * 60, work('Compare the two price pages', 117)),
+      worker('Docs Bot', '6f7081', 'working', 18, work('Search the docs by "exact words"'), { items: [item('Docs Bot', 57, 'Search in the docs', 18)] }),
+      worker('Docs Bot', '708192', 'resting', 200, work('Rename the first guide')),
+      worker('Test Bench', '8192a3', 'working', null, null, { items: null })
     ],
     ownChats: [
       { bot: 'Release Desk', mac: HOME['Release Desk'], title: 'Home', since: ago(12) },

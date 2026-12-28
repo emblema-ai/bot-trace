@@ -290,11 +290,11 @@ test('a live worker without a bot of its own works for the bot whose workers had
   // The panel does not count them either, and the text says how many they are.
   assert.deepEqual(model.liveUnknown, [{ mac: BOX, doing: 'resting', dispatch: 'ctx_both', maybe: [], began: null }, { mac: BOX, doing: null, dispatch: 'ctx_alone', maybe: [], began: null }])
 
-  // Its title comes from its own row, else from the worker before it: then as a follow-up, without a time.
+  // Its title comes from its own row, else from the worker before it: then as a follow-up.
   const list = (...rows: Record<string, unknown>[]) => toSnapshot(model, NOW, new Map([['Ox', { rows, error: null }]]))
   const first = { dispatchId: 'ctx_first', title: 'Build the menu', state: 'completed', startedAt: NOW - HOUR, pr: null }
-  assert.deepEqual(list(first).liveWorkers[0].work, { title: 'Build the menu', followUp: true, startedAt: null, pr: null })
-  assert.deepEqual(list(first, { ...first, dispatchId: 'ctx_next', title: 'Fix the menu', state: 'working' }).liveWorkers[0].work, { title: 'Fix the menu', followUp: false, startedAt: NOW - HOUR, pr: null })
+  assert.deepEqual(list(first).liveWorkers[0].work, { title: 'Build the menu', ofEarlier: true, pr: null })
+  assert.deepEqual(list(first, { ...first, dispatchId: 'ctx_next', title: 'Fix the menu', state: 'working' }).liveWorkers[0].work, { title: 'Fix the menu', ofEarlier: false, pr: null })
   assert.equal(list().liveWorkers[0].work, null)
   // What the list calls working without an open session is counted apart, never as live.
   const closed = list({ ...first, dispatchId: 'ctx_closed', state: 'working' })
@@ -466,7 +466,7 @@ test('a stuck entry says why in full, names the worker and its bot, and since wh
   assert.equal(s.laneLabel, 'Worker s1 · Deploy Preview')
   assert.equal(s.bot, 'Release Desk')
   assert.equal(s.since, Date.parse('2026-12-12T10:00:00Z'))
-  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, since: null, items: [], earlier: [], began: null }])
+  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, since: null, items: [], earlier: [], followUp: false, began: null }])
 
   const permission = escalated({
     subject: 'Worker is waiting for permission',

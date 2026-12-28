@@ -216,7 +216,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   let workFor = new Map<string, string>()
   let workErrors = ''
   let usageErrors = ''
-  let usageRestored = false
+  let startsErrors = ''
+  let restored = false
   /** How many workers a server takes, as far as the settings say so. */
   let places: ServerSettings['places'] = new Map()
   let snapshot: Snapshot | null = null
@@ -346,13 +347,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     workErrors = failed
   }
 
-  /** The readings of the last hours outlive a restart: they are in the stored snapshot. */
-  async function restoreUsage(reading: readonly HostSpec[]): Promise<void> {
-    if (usageRestored) return
-    usageRestored = true
-    for (const { mac, local, usage } of (await cached())?.hosts ?? []) {
+  /** The readings of the last hours and the starts of the workers outlive a restart: they are in the stored
+   * snapshot. */
+  async function restore(reading: readonly HostSpec[]): Promise<void> {
+    if (restored) return
+    restored = true
+    for (const { mac, local, usage, starts } of (await cached())?.hosts ?? []) {
       const key = local ? THIS_ORCA : mac
-      if (usage && reading.some((h) => h.mac === key)) cache.set(key, { usage, ...cache.get(key) })
+      if (reading.some((h) => h.mac === key)) cache.set(key, { ...(usage && { usage }), starts: new Map(starts), ...cache.get(key) })
     }
   }
 
@@ -364,7 +366,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       error = 'Bot Trace reads no Orca: its settings turn off this Orca and every paired server.'
       return
     }
-    await restoreUsage(reading)
+    await restore(reading)
     const data = await Promise.all(reading.map((h) => collectHost(counted, h, at, cache, plan)))
     if (serversError) data[0].errors.push(serversError)
     const local = data.find((d) => d.local)
@@ -386,6 +388,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     const unmeasured = data.flatMap((d) => (d.usageError && !d.unreached ? [`${d.mac}: ${d.usageError}`] : [])).join('; ')
     if (unmeasured && unmeasured !== usageErrors) orca.log(`could not measure how busy an Orca is: ${unmeasured}`)
     usageErrors = unmeasured
+    const noStart = data.flatMap((d) => (d.startsError && !d.unreached ? [`${d.mac}: ${d.startsError}`] : [])).join('; ')
+    if (noStart && noStart !== startsErrors) orca.log(`could not read since when every worker is open: ${noStart}`)
+    startsErrors = noStart
     const failed = data.filter((d) => d.messages.length === 0 && d.errors.length > 0)
     if (failed.length === data.length) {
       error = failed.flatMap((d) => d.errors.slice(0, 1).map((e) => `${d.mac}: ${e}`)).join(' · ')

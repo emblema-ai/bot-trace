@@ -5,7 +5,7 @@
 // The two commands that send something are in src/send.ts, for Analyze it.
 import { execFile } from 'node:child_process'
 import { accessSync, constants, statfsSync } from 'node:fs'
-import { BOT_ID, ENDED, THIS_ORCA, statusOf, type Disk, type HostData, type Usage, type WorkLists } from './model'
+import { BOT_ID, ENDED, HOUR, THIS_ORCA, statusOf, type Disk, type HostData, type Start, type Usage, type WorkLists } from './model'
 import { RULE, readingsOf } from './room'
 
 /** Runs the CLI with these arguments and resolves with what it printed. */
@@ -39,6 +39,9 @@ export const READ_COMMANDS = {
   items: ['bot', 'item', 'list', '--json', '--limit', '100'],
   /** Followed by `--bot <name>`: the title, start and pull request of each worker of one bot. */
   work: ['bot', 'work', 'list', '--json'],
+  /** Followed by `--dispatch <id>`: one worker, with its start and the worker it is a follow-up of, which no
+   * list has. */
+  worker: ['orchestration', 'worker-show', '--json', '--full'],
   /** The load and the memory of the computer. It also lists its processes for Orca, which takes it about
    * 50 ms of one core: not a thing for every pass. */
   usage: ['diagnostics', 'memory', '--json']
@@ -53,6 +56,14 @@ export const INBOX_LIMIT = 3000
 const MAX_PAGES = 3
 /** `bot item list` and `bot work list` run once per bot: at most this many at a time on one Orca. */
 export const BOT_READS_AT_ONCE = 4
+/** `orca orchestration worker-show` runs once per worker, as many at a time on one Orca, and at most so many
+ * times back over the follow-ups of one session. */
+const STARTS_AT_ONCE = 4
+const MOST_FOLLOW_UPS = 200
+/** A worker that could not be shown is asked for again after this long. What is found is kept for as long as
+ * the session is open, and this long after it started, as a session that was closed can go on. */
+const SHOW_AGAIN = 10 * 60_000
+const KEEP_START = 24 * HOUR
 
 function executable(path: string): boolean {
   try {
@@ -206,6 +217,9 @@ export type HostCache = Map<
     usage?: Usage
     usageError?: string | null
     firstSeen?: ReadonlyMap<string, number>
+    starts?: ReadonlyMap<string, Start>
+    /** The workers whose start could not be read, by dispatch, and when that was tried. */
+    noStart?: ReadonlyMap<string, { at: number; error: string }>
     /** When each part was last read without an error. */
     readAt?: Partial<Record<Part, number>>
     /** The parts whose last try failed. */
@@ -346,6 +360,41 @@ function compareSessions(held: HostData['workers'] | undefined, before: number, 
   return { ended: new Set([...was].filter((id) => !is.has(id))), firstSeen: seen }
 }
 
+/** Orca writes these times in UTC, without saying so. */
+const utcAt = (row: unknown, key: string): number | null => Date.parse(`${(textAt(row, key) ?? '').replace(' ', 'T').replace(/Z$/, '')}Z`) || null
+
+/**
+ * The start of each of these workers, and of the ones it goes on from, back to the first of its session.
+ * What is held is not asked for again, so after the first time this takes one command for a new worker,
+ * and none for the others.
+ */
+async function readStarts(run: Runner, open: readonly string[], where: readonly string[], now: number, held: Pick<NonNullable<ReturnType<HostCache['get']>>, 'starts' | 'noStart'>) {
+  const starts = new Map(held.starts)
+  const noStart = new Map([...(held.noStart ?? [])].filter(([, { at }]) => now - at < SHOW_AGAIN))
+  const needed = new Set<string>()
+  await eachLimited(open, STARTS_AT_ONCE, async (first) => {
+    for (let next: string | null = first, steps = 0; next !== null && steps <= MOST_FOLLOW_UPS && !noStart.has(next); steps++) {
+      const id: string = next
+      needed.add(id)
+      try {
+        if (!DISPATCH_ID.test(id)) throw new Error('worker-show: not the id of a worker')
+        const start: Start = starts.get(id) ?? startOf(parse(await run([...READ_COMMANDS.worker, '--dispatch', id, ...where]), 'worker-show'))
+        starts.set(id, start)
+        next = start.after
+      } catch (error) {
+        noStart.set(id, { at: now, error: error instanceof Error ? error.message : 'worker-show failed' })
+      }
+    }
+  })
+  return { starts: new Map([...starts].filter(([id, { at }]) => needed.has(id) || (at !== null && now - at < KEEP_START))), noStart }
+}
+/** An id that the CLI never reads as a flag. */
+const DISPATCH_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/
+function startOf({ dispatch }: Record<string, unknown>): Start {
+  if (!Obj(dispatch)) throw new Error('worker-show: no worker in the answer')
+  return { at: utcAt(dispatch, 'dispatchedAt') ?? utcAt(dispatch, 'createdAt'), after: textAt(dispatch, 'followUpOf') }
+}
+
 /** How busy the computer is, from `diagnostics memory`, after what is held of it. Few digits, as hours of
  * it are stored. Windows has no load: Node says 0 there, which would look free. */
 export function measured(result: Record<string, unknown>, held: Usage | null, at: number, platform: string | null = null): Usage {
@@ -457,6 +506,12 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
       next.usageError = error instanceof Error ? error.message : 'diagnostics memory failed'
     }
   }
+  const sessionsRead = inDirectory('sessions', 'worker-list', () => readSessions(run, where))
+  /** As with `measure`, an error here is none of the read. */
+  const followBack = async (rows: HostData['workers']) => {
+    if (next.sessions === held.sessions) return
+    Object.assign(next, await readStarts(run, rows.filter((w) => w.liveness === 'live' && !ENDED.test(String(w.state))).map((w) => String(w.dispatchId)), where, now, held))
+  }
   const botsRead = inDirectory('bots', 'bot list', async () => list(await read(run, 'bots', where), 'bots'))
   const itemErrors: string[] = []
   const [messages, worktrees, runs, , sessions, bots, items] = await Promise.all([
@@ -466,7 +521,7 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
     worktreesRead,
     inDirectory('runs', 'run-list', () => readPages(run, 'runs', 'runs', where)),
     inDirectory('workers', 'worker-list', () => readWorkers(run, where)),
-    inDirectory('sessions', 'worker-list', () => readSessions(run, where)),
+    sessionsRead,
     botsRead,
     plan.items || !held.items
       ? botsRead.then(async (rows) => {
@@ -478,7 +533,8 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
           return itemErrors.length === 0 && rows.length > 0 ? fresh : (held.items ?? fresh)
         })
       : held.items,
-    plan.usage ? measure() : undefined
+    plan.usage ? measure() : undefined,
+    sessionsRead.then(followBack)
   ])
   errors.push(...itemErrors)
   if (next.sessions && next.sessions !== held.sessions) {
@@ -495,7 +551,7 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   }
   const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'sessions', 'bots'), sessions: oldest('sessions'), chats: oldest('worktrees') }
   const unreached = LIVE_PARTS.some((part) => failed.has(part))
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, firstSeen: next.firstSeen }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null }
 }
 
 // ---------------------------------------------------------------------------------------------

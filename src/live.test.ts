@@ -1,7 +1,7 @@
 // Which workers are live, and whose they are, over made-up Orcas: a bot's worker can run on another
 // Orca than the bot, in both directions, and each Orca has its own names for the others.
 import { assert, test } from 'orca/testing'
-import { compareWorkItems, buildModel, type HostData, type Model, type WorkLists } from './model'
+import { compareWorkItems, buildModel, type HostData, type Model, type Start, type WorkLists } from './model'
 import { toSnapshot } from './snapshot'
 
 type Row = Record<string, unknown>
@@ -193,4 +193,34 @@ test('the items of a worker are unknown, and not none, while the items of its bo
   const box = (items: number | null) => orca(BOX, ['Ox'], { workers: [runs('ctx_a', { run: 'run_ctx_a' })], messages: [started('Ox', 'ctx_a')], readAt: { mail: NOW, items, workers: NOW, sessions: NOW, chats: NOW } })
   assert.equal(both([box(null)]).liveWorkers[0].items, null)
   assert.deepEqual(both([box(NOW)]).liveWorkers[0].items, [])
+})
+
+test('a follow-up is open since the first of its session began, on whatever Orca it runs', () => {
+  const HOUR = 60 * MINUTE
+  const [first, second, third] = [NOW - 5 * HOUR - 23 * MINUTE, NOW - 2 * HOUR, NOW - 20_000]
+  const chain: [string, Start][] = [['ctx_3', { at: third, after: 'ctx_2' }], ['ctx_2', { at: second, after: 'ctx_1' }], ['ctx_1', { at: first, after: null }]]
+  const since = NOW - 25 * MINUTE
+  const chat = { path: '/w/a', displayName: 'a', bot: null, hostId: 'local', agents: [{ orcaSessionId: 'chat-ctx_3', state: 'working', stateStartedAt: since }] }
+  /** The worker as the snapshot has it: its bot lives on `home`, and it runs on `away`. */
+  const row = (home: string, away: string, starts: [string, Start][], work = listOf('Ox', { dispatchId: 'ctx_3', startedAt: third })) => {
+    const runner: Partial<HostData> = { workers: [runs('ctx_3')], starts: new Map(starts) }
+    const at = away === home ? [orca(home, ['Ox'], runner)] : [orca(home, ['Ox']), orca(away, ['Zoo'], runner)]
+    const m = both(at.map((h) => (h.mac === away ? { ...h, worktrees: [...h.worktrees, chat] } : h)), work)
+    const [w] = toSnapshot(m, NOW, work).liveWorkers
+    assert.deepEqual([w.bot, w.mac, w.since], ['Ox', away, since])
+    return [w.began, w.followUp]
+  }
+  for (const [home, away] of [[BOX, BOX], [BOX, LAPTOP], [LAPTOP, BOX]]) assert.deepEqual(row(home, away, chain), [first, true], `of ${home} on ${away}`)
+  // The chain could not be read to its end: the oldest start that is known, but none later than what it does now.
+  assert.deepEqual(row(BOX, LAPTOP, chain.slice(0, 2)), [second, true])
+  assert.deepEqual(row(BOX, LAPTOP, chain.slice(0, 1)), [since, true])
+  assert.deepEqual(row(BOX, LAPTOP, []), [since, false])
+  // A chain that goes round ends, and a worker that is no follow-up has its own start.
+  assert.deepEqual(row(BOX, BOX, [['ctx_3', { at: third, after: 'ctx_2' }], ['ctx_2', { at: second, after: 'ctx_3' }]]), [second, true])
+  assert.deepEqual(row(BOX, BOX, [['ctx_3', { at: second, after: null }]]), [second, false])
+  // Of a chain without its times, the list of work and the items may know some.
+  assert.deepEqual(row(BOX, BOX, [['ctx_3', { at: null, after: 'ctx_1' }], ['ctx_1', { at: null, after: null }]], listOf('Ox', { dispatchId: 'ctx_3', startedAt: third }, { dispatchId: 'ctx_1', startedAt: first })), [first, true])
+  // It is the time that the block for a new worker counts by, too: a follow-up is no new worker there.
+  const nobody = both([orca(BOX, ['Zoo'], { workers: [runs('ctx_3')], starts: new Map(chain) })])
+  assert.deepEqual(nobody.liveUnknown.map((w) => w.began), [first])
 })

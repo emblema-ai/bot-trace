@@ -46,6 +46,8 @@ type Fake = {
   load?: () => number
   /** Workers on Build Box with an open session, besides those of the sample. */
   started?: () => string[]
+  /** The worker each one goes on from. All of them began at 12:00 on the day before. */
+  followUps?: Record<string, string>
 }
 
 function withChat(w: Record<string, unknown>, atWork: Fake['atWork']): Record<string, unknown> {
@@ -75,6 +77,10 @@ function fakeCli(calls: Call[], fail: (args: Call) => boolean = () => false, fak
     if (key === 'bot work') {
       const items = box ? workLists[args[args.indexOf('--bot') + 1]] : undefined
       return JSON.stringify(items ? { ok: true, result: { items } } : { ok: false, error: { code: 'not_found', message: 'No such bot' } })
+    }
+    if (key === 'orchestration worker-show') {
+      const id = args[args.indexOf('--dispatch') + 1]
+      return JSON.stringify({ ok: true, result: { dispatch: { id, dispatchedAt: fake.followUps ? '2026-12-11 12:00:00' : null, followUpOf: fake.followUps?.[id] ?? null } } })
     }
     if (key === 'diagnostics memory') {
       const host = { loadAverage1m: fake.load?.() ?? 4, cpuCoreCount: 10, availableMemory: 32 * 2 ** 30, totalMemory: 64 * 2 ** 30 }
@@ -110,7 +116,7 @@ async function start(calls: Call[], fail?: (args: Call) => boolean, host = mockH
   return worker
 }
 
-const READS = ['environment list', 'orchestration inbox', 'orchestration run-list', 'orchestration worker-list', 'worktree ps', 'bot list', 'bot item', 'bot work', 'diagnostics memory']
+const READS = ['environment list', 'orchestration inbox', 'orchestration run-list', 'orchestration worker-list', 'orchestration worker-show', 'worktree ps', 'bot list', 'bot item', 'bot work', 'diagnostics memory']
 const ITEM_ARGS = ['bot', 'item', 'list', '--json', '--limit', '100', '--bot']
 const itemReads = (calls: Call[]) => calls.filter((a) => a[0] === 'bot' && a[1] === 'item')
 const environmentOf = (a: Call) => (a.includes('--environment') ? a[a.indexOf('--environment') + 1] : null)
@@ -132,11 +138,11 @@ test('lists the paired servers, reads this Orca and each one with read commands 
   // The server is named by its id, never by its name.
   assert.ok(calls.every((a) => [null, SERVER.id].includes(environmentOf(a))))
   // Five reads per Orca, two of its open sessions and one of its load, the work of the two bots with a live worker,
-  // and one item read per bot: this Orca's 3 bots and Build Box's 8, each where it lives (this
+  // since when each of the two workers is open, and one item read per bot: this Orca's 3 bots and Build Box's 8, each where it lives (this
   // Orca's list also names Build Box's bots; those are skipped here).
   const items = itemReads(calls)
   assert.equal(items.length, 11)
-  assert.equal(calls.length, 30)
+  assert.equal(calls.length, 32)
   assert.deepEqual(calls.filter((a) => a[1] === 'work').map((a) => a.slice(3)).sort(), [['--json', '--bot', 'Docs Bot', '--environment', SERVER.id], ['--json', '--bot', 'Infra Keeper', '--environment', SERVER.id]])
   for (const a of items) assert.deepEqual(a.slice(0, ITEM_ARGS.length), ITEM_ARGS)
   const localReads = items.filter((a) => !a.includes('--environment')).map((a) => a[ITEM_ARGS.length])
@@ -351,7 +357,7 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   }
   // Open: the panel asks for the list and says every 30 s that it shows; an agent event every 2 s.
   await w.request('trace.list')
-  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 11, 'diagnostics memory': 2 })
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 3000': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'worker-show': 2, 'bot list': 2, 'bot work list': 2, 'bot item list': 11, 'diagnostics memory': 2 })
   calls.length = 0
   for (let t = 2_000; t < 600_000; t += 2_000) {
     clock = NOW + t
@@ -362,7 +368,8 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   // 9 slow passes (each minute) and 50 fast ones (five a minute), no whole inbox: per minute
   // 2 + 2·5 reads each of the newest mail and of the workspaces with their chats, 11 item reads, 2
   // each of runs and bots, 6 of workers (the list, and those with an open session twice), and the work
-  // of the 2 bots with a live worker. The computers are measured at the minutes 1 to 4, 6 and 8.
+  // of the 2 bots with a live worker. The computers are measured at the minutes 1 to 4, 6 and 8. Since when
+  // the 2 workers are open does not change, so nobody asks for it again.
   assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 118, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99, 'diagnostics memory': 12 })
 
   // Closed: events are not read; once a minute the newest mail, which workers have an open session and
@@ -642,8 +649,8 @@ test('now.txt keeps the times of a server that no longer answers, and names one 
 test('now.txt says what the live workers work on; a list that cannot be read keeps their number and its last titles, and says so', async () => {
   const { root, host, folder } = orcaData('emblema-ai.bot-trace')
   const running = () => readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8').split('\n\n').find((p) => p.startsWith('RUNNING'))!.split('\n')
-  const infra = '- Infra Keeper 1: "Item 66: warm the build cache" (item 66 "Warm the build cache", at rest, for 2d 1h)'
-  const docs = `- Docs Bot 1: "Search the docs by 'exact words'" (items 63 "Search in the docs", 64, waits for its own command, for 2h 30m, PR 131 draft)`
+  const infra = '- Infra Keeper 1: "Item 66: warm the build cache" (item 66 "Warm the build cache", at rest, open for 2d 1h)'
+  const docs = `- Docs Bot 1: "Search the docs by 'exact words'" (items 63 "Search in the docs", 64, waits for its own command, open for 2h 30m, PR 131 draft)`
   const byServer = `Workers by the server they run on: ${LOCAL_NAME} 0; ${BOX} 2 (1 waiting, 1 at rest)`
   try {
     let down: string[] = ['Infra Keeper']
@@ -654,7 +661,7 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     assert.equal(snapshot?.liveWorkers.length, 2)
     const notRead = 'TITLES NOT READ, so missing or old: Infra Keeper ("orca orchestration inbox failed: Could not reach Build Box")'
     assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
-    assert.deepEqual(running().slice(3, 7), [docs, '- Infra Keeper 1: "Worker lim001 · Cache warmup" (no title, item 66 "Warm the build cache", at rest)', byServer, notRead])
+    assert.deepEqual(running().slice(3, 7), [docs, '- Infra Keeper 1: "Worker lim001 · Cache warmup" (no title, item 66 "Warm the build cache", at rest, open for 1d 23h)', byServer, notRead])
     assert.equal(w.logs.filter((l) => l.startsWith('could not read what the workers work on: Infra Keeper')).length, 1)
     // The next read of the workers has it; then the other list fails, and keeps its title.
     await w.request('panel.seen', { visible: false })
@@ -819,6 +826,38 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   assert.ok(last.readings.length >= 149 && last.readings.length <= 153, String(last.readings.length))
   assert.ok(last.readings.every((r) => r.at > NOW + 98 * 60_000))
   assert.ok(storedBytes(last) < 10_000, String(storedBytes(last)))
+})
+
+test('since when a worker is open is asked for once, also over a restart, and a follow-up keeps it', async () => {
+  const shown = (calls: Call[]) => calls.filter((a) => a[1] === 'worker-show').map((a) => a[a.indexOf('--dispatch') + 1]).sort()
+  const calls: Call[] = []
+  const host = mockHost()
+  const fake: Fake = { followUps: { ctx_lim001: 'ctx_before', ctx_before: 'ctx_first' } }
+  const w = await start(calls, undefined, host, fake)
+  const infra = async (of: TestWorker) => (await of.request('trace.list')).snapshot!.liveWorkers.find((l) => l.bot === 'Infra Keeper')!
+  const began = await infra(w)
+  assert.deepEqual([began.followUp, shown(calls)], [true, ['ctx_before', 'ctx_first', 'ctx_lim001', 'ctx_qst001']])
+  const stored = JSON.parse(JSON.stringify(host.data().storage))
+  await w.deactivate()
+  calls.length = 0
+  const again = await start(calls, undefined, mockHost({ storage: stored }), fake)
+  clock = NOW + 2 * 60_000
+  await main.runDuePass()
+  assert.ok(calls.some((a) => a[1] === 'worker-list'))
+  assert.deepEqual(shown(calls), [])
+  assert.deepEqual(await infra(again), began)
+})
+
+test('a worker that cannot be shown is no error of the read, and is logged once', async () => {
+  const w = await start([], (args) => args[1] === 'worker-show')
+  const { snapshot } = await w.request('trace.list')
+  assert.deepEqual([snapshot?.liveWorkers.length, snapshot?.hosts.every((h) => h.ok)], [2, true])
+  await w.request('panel.seen', { visible: false })
+  for (let minute = 1; minute <= 25; minute++) {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  assert.equal(w.logs.filter((l) => l.startsWith('could not read since when every worker is open: Build Box: ')).length, 1, w.logs.join('\n'))
 })
 
 test('a computer that cannot be measured is no error of the read, and is logged once', async () => {

@@ -10,12 +10,13 @@ import { DEFAULT_UI, normalizeUi, renderApp, type OpenState, type UiState } from
 
 const [LAPTOP, BOX, SPARE] = ['Laptop', 'Build Box', 'Spare Box']
 const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 const LIVE: UiState['selection'] = { kind: 'live', id: '' }
 const count = (html: string, needle: string) => html.split(needle).length - 1
 const words = (html: string) => html.replace(/<svg[^]*?<\/svg>/g, '').replace(/<[^>]+>/g, '|').replace(/\|+/g, '|').replace(/^\||\|$/g, '')
 
-const work = (title: string, minutes: number): LiveRow['work'] => ({ title, followUp: false, startedAt: NOW - minutes * MINUTE, pr: null })
-const job = (bot: string, mac: string, id: string, more: Partial<LiveRow> = {}) => liveRow(bot, mac, { label: `Worker ${id} · Checkout`, dispatch: `ctx_${id}`, doing: 'working', since: NOW - 12 * MINUTE, work: work(`Work ${id}`, 90), ...more })
+const work = (title: string, ofEarlier = false): LiveRow['work'] => ({ title, ofEarlier, pr: null })
+const job = (bot: string, mac: string, id: string, more: Partial<LiveRow> = {}) => liveRow(bot, mac, { label: `Worker ${id} · Checkout`, dispatch: `ctx_${id}`, doing: 'working', since: NOW - 12 * MINUTE, began: NOW - 90 * MINUTE, work: work(`Work ${id}`), ...more })
 
 /**
  * Three Orcas and eight bots. Docs Bot (on Build Box) has a chat at work and three workers, one of them
@@ -33,8 +34,8 @@ function scene(more: Partial<Snapshot> = {}): Snapshot {
       job('Docs Bot', BOX, 'a1', { items: [guide, workItem('Docs Bot', BOX, 42), workItem('Docs Bot', BOX, 43, { status: 'waiting' }), workItem('Test Bench', BOX, 44)] }),
       job('Docs Bot', LAPTOP, 'a2', { items: [guide], doing: 'resting', since: NOW - 5 * MINUTE }),
       job('Docs Bot', BOX, 'a3', { doing: 'command' }),
-      job('Support Desk', BOX, 'b1', { work: null, items: null, doing: null, since: null }),
-      job('Release Desk', BOX, 'c1', { work: { title: 'Check the installer', followUp: true, startedAt: null, pr: null } })
+      job('Support Desk', BOX, 'b1', { work: null, items: null, doing: null, since: null, began: null }),
+      job('Release Desk', BOX, 'c1', { work: work('Check the installer', true), followUp: true, began: NOW - 38 * HOUR })
     ],
     liveUnknown: [{ mac: BOX, doing: 'working', began: null }],
     ownChats: [{ bot: 'Docs Bot', mac: BOX, title: 'Home', since: NOW - 3 * MINUTE }, { bot: 'Roadmap Bot', mac: BOX, title: 'Plan the summer', since: null }],
@@ -92,30 +93,65 @@ test('the badge, the rows and the marks under the bots are one number, under eve
           assert.equal(rows.length, n, where)
           assert.equal(marksOf(html), n, where)
           assert.ok(listOf(html).includes(`<h2>Live ${n}</h2>`), where)
-          // The numbers beside the bots add up to it too.
-          assert.equal([...listOf(html).matchAll(/<h3 class="live-bot">[^]*?<span class="n">(\d+)</g)].reduce((sum, m) => sum + Number(m[1]), 0), n, where)
+          // The numbers of its two blocks add up to it too.
+          assert.equal([...listOf(html).matchAll(/<h3 class="live-head">[^<]*\((\d+)\)</g)].reduce((sum, m) => sum + Number(m[1]), 0), n, where)
           seen.add(n)
         }
   assert.ok(seen.has(0) && seen.size > 6)
   for (const layout of Object.keys(LAYOUTS) as LayoutName[]) assert.equal(marksOf(page(scene(), { layout, selection: LIVE })), 7, layout)
 })
 
-test('the rows stand by bot, the one with the most first, and say what is known of each', () => {
+/** The rows of a list or of the details of a bot in words, without the items in progress under them. */
+const rowWords = (html: string) => [...html.replace(/<h3>In progress, [^]*?<\/ul>/g, '').matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1]))
+
+test('one list over all bots, the worker that is open for the longest first, then the chats of the bots', () => {
   const list = listOf(page(scene(), { selection: LIVE }))
-  assert.deepEqual([...list.matchAll(/<h3 class="live-bot"><i class="key-dot (mac-\d)"><\/i><span>([^<]*)<\/span> <span class="n">(\d+)<\/span><span class="muted">([^<]*)</g)].map((m) => m.slice(1).join(' ')), [
-    'mac-1 Docs Bot 4 Build Box', 'mac-1 Release Desk 1 Build Box', 'mac-1 Roadmap Bot 1 Build Box', 'mac-0 Support Desk 1 Laptop'
-  ])
-  const rows = [...list.replace(/<h3>In progress, [^]*$/, '').matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1]))
-  assert.deepEqual(rows, [
-    "Home chat|working| for 3m| · the bot's own chat",
+  assert.deepEqual([...list.matchAll(/<h3 class="live-head">([^<]*)<span title="([^"]*)">([^<]*)<\/span><\/h3>/g)].map((m) => [m[1], m[3]]), [['Workers (5)', 'open for'], ['Bot chats at work (2)', 'working for']])
+  assert.match(list, /title="Since the session of the worker first started, with all its follow-ups\. How much of that time it worked is not known\."/)
+  assert.ok(!/time worked|consuming/i.test(list))
+  assert.deepEqual(rowWords(list), [
+    'Follow-up of Check the installer|1d 14h|Release Desk| · |no item| · |working| for 12m',
     // The item is what the eye meets first; the worker's own title, which stays that of its first job, is below.
-    'Write the new guide |#41|Worker: Work a1|working| for 12m| · |started 1h 30m ago|+3 more items',
-    'Work a3|no item| · |waits for its own command| for 12m| · |started 1h 30m ago',
-    'Write the new guide |#41|Worker: Work a2|at rest| for 5m| · |started 1h 30m ago| · on Laptop',
-    'Follow-up of Check the installer|no item| · |working| for 12m',
-    "Chat &quot;Plan the summer&quot;|working| · the bot's own chat",
-    'Worker b1 · Checkout|item not known| · |state not known| · on Build Box'
+    'Write the new guide |#41|Worker: Work a1|1h 30m|Docs Bot| · |working| for 12m|+3 more items',
+    'Write the new guide |#41|Worker: Work a2|1h 30m|Docs Bot| · |at rest| for 5m| · on Laptop',
+    'Work a3|1h 30m|Docs Bot| · |no item| · |waits for its own command| for 12m',
+    // Of this one nothing is known but that it is open.
+    'Worker b1 · Checkout|–|Support Desk| · |item not known| · |state not known| · on Build Box',
+    'Home chat|3m|Docs Bot',
+    'Chat &quot;Plan the summer&quot;|–|Roadmap Bot'
   ])
+  // By the pointer the time it began, on the day it was.
+  assert.match(list, /title="Open, with its follow-ups, since 12-13 02:00 UTC">1d 14h</)
+  assert.match(list, /title="Open since 14:30 UTC">1h 30m</)
+})
+
+test('the name of a bot in a row has the colour of the server it lives on, and shows the bot on the graph', () => {
+  const list = listOf(page(scene(), { selection: LIVE }))
+  const names = [...list.matchAll(/<button class="live-who" data-show-bot="([^"]*)" title="([^"]*)"><i class="key-dot (mac-\d)"><\/i>([^<]*)<\/button>/g)].map((m) => m.slice(1))
+  assert.equal(names.length, 7)
+  assert.deepEqual(names[0], ['Release Desk', 'Show Release Desk on the graph. It lives on Build Box', 'mac-1', 'Release Desk'])
+  assert.deepEqual(names[4], ['Support Desk', 'Show Support Desk on the graph. It lives on Laptop', 'mac-0', 'Support Desk'], 'its worker runs on Build Box')
+  // It is no part of the button that opens the item, and the words beside it open what the row opens.
+  for (const [, inner] of list.matchAll(/<button class="live-open"[^>]*>([^]*?)<\/button>/g)) assert.ok(!inner.includes('<button'))
+  assert.match(list, /<div class="live-facts meta" data-action="open-item" data-key="Build Box:41" data-row="row ctx_a1"><button class="live-who"/)
+})
+
+test('equal times keep one order whatever order they are read in, and one that is not known is last', () => {
+  const rows = [job('Docs Bot', BOX, 'e2'), job('Release Desk', BOX, 'e1'), job('Docs Bot', BOX, 'e1'), job('Docs Bot', LAPTOP, 'x', { began: null }), job('Zoo', BOX, 'y', { began: NOW - 91 * MINUTE }), job('Docs Bot', BOX, 'z', { began: NOW - 30_000 })]
+  const order = (liveWorkers: LiveRow[]) => [...listOf(page(scene({ liveWorkers, ownChats: [], botHomes: [...scene().botHomes, { name: 'Zoo', mac: BOX, id: null }] }), { selection: LIVE })).matchAll(/class="live-title">([^<]*)<[^]*?class="live-for"[^>]*>([^<]*)<[^]*?data-show-bot="([^"]*)"/g)].map((m) => `${m[1]} ${m[3]} ${m[2]}`)
+  const want = ['Work y Zoo 1h 31m', 'Work e1 Docs Bot 1h 30m', 'Work e2 Docs Bot 1h 30m', 'Work e1 Release Desk 1h 30m', 'Work z Docs Bot &lt;1m', 'Work x Docs Bot –']
+  assert.deepEqual(order(rows), want)
+  assert.deepEqual(order([...rows].reverse()), want)
+  assert.deepEqual(order([rows[3], rows[0], rows[5], rows[2], rows[4], rows[1]]), want)
+})
+
+test('with a filter the list has the same order inside what is left', () => {
+  const all = rowWords(listOf(page(scene(), { selection: LIVE })))
+  for (const ui of [{ bot: 'Docs Bot' }, { mac: BOX }, { mac: LAPTOP }, { bot: 'Docs Bot', mac: BOX }]) {
+    const some = rowWords(listOf(page(scene(), { selection: LIVE, ...ui })))
+    assert.ok(some.length > 0 && some.length <= all.length)
+    assert.deepEqual(some, all.filter((row) => some.includes(row)), JSON.stringify(ui))
+  }
 })
 
 test('a row opens the item, or else the chat of the bot; the other items of a worker open too', () => {
@@ -142,7 +178,7 @@ test('a row opens the item, or else the chat of the bot; the other items of a wo
   // Without the id of its bot nothing can be opened, and the row is no button.
   const snap = scene()
   const bare = listOf(page({ ...snap, botHomes: snap.botHomes.map((b) => ({ ...b, id: null })), liveWorkers: snap.liveWorkers.slice(2, 3), noWorker: [], ownChats: [] }, { selection: LIVE }))
-  assert.match(bare, /<li class="live-row"><div class="live-open">/)
+  assert.match(bare, /<li class="live-row"><div class="live-main"><div class="live-open">/)
 })
 
 test('one worker with four items is one row, one item with two workers two, an item without a worker none', () => {
@@ -166,7 +202,7 @@ test('items in progress without a worker have a block of their own, which follow
     "Sort the old pages |#50|Docs Bot| · |changed 20m ago| · the bot&#39;s chat is working",
     'Test the slow pages |#51|Test Bench| · |changed 51m ago'
   ])
-  assert.ok(list.indexOf('In progress, no worker') > list.lastIndexOf('class="live-bot"'), 'under the rows')
+  assert.ok(list.indexOf('In progress, no worker') > list.lastIndexOf('class="live-who"'), 'under the rows')
   assert.ok(!/key-live/.test(block(list)![2]) && !/stuck|red|#ef4444/i.test(block(list)![2]))
   assert.match(list, /The bot may still work on them itself\./)
   // Under the filters: the bots that show. With none there is no block at all.
@@ -176,18 +212,18 @@ test('items in progress without a worker have a block of their own, which follow
   assert.ok(!page(scene({ noWorker: [] }), { selection: LIVE }).includes('In progress, no worker'))
   // In the details of a bot under its live workers, without its name.
   const docs = page(scene(), { selection: { kind: 'node', id: 'Docs Bot' } })
-  assert.match(docs, /<h3>Live workers \(3\)<\/h3>[^]*<h3>In progress, no worker \(1\)<\/h3>[^]*<h3>Traces in/)
+  assert.match(docs, /<h3 class="live-head">Live workers \(3\)<[^]*<h3>In progress, no worker \(1\)<\/h3>[^]*<h3>Traces in/)
   assert.equal(words(/<li class="live-row">([^]*?)<\/li>/.exec(block(docs)![2])![1]), 'Sort the old pages |#50|changed 20m ago| · the bot&#39;s chat is working')
   assert.ok(!page(scene(), { selection: { kind: 'node', id: 'Release Desk' } }).includes('In progress, no worker'))
 })
 
-test('the details of a bot have the same rows as the list', () => {
-  const ofBot = (html: string) => [...html.replace(/<h3>In progress, [^]*?<\/ul>/g, '').matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1]))
-  const list = listOf(page(scene(), { selection: LIVE }))
-  const docs = /<h3 class="live-bot">[^]*?Docs Bot[^]*?(?=<h3 class="live-bot">)/.exec(list)![0]
+test('the details of a bot have the rows of the list in the same order, without its name', () => {
+  const list = rowWords(listOf(page(scene(), { selection: LIVE })))
   const details = page(scene(), { selection: { kind: 'node', id: 'Docs Bot' } })
-  assert.deepEqual(ofBot(details), ofBot(docs))
-  assert.match(details, /<h3>Own chats at work \(1\)<\/h3>[^]*<h3>Live workers \(3\)<\/h3>/)
+  assert.deepEqual(rowWords(details), list.filter((row) => row.includes('|Docs Bot')).map((row) => row.replace(/\|Docs Bot(\| · \|)?/, (_, more) => (more ? '|' : ''))))
+  assert.match(details, /<h3 class="live-head">Live workers \(3\)<[^]*<h3 class="live-head">Own chats at work \(1\)</)
+  assert.ok(!details.includes('class="live-who"'))
+  assert.match(page(scene(), { selection: { kind: 'node', id: 'Roadmap Bot' } }), /<h3>Live workers \(0\)<\/h3><p class="muted">No live worker\.<\/p><h3 class="live-head">Own chats at work \(1\)</)
 })
 
 test('a device that cannot be read: its workers do not count, and the panel says so in place of a zero', () => {
@@ -268,7 +304,7 @@ test('names and titles are escaped in the list, in its folds and in the rows of 
     macs: [LAPTOP, BOX, evil],
     hosts: [readOrca(LAPTOP), readOrca(BOX), readOrca(evil, { reached: false })],
     liveWorkers: [
-      job('Docs Bot', evil, evil, { work: work(evil, 5), items: [workItem('Docs Bot', BOX, 1, { title: evil }), workItem(evil, evil, 2, { title: evil, status: evil })] }),
+      job('Docs Bot', evil, evil, { work: work(evil), items: [workItem('Docs Bot', BOX, 1, { title: evil }), workItem(evil, evil, 2, { title: evil, status: evil })] }),
       job(evil, evil, 'x', { label: evil, work: null })
     ],
     ownChats: [{ bot: 'Docs Bot', mac: BOX, title: evil, since: NOW }],

@@ -17,7 +17,7 @@ const NAMES = [
 const TITLES = ['Pick a release day', 'Approve the new price page', 'Which guide comes first?', 'Choose the icon for the menu', 'May the nightly import run twice?', 'Two texts for the banner', 'Close the old survey']
 
 /** A live worker with nothing known of it but its bot, unless `more` says it. */
-export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): LiveRow => ({ bot, mac, label: 'Worker 1', state: 'ready', dispatch: '', doing: null, since: null, items: [], work: null, began: null, ...more })
+export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): LiveRow => ({ bot, mac, label: 'Worker 1', state: 'ready', dispatch: '', doing: null, since: null, items: [], work: null, followUp: false, began: null, ...more })
 
 /** An open item in progress, unless `more` says otherwise. */
 export const workItem = (bot: string, mac: string, number: number, more: Partial<WorkItem> = {}): WorkItem => ({ key: `${mac}:${number}`, mac, bot, botId: `bot-${number}`, number, title: `Item ${number}`, status: 'in_progress', changedAt: CROWD_NOW - number * 60_000, ...more })
@@ -33,7 +33,7 @@ export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: numb
 export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)
 
 /** An Orca that was read just now, unless `more` says otherwise. */
-export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, places: null, disk: null, ...more })
+export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, places: null, disk: null, starts: [], ...more })
 
 export type CrowdOptions = {
   bots: number

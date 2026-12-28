@@ -238,3 +238,62 @@ test('a worker is new from the read that has it first, but not when the reads ar
   open = ['b', 'c']
   assert.deepEqual((await at(30 * minute))[0], { b: 2 * minute })
 })
+
+test('a follow-up is followed back to the first of its session, on its own Orca, and no worker is asked for twice', async () => {
+  // Nine in a row, the newest first; each knows only the one before it.
+  const after: Record<string, string | null> = { one: null, ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`f${i + 1}`, i === 0 ? 'f0' : `f${i}`])), f0: null }
+  let open = ['f8', 'one']
+  let broken: string | null = null
+  const asked: string[] = []
+  const run: Runner = async (args) => {
+    if (args[1] === 'worker-show') {
+      assert.deepEqual([args.slice(0, 4), args.slice(6)], [['orchestration', 'worker-show', '--json', '--full'], ['--environment', 'env-box']])
+      const id = args[5]
+      asked.push(id)
+      if (id === broken) throw new Error('no answer in time')
+      return ok({ dispatch: { id, dispatchedAt: `2026-12-14 1${id === 'one' ? 9 : id.slice(1)}:30:00`, createdAt: '2026-12-14 09:00:00', followUpOf: after[id] } })
+    }
+    const workers = args.includes('active') ? open.map((id) => ({ dispatchId: id, runId: null, workerState: 'ready', projection: { liveness: { verdict: 'live' } } })) : [{ dispatchId: 'over', workerState: 'succeeded', projection: { liveness: { verdict: 'live' } } }, { dispatchId: 'shut', workerState: 'ready', projection: { liveness: { verdict: 'exited' } } }]
+    return ok({ messages: [], runs: [], worktrees: [], bots: [], workers: args.includes('--terminal-state') ? workers : [] })
+  }
+  const cache: HostCache = new Map()
+  const minute = 60_000
+  const start = Date.parse('2026-12-14T20:00:00Z')
+  const read = async (minutes: number, sessions = true) => {
+    asked.length = 0
+    const { starts, startsError, errors } = await collectHost(run, { mac: 'Build Box', environment: 'env-box' }, start + minutes * minute, cache, { inbox: 'newest', directory: false, sessions, items: false, usage: false })
+    assert.deepEqual(errors, [], 'it is no error of the read')
+    return { asked: [...asked].sort(), starts: starts!, startsError }
+  }
+  const first = await read(0)
+  assert.deepEqual(first.asked, ['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7', 'f8', 'one'])
+  // Orca writes these times without their zone: they are UTC.
+  assert.deepEqual([first.starts.get('f8'), first.starts.get('f0'), first.startsError], [{ at: Date.parse('2026-12-14T18:30:00Z'), after: 'f7' }, { at: Date.parse('2026-12-14T10:30:00Z'), after: null }, null])
+  // Nothing new costs nothing, and one more follow-up one command.
+  assert.deepEqual((await read(1)).asked, [])
+  open = ['f9', 'one']
+  after.f9 = 'f8'
+  assert.deepEqual((await read(2)).asked, ['f9'])
+  // One that cannot be shown is asked for again after 10 minutes, and not with every read.
+  open = ['f9', 'one', 'g2']
+  after.g2 = 'g1'
+  after.g1 = null
+  broken = 'g1'
+  const failed = await read(3)
+  assert.deepEqual([failed.asked, failed.startsError, failed.starts.has('g2'), failed.starts.has('g1')], [['g1', 'g2'], 'no answer in time', true, false])
+  assert.deepEqual((await read(12)).asked, [])
+  broken = null
+  const found = await read(13)
+  assert.deepEqual([found.asked, found.startsError, found.starts.get('g1')?.after], [['g1'], null, null])
+  // A session that is shut for a while and goes on is not read again; a day later it is forgotten.
+  open = ['one']
+  assert.ok((await read(14)).starts.has('f0'))
+  assert.deepEqual([...(await read(26 * 60)).starts.keys()], ['one'])
+  // Workers that say they follow each other, and one whose id the CLI could read as a flag, end the walk.
+  after.a1 = 'a2'
+  after.a2 = 'a1'
+  after.b1 = '--help'
+  open = ['a1', 'b1']
+  const odd = await read(27 * 60)
+  assert.deepEqual([odd.asked, odd.startsError], [['a1', 'a2', 'b1'], 'worker-show: not the id of a worker'])
+})

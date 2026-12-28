@@ -34,12 +34,13 @@ export type Now = {
   ownChats: { bot: string; server: string; title: string | null; since: string | null }[]
   /** The live workers one by one: by bot, the most workers first; those at work first, then the
    * newest. `server`: where it runs, which can be another one than its bot's. `title` is null when its
-   * bot's list of work was not read or does not have it, and with `followUp` it is the one of the worker
-   * it goes on from. `doingSince`: since when it does what `doing` says. `items`: the open items it is
+   * bot's list of work was not read or does not have it. `followUp`: it goes on in the session of a worker
+   * before it, and with `titleOfEarlier` the title is that one's. `startedAt`: since when its session is
+   * open, over all its follow-ups. `doingSince`: since when it does what `doing` says. `items`: the open items it is
    * linked to, those in progress first; which of them it works on this minute is not known. Empty: none.
    * Null: not known, as the items were not read. */
   running: {
-    bot: string; server: string; worker: string; title: string | null; followUp: boolean; doing: Doing; doingSince: string | null; startedAt: string | null
+    bot: string; server: string; worker: string; title: string | null; followUp: boolean; titleOfEarlier: boolean; doing: Doing; doingSince: string | null; startedAt: string | null
     pr: { number: number; state: string | null; url: string | null } | null
     items: { number: number; title: string; status: string }[] | null
   }[]
@@ -131,15 +132,16 @@ export function nowOf(snap: Snapshot): Now {
       snap.liveWorkers
         .filter((w) => w.bot === b.name)
         .sort(compareRunning)
-        .map(({ bot, mac, label, doing, since, items, work }) => ({
+        .map(({ bot, mac, label, doing, since, items, work, followUp, began }) => ({
           bot: say(bot),
           server: say(mac),
           worker: say(label),
           title: work && say(work.title),
-          followUp: work?.followUp === true,
+          followUp,
+          titleOfEarlier: work?.ofEarlier === true,
           doing,
           doingSince: isoOrNull(since),
-          startedAt: isoOrNull(work?.startedAt ?? null),
+          startedAt: isoOrNull(began),
           pr: work?.pr ? { number: work.pr.number, state: work.pr.state && say(work.pr.state), url: work.pr.url && say(work.pr.url) } : null,
           items: items && items.map((i) => ({ number: i.number, title: say(i.title), status: i.status }))
         }))
@@ -235,12 +237,12 @@ export function nowText(n: Now): string {
   const workerWords = (w: Running) => {
     // Without a title its label, which has the name of its workspace: that too is chosen by others.
     // Beside an item, which says more, its own title is shorter.
-    const what = w.title === null ? quote(w.worker, 60) : `${w.followUp ? 'follow-up of ' : ''}${quote(w.title, w.items?.length ? 40 : 60)}`
+    const what = w.title === null ? quote(w.worker, 60) : `${w.titleOfEarlier ? 'follow-up of ' : ''}${quote(w.title, w.items?.length ? 40 : 60)}`
     const facts = [
       ...(w.title === null ? ['no title'] : []),
       w.items === null ? 'item not known' : w.items.length === 0 ? 'no item' : itemWords(w.items),
       w.doing === null ? 'state not known' : DOING[w.doing],
-      ...(w.startedAt === null ? [] : [`for ${span(made - Date.parse(w.startedAt))}`]),
+      ...(w.startedAt === null ? [] : [`open for ${span(made - Date.parse(w.startedAt))}`]),
       ...(w.pr === null ? [] : [`PR ${w.pr.number}${w.pr.state ? ` ${w.pr.state}` : ''}`])
     ]
     return `${what} (${facts.join(', ')})`
@@ -326,7 +328,7 @@ export function nowText(n: Now): string {
     ...(n.running.length > 0
       ? [
           `Workers, live while their session is open. When they were read: ${[...inAll('working', 'working'), ...inAll('command', 'waiting for their own command'), ...inAll('answer', 'waiting for an answer'), ...inAll('resting', 'at rest'), ...inAll(null, 'state not known')].join(', ')}.`,
-          'The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started; its items are the open ones it is linked to.',
+          'The bot with the most workers is first; of one bot, those at work, then the newest. "open for" is since its session first started, with all its follow-ups, not how long it worked; its items are the open ones it is linked to.',
           ...bots,
           ...(restOfRunning.length > 0 ? [`and ${restOfRunning.length} more: ${tally(restOfRunning.map((w) => w.bot), 'bot')}`] : [])
         ]

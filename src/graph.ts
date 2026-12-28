@@ -173,9 +173,9 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   return { nodes, edges: [...edges.values()], links, items, stuck, noWorker: snap.noWorker.filter((i) => ids.has(i.bot)), workerUnseen: snap.workerUnseen.filter((i) => ids.has(i.bot)), now }
 }
 
-/** Those at work first, those whose session is only open last; then the one that began last. */
+/** Those at work first, those whose session is only open last; then the one whose session began last. */
 const BY_DOING: readonly Doing[] = ['working', 'command', 'answer', null, 'resting']
-export const compareRunning = (a: LiveRow, b: LiveRow): number => BY_DOING.indexOf(a.doing) - BY_DOING.indexOf(b.doing) || (b.work?.startedAt ?? 0) - (a.work?.startedAt ?? 0)
+export const compareRunning = (a: LiveRow, b: LiveRow): number => BY_DOING.indexOf(a.doing) - BY_DOING.indexOf(b.doing) || (b.began ?? 0) - (a.began ?? 0)
 /** What a worker does now, in words. */
 export const DOING: Record<NonNullable<Doing>, string> = { working: 'working', command: 'waits for its own command', answer: 'waits for an answer', resting: 'at rest' }
 

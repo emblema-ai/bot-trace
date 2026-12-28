@@ -372,11 +372,13 @@ function showPair(id: string): void {
   root.querySelector('.pick')?.scrollIntoView({ block: 'nearest' })
 }
 
-/** A bot of the Devices tab, on the graph with its details. */
+/** A bot named in the Devices tab or in the list of what is live, on the graph with its details: from their
+ * top, as the row that was clicked can be far down in a long list. */
 function showBot(bot: string): void {
   if (!answer?.snapshot) return
   update(showingBot(answer.snapshot, ui, bot, Date.now()))
-  root.querySelector('.pick')?.scrollIntoView({ block: 'nearest' })
+  const details = root.querySelector('.pick')
+  details?.scrollIntoView({ block: details.getBoundingClientRect().top < 0 ? 'start' : 'nearest' })
 }
 
 const listsLive = () => ui.selection?.kind === 'live'

@@ -156,9 +156,9 @@ test('an old-shaped snapshot draws instead of throwing; anything else counts as 
   const odd = normalizeSnapshot({ generatedAt: now, traces: [null, { label: 'no id' }, 7], items: [{ number: 'x' }], stuck: [{ kind: 'weird' }] })
   assert.deepEqual({ traces: odd?.traces, items: odd?.items, stuck: odd?.stuck }, { traces: [], items: [], stuck: [] })
   // 0.13.0 stored no work with its live workers, and a pull request's state is one word or nothing.
-  const work = { title: 'Fix the menu', startedAt: now, pr: { number: 7, state: 'open) "x', url: null } }
+  const work = { title: 'Fix the menu', pr: { number: 7, state: 'open) "x', url: null } }
   const live = normalizeSnapshot({ generatedAt: now, liveWorkers: [{ bot: 'Docs Bot', mac: 'Laptop', label: 'Worker a', state: 'ready' }, { bot: 'Docs Bot', doing: 'dancing', work }, { bot: 'Docs Bot', doing: 'working', work: { title: 7 } }] })
-  assert.deepEqual(live?.liveWorkers.map((w) => [w.doing, w.work]), [[null, null], [null, { ...work, followUp: false, pr: { number: 7, state: null, url: null } }], ['working', null]])
+  assert.deepEqual(live?.liveWorkers.map((w) => [w.doing, w.work]), [[null, null], [null, { ...work, ofEarlier: false, pr: { number: 7, state: null, url: null } }], ['working', null]])
   assert.deepEqual([live?.liveUnknown, live?.workLists], [[], []])
   // 0.14.0 stored no chats at work and not when they were read, and a row without its bot is dropped.
   assert.deepEqual([live?.ownChats, live?.otherChats, snap.hosts[0].readAt.chats], [[], [], null])

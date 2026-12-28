@@ -10,6 +10,7 @@ import {
   type Model,
   type NeedsYouItem,
   type ReadTimes,
+  type Start,
   type StuckItem,
   type TraceDetail,
   type TraceState,
@@ -17,7 +18,8 @@ import {
   type Usage,
   type Window,
   type WorkItem,
-  type WorkLists
+  type WorkLists,
+  oldestOf
 } from './model'
 import { plural } from './parts'
 
@@ -30,12 +32,11 @@ export type TraceRow = Pick<
 export type Work = {
   title: string
   /** The title is the one of the worker it goes on from: the list does not have the follow-up itself. */
-  followUp: boolean
-  startedAt: number | null
+  ofEarlier: boolean
   pr: { number: number; state: string | null; url: string | null } | null
 }
 /** `work` is null when the list of work was not read, or does not have the worker. */
-export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'dispatch' | 'doing' | 'since' | 'items' | 'began'> & { work: Work | null }
+export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'dispatch' | 'doing' | 'since' | 'items' | 'followUp' | 'began'> & { work: Work | null }
 
 export type Snapshot = {
   generatedAt: number
@@ -76,10 +77,10 @@ export const SNAPSHOT_VERSION = 4
 
 type Raw = Record<string, unknown>
 
-function workOf(row: Raw, followUp: boolean): Work | null {
+function workOf(row: Raw, ofEarlier: boolean): Work | null {
   if (typeof row.title !== 'string' || !row.title) return null
   const pr = isObj(row.pr) && typeof row.pr.number === 'number' ? { number: row.pr.number, state: /^[a-z_]{1,12}$/i.test(String(row.pr.state)) ? String(row.pr.state) : null, url: textOrNull(row.pr.url) } : null
-  return { title: row.title, followUp, startedAt: followUp ? null : numOrNull(row.startedAt), pr }
+  return { title: row.title, ofEarlier, pr }
 }
 
 /** Each live worker with its row in its bot's list of work, or the row of the one it goes on from. */
@@ -92,7 +93,7 @@ function withWork({ liveWorkers, notReached }: Model, lists: WorkLists): Pick<Sn
       const before = earlier.map((d) => rows.get(d)).find((row) => row !== undefined)
       // The list knows an agent at rest too, but only for a worker on the bot's own Orca.
       const doing = w.doing ?? (own?.idle === true ? 'resting' : null)
-      return { ...w, doing, work: own ? workOf(own, false) : before ? workOf(before, true) : null, began: numOrNull(own?.startedAt) ?? w.began }
+      return { ...w, doing, work: own ? workOf(own, false) : before ? workOf(before, true) : null, began: oldestOf([w.began, numOrNull(own?.startedAt)]) }
     }),
     workLists: [...lists].map(([bot, { rows, error }]) => ({ bot, error, notOpen: rows.filter((r) => r.state === 'working' && !accounted.has(String(r.dispatchId))).length }))
   }
@@ -172,6 +173,8 @@ const usageOf = (v: unknown): Usage | null => {
   return num(u.cores) > 0 && num(u.total) > 0 && readings.length > 0 ? { cores: num(u.cores), total: num(u.total), readings } : null
 }
 const diskOf = (v: unknown): Disk | null => (isObj(v) && num(v.total) > 0 ? { free: num(v.free), total: num(v.total) } : null)
+const startsOf = (v: unknown): [string, Start][] =>
+  (Array.isArray(v) ? v : []).flatMap((e) => (Array.isArray(e) && typeof e[0] === 'string' && isObj(e[1]) ? [[e[0], { at: numOrNull(e[1].at), after: textOrNull(e[1].after) }] as [string, Start]] : []))
 const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
 const DOING: readonly Doing[] = ['working', 'command', 'answer', 'resting']
 const doingOf = (v: unknown): Doing => DOING.find((d) => d === v) ?? null
@@ -277,7 +280,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       .map((b) => ({ name: b.name as string, mac: text(b.mac), id: typeof b.id === 'string' && BOT_ID.test(b.id) ? b.id : null })),
     liveWorkers: rows(raw.liveWorkers)
       .filter((w) => typeof w.bot === 'string')
-      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), dispatch: text(w.dispatch), doing: doingOf(w.doing), since: numOrNull(w.since), began: numOrNull(w.began), items: Array.isArray(w.items) ? workItems(w.items) : null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
+      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), dispatch: text(w.dispatch), doing: doingOf(w.doing), since: numOrNull(w.since), followUp: w.followUp === true, began: numOrNull(w.began), items: Array.isArray(w.items) ? workItems(w.items) : null, work: isObj(w.work) ? workOf(w.work, w.work.ofEarlier === true) : null })),
     liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), doing: doingOf(u.doing), began: numOrNull(u.began) })),
     notReached: rows(raw.notReached).map((u) => ({ mac: text(u.mac), bot: textOrNull(u.bot), workers: num(u.workers) })),
     noWorker: workItems(raw.noWorker),
@@ -309,7 +312,8 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         usage: usageOf(h.usage),
         usageError: textOrNull(h.usageError),
         places: numOrNull(h.places),
-        disk: diskOf(h.disk)
+        disk: diskOf(h.disk),
+        starts: startsOf(h.starts)
       }))
   }
 }
