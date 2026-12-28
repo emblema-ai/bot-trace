@@ -300,7 +300,9 @@ function sessionOf(worker: unknown): string | null {
  * A worker of the full list as Bot Trace keeps it, in the shape of the short list, with `run`, the run
  * it belongs to; `session`, the chat it is; and `activity`, what it does now (`command`: it waits for a
  * command it started). An Orca also lists the workers its runs have on a paired server: such a row knows
- * nothing of the session, `host` is what this Orca calls that server, and `server` its id.
+ * nothing of the session, `host` is what this Orca calls that server, and `server` its id. `openedFor`: the
+ * worker that its open session was opened for. That is another one while it goes on in the session of a
+ * worker before it, and itself also when the session had ended and was opened again for it.
  */
 function workerRow(w: Record<string, unknown>): Record<string, unknown> {
   const waits = Obj(w.projection) && Obj(w.projection.stage) && Obj(w.projection.stage.backgroundWait)
@@ -314,6 +316,7 @@ function workerRow(w: Record<string, unknown>): Record<string, unknown> {
     server: textAt(w, 'server', 'environmentId') ?? textAt(w, 'server', 'name'),
     run: textAt(w, 'runId'),
     session: sessionOf(w),
+    openedFor: textAt(w, 'resource', 'originDispatchId'),
     activity: waits ? 'command' : textAt(w, 'projection', 'stage', 'activity')
   }
 }

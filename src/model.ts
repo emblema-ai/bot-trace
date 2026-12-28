@@ -62,8 +62,10 @@ export type HostData = {
 }
 
 /** How busy a computer was at one time: its load, which is the mean of a minute (null where it cannot be
- * measured), the part of its memory that was available, and its workers with an open session (null: not known). */
-export type Reading = { at: number; load: number | null; free: number; workers: number | null }
+ * measured), the part of its memory that was available, and its workers with an open session (null: not known).
+ * `busy`: the part of the time since the reading before in which its processors worked, only where that is known, so
+ * on the computer that Bot Trace runs on. Up to 0.17.1 no reading had it. */
+export type Reading = { at: number; load: number | null; free: number; workers: number | null; busy?: number }
 /** What the readings of one hour with the same number of workers come to: how many they are, their mean load
  * and the mean memory in use, in GB. It is kept longer than they are. */
 export type Hour = { at: number; workers: number; readings: number; load: number | null; used: number }
@@ -260,6 +262,9 @@ export type LiveWorker = {
   /** Since when its session is open, over all its follow-ups: the oldest start that any source tells, else
    * the read that had it first. Null: not known, and not lately. */
   began: number | null
+  /** Since when its session is open this time. It is later than `began` where the session had ended and was
+   * opened again for a follow-up: the worker is not new, but takes room again only since then. */
+  opened: number | null
 }
 
 /** A chat in a bot's own folder that works right now, and is no live worker: its Home chat, or another one. */
@@ -296,7 +301,7 @@ export type Model = {
   liveWorkers: LiveWorker[]
   /** The workers that are live too, of a bot that is not known: they are in no bot's number. `maybe`: the
    * bots whose items name it. */
-  liveUnknown: { mac: string; doing: Doing; dispatch: string; maybe: string[]; began: number | null }[]
+  liveUnknown: { mac: string; doing: Doing; dispatch: string; maybe: string[]; began: number | null; opened: number | null }[]
   /** Workers that ran when last heard of, on an Orca that cannot be read now (`mac`): not counted. */
   notReached: { mac: string; bot: string | null; dispatch: string }[]
   /** Items in progress without an open worker, the newest change first. */
@@ -1560,6 +1565,11 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       host.firstSeen?.get(id),
       ...chainOf(id, host).flatMap((d) => [host.starts?.get(d)?.at, ...(listed.get(d) ?? []).map((r) => r.startedAt), ...(linksOf.get(d) ?? []).filter((l) => l.newest === d).map((l) => l.startedAt)])
     ])
+  /** The start of the worker that this session was opened for. */
+  const openedAt = (w: Obj, id: string, host: HostData, began: number | null): number | null => {
+    const first = str(w.openedFor)
+    return (first === null ? null : host.starts?.get(first)?.at) ?? (first === id ? host.firstSeen?.get(id) : null) ?? began
+  }
   const itemsOf = (ids: readonly string[]) => [...new Set(ids.flatMap((id) => linksOf.get(id) ?? []).map((l) => l.item))].sort(compareWorkItems)
 
   const liveWorkers: LiveWorker[] = []
@@ -1621,11 +1631,13 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       const mac = macOf(row)
       const since = chatDoing === null ? null : Number(chat?.stateStartedAt) || null
       open.push({ key: session ?? id, mac: host.mac, bot, kind: 'worker', works: doing === 'working' || doing === 'command', since })
-      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began: beganAt(id, host, since) })
+      const began = beganAt(id, host, since)
+      const opened = openedAt(w, id, host, began)
+      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began, opened })
       else
         liveWorkers.push({
           bot, mac, label: dir.lane(`dispatch:${id}`, host.mac).label, state: str(w.state) ?? '?', dispatch: id, session, doing, since,
-          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier, followUp: isFollowUp(id, host), began: beganAt(id, host, since)
+          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier, followUp: isFollowUp(id, host), began, opened
         })
     }
   }

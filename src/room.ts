@@ -64,8 +64,9 @@ export type Room = {
   oneWorker: Takes | null
   /** The most workers it may have, if the settings say so. */
   mostWorkers: number | null
-  /** The workers with an open session there, whatever bot they are of, and how many of them began in the
-   * last 15 minutes. Null while they cannot be read. */
+  /** The workers with an open session there, whatever bot they are of, and how many of these sessions were
+   * opened in the last 15 minutes: for a new worker, or again for one with a follow-up, which takes room again
+   * only since then. Null while they cannot be read. */
   openWorkers: number | null
   startedLately: number | null
   /** Its processor cores and its memory in bytes. Null: never measured. */
@@ -75,6 +76,9 @@ export type Room = {
   load: { average: number; cores: number; perCore: number; readings: number } | null
   /** The same mean, in bytes. */
   memory: { available: number; total: number } | null
+  /** How busy the processors really were in the same minutes, as a part of their time. It decides nothing. `busy`
+   * null: not known. All of it null: Orca does not report it, so on every device but the one Bot Trace runs on. */
+  processors: { busy: number | null } | null
   /** The last 5 hours, or as many as there are: `load` by the cores, `memory` the part in use. */
   usual: { since: number; load: Usual | null; memory: Usual } | null
   /** When it was last measured, and when anything of it was last read. */
@@ -93,12 +97,16 @@ const mean = (values: readonly number[]) => values.reduce((sum, v) => sum + v, 0
 const { start, limits } = LEARN
 /** The rule in words, from its own numbers. The Devices tab shows numbers instead of the three words. */
 export const HOW_WORDS =
-  `Room for so many more: what is free (the average of the last ${minutes(RULE.averageOver)}, less what workers take that started since) divided by what one worker takes. ` +
+  `Room for so many more: what is free (the average of the last ${minutes(RULE.averageOver)}, less what workers take that started or were opened again since) divided by what one worker takes. ` +
   `It counts until the load reaches ${RULE.fastLoad}x the processor cores, and until ${RULE.slowLoad}x if slower is all right; both end when ${percent(RULE.leastMemory)} of the memory is left.`
+/** What "busy" and "full" by the processors mean, and what they do not. */
+export const LOAD_WORDS = 'The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.'
+/** Why only one device says it. */
+export const PROCESSORS_WORDS = 'How busy the processors really are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. It decides nothing.'
 export const UNKNOWN_WORDS =
   `Not known: the device is not reachable, was last measured more than ${minutes(RULE.tooOld)} ago, has fewer than ${RULE.leastReadings} readings in those ${minutes(RULE.averageOver)}, or does not say its load.`
 /** All of it, for now.json. */
-export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${UNKNOWN_WORDS}`
+export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${LOAD_WORDS} ${PROCESSORS_WORDS} ${UNKNOWN_WORDS}`
 /** Where the size of one worker comes from. */
 export const LEARN_WORDS =
   `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: "about" compares times with few and with many workers; ` +
@@ -108,7 +116,7 @@ export const LEARN_WORDS =
 export const ROOM_NOTE = 'Measured and estimated by Bot Trace, which knows no rules about what may run where.'
 export const CAN_CHANGE = 'It can have changed since this was read: a new worker shows here about a minute after its start.'
 
-type Open = { mac: string; began: number | null }
+type Open = { mac: string; opened: number | null }
 /** The workers with an open session on this server. */
 export const workersOn = (of: { liveWorkers: readonly Open[]; liveUnknown: readonly Open[] }, mac: string): Open[] => [...of.liveWorkers, ...of.liveUnknown].filter((w) => w.mac === mac)
 
@@ -127,12 +135,12 @@ export function roomsOf(snap: Snapshot, now: number): Room[] {
 }
 
 /** `left`: how many more it can take if slower is all right, not rounded and also below 0. */
-function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: readonly { began: number | null }[], now: number): { room: Room; left: number } {
+function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: readonly Open[], now: number): { room: Room; left: number } {
   const usage = host?.usage ?? null
   const last = usage?.readings.at(-1) ?? null
   const reached = host?.reached === true
   const mostWorkers = host?.mostWorkers ?? null
-  const startedLately = here.filter((w) => w.began !== null && now - w.began < RULE.newFor).length
+  const startedLately = here.filter((w) => w.opened !== null && now - w.opened < RULE.newFor).length
   const one = usage && takesOf(usage, RULE.readEvery, now)
   const facts = {
     mac,
@@ -146,6 +154,7 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     size: usage && { cores: usage.cores, memory: usage.total },
     load: null,
     memory: null,
+    processors: host?.local ? { busy: null } : null,
     usual: usualOf(usage, now),
     readAt: last?.at ?? null,
     reachedAt: host ? Math.max(0, last?.at ?? 0, ...Object.values(host.readAt).map((t) => t ?? 0)) || null : null,
@@ -169,11 +178,12 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
   const counts = recent.flatMap((r) => (r.workers === null ? [] : [r.workers]))
   const late = Math.max(0, counts.length > 0 ? here.length - mean(counts) : startedLately)
   const free = mean(recent.map((r) => r.free))
+  const processors = facts.processors && { busy: busyOf(recent) }
   const memory = { available: Math.round(free * usage.total), total: usage.total }
   const byMemory = ((free - RULE.leastMemory) * usage.total) / one.memory.value - late
   const memoryFor = whole(byMemory)
   const loads = recent.flatMap((r) => (r.load === null ? [] : [r.load]))
-  if (loads.length < recent.length || !one.cores) return unknown('it does not say what its load is', null, { memory, memoryFor })
+  if (loads.length < recent.length || !one.cores) return unknown('it does not say what its load is', null, { memory, memoryFor, processors })
 
   const average = mean(loads)
   const load = { average: round(average), cores: usage.cores, perCore: round(average / usage.cores), readings: loads.length }
@@ -189,10 +199,10 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     const says: Record<Limit, string> = { processors: `processors, load ${timesWords(average / usage.cores)} its cores`, memory: `memory, ${percent(free)} free`, setting: settingWords(mostWorkers ?? 0) }
     // With the average alone there would be room.
     const early = out.every(([limit, left]) => limit !== 'setting' && whole(left + late) > 0)
-    return out.map(([limit]) => says[limit]).join('; ') + (early ? '; and workers that just started' : '')
+    return out.map(([limit]) => says[limit]).join('; ') + (early ? `; and ${startedLately > 0 ? 'workers that just started or were opened again' : 'more open workers than this average has'}` : '')
   }
   const [word, why]: [RoomWord, string] = more.fast > 0 ? ['room', moreWords(more)] : more.slower > 0 ? ['busy', reasons(fast)] : ['full', reasons(slower)]
-  return { room: { ...facts, word, why, more, memoryFor, load, memory }, left: slower[0][1] }
+  return { room: { ...facts, word, why, more, memoryFor, load, memory, processors }, left: slower[0][1] }
 }
 
 /** How long until a server that answers has its first number, or null where that is not what it waits for. The
@@ -210,6 +220,12 @@ export function firstNumberIn(room: Room, host: Snapshot['hosts'][number] | unde
 /** As many whole workers; a hair below a whole number is one. */
 const whole = (n: number) => Math.max(0, Math.floor(n + 1e-9))
 const settingWords = (most: number) => `the setting, at most ${plural(most, 'worker')}`
+
+/** The mean of how busy the processors were, if there are enough of these readings too. */
+function busyOf(recent: readonly Reading[]): number | null {
+  const known = recent.flatMap((r) => (r.busy === undefined ? [] : [r.busy]))
+  return known.length < RULE.leastReadings ? null : round(mean(known))
+}
 
 /** The value that this part of the others is not above. */
 function valueAt(values: readonly number[], part: number): number {
@@ -255,14 +271,16 @@ export function learnedWords({ cores, memory, learnedFrom }: Takes): string {
 export const seenWords = ({ seen }: Takes): string => (seen ? ` with ${seen.least === seen.most ? '' : `${seen.least} to `}${plural(seen.most, 'worker')}` : '')
 /** "28 of 64 GB free" */
 export const memoryWords = (m: NonNullable<Room['memory']>): string => `${gb(m.available)} of ${gb(m.total)} GB free`
-/** "2 started in the last 10 minutes" */
-export const startedWords = (n: number): string => `${n} started in the last ${minutes(RULE.newFor)}`
+/** "2 started or opened again in the last 15 minutes" */
+export const startedWords = (n: number): string => `${n} started or opened again in the last ${minutes(RULE.newFor)}`
+/** "42% busy" */
+export const processorsWords = ({ busy }: NonNullable<Room['processors']>): string => (busy === null ? 'not known' : `${percent(busy)} busy`)
 /** A disk is sold in thousands. */
 export const diskWords = (d: Disk): string => `only ${percent(d.free / d.total)} free (${Math.round(d.free / 1e9)} of ${Math.round(d.total / 1e9)} GB)`
 
 /** One server in one line, for now.txt. */
 export function roomLine(r: Omit<Room, 'mac' | 'usual'>, now: number): string {
-  const { word, more, memoryFor, oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, disk, readAt } = r
+  const { word, more, memoryFor, oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, processors, disk, readAt } = r
   // Why it cannot be reached, the block READ AT says.
   const away = openWorkers === null && r.reachedAt !== null
   const cores = size && plural(size.cores, 'core')
@@ -271,6 +289,8 @@ export function roomLine(r: Omit<Room, 'mac' | 'usual'>, now: number): string {
     oneWorker && `one worker ${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? 'counts as' : 'takes'} ${takesWords(oneWorker)} (${learnedWords(oneWorker)}${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? '' : seenWords(oneWorker)})`,
     [
       load ? `load ${timesWords(load.perCore)} its ${cores}` : cores,
+      // Before there is an average at all, the first word says so.
+      processors && memory && (processors.busy === null ? 'how busy its processors are is not known' : `processors ${processorsWords(processors)}`),
       memory ? `memory ${memoryWords(memory)}` : size && `${gb(size.memory)} GB of memory`,
       openWorkers === null ? null : `${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}`,
       startedLately === null ? null : startedWords(startedLately),

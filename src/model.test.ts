@@ -288,7 +288,7 @@ test('a live worker without a bot of its own works for the bot whose workers had
   const model = buildModel([box({ messages: [mail('first', 'Ox'), mail('ox', 'Ox'), mail('zoo', 'Zoo')], worktrees, workers, runs: [] })], NOW)
   assert.deepEqual(model.liveWorkers.map(({ bot, dispatch, doing, earlier }) => ({ bot, dispatch, doing, earlier })), [{ bot: 'Ox', dispatch: 'ctx_next', doing: 'working', earlier: ['ctx_first', 'ctx_closed'] }])
   // The panel does not count them either, and the text says how many they are.
-  assert.deepEqual(model.liveUnknown, [{ mac: BOX, doing: 'resting', dispatch: 'ctx_both', maybe: [], began: null }, { mac: BOX, doing: null, dispatch: 'ctx_alone', maybe: [], began: null }])
+  assert.deepEqual(model.liveUnknown, [{ mac: BOX, doing: 'resting', dispatch: 'ctx_both', maybe: [], began: null, opened: null }, { mac: BOX, doing: null, dispatch: 'ctx_alone', maybe: [], began: null, opened: null }])
 
   // Its title comes from its own row, else from the worker before it: then as a follow-up.
   const list = (...rows: Record<string, unknown>[]) => toSnapshot(model, NOW, new Map([['Ox', { rows, error: null }]]))
@@ -466,7 +466,7 @@ test('a stuck entry says why in full, names the worker and its bot, and since wh
   assert.equal(s.laneLabel, 'Worker s1 · Deploy Preview')
   assert.equal(s.bot, 'Release Desk')
   assert.equal(s.since, Date.parse('2026-12-12T10:00:00Z'))
-  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, since: null, items: [], earlier: [], followUp: false, began: null }])
+  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, since: null, items: [], earlier: [], followUp: false, began: null, opened: null }])
 
   const permission = escalated({
     subject: 'Worker is waiting for permission',

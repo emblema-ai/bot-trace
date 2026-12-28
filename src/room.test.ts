@@ -4,15 +4,16 @@ import { assert, test } from 'orca/testing'
 import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage } from '../test/crowd'
 import { nowOf, nowText } from './now'
 import { CAN_CHANGE, LEARN_WORDS, ROOM_NOTE, RULE, RULE_WORDS, learnedWords, roomLine, roomsOf, type Room } from './room'
-import type { Snapshot } from './snapshot'
+import { normalizeSnapshot, type Snapshot } from './snapshot'
 
 const NOW = CROWD_NOW
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 type Host = Parameters<typeof readOrca>[1]
 
-/** So many workers with an open session on a server, each started so many minutes ago. */
-const workers = (mac: string, n: number, minutes = 60) => Array.from({ length: n }, (_, i) => liveRow('Docs Bot', mac, { dispatch: `ctx_${mac}_${i}`, began: NOW - minutes * MINUTE }))
+/** So many workers with an open session on a server, each started so many minutes ago, and opened again since
+ * if `opened` says so. */
+const workers = (mac: string, n: number, minutes = 60, opened = minutes) => Array.from({ length: n }, (_, i) => liveRow('Docs Bot', mac, { dispatch: `ctx_${mac}_${i}`, began: NOW - minutes * MINUTE, opened: NOW - opened * MINUTE }))
 const snapOf = (hosts: Record<string, Host>, live: Snapshot['liveWorkers'] = [], more: Partial<Snapshot> = {}): Snapshot => ({
   ...crowd({ bots: 0, pairs: 0 }),
   macs: Object.keys(hosts),
@@ -61,7 +62,10 @@ test('workers that have just started count before the average has them, and what
   const four = at(4, 0.9, 0, LIGHT)
   assert.deepEqual(more(room(four)), [6, 16, 'processors', 'processors'])
   assert.deepEqual(more(room(four, 4)), [2, 12, 'processors', 'processors'], 'four are open that no reading has')
-  assert.equal(says(room(four, 7)), 'busy: processors, load 0.4x its cores; and workers that just started')
+  const [seven] = roomsOf(snapOf({ 'Build Box': four }, workers('Build Box', 7, 2)), NOW)
+  assert.equal(says(seven), 'busy: processors, load 0.4x its cores; and workers that just started or were opened again')
+  // Where nobody knows of one that was, it does not say so.
+  assert.equal(says(room(four, 7)), 'busy: processors, load 0.4x its cores; and more open workers than this average has')
   // The average has half of them already, whoever says when they began.
   const half = { usage: { ...usage(steady(4, 20), 0.9, NOW, 0, LIGHT) } }
   half.usage.readings = half.usage.readings.map((r, i, all) => ({ ...r, workers: i < all.length - 4 ? 0 : 4 }))
@@ -72,6 +76,71 @@ test('workers that have just started count before the average has them, and what
   const blind = { usage: usage(steady(4, 20), 0.9, NOW, null, LIGHT) }
   const [r] = roomsOf(snapOf({ 'Build Box': blind }, [...workers('Build Box', 2, 60), ...workers('Build Box', 1, 5)]), NOW)
   assert.deepEqual(more(r), [5, 15, 'processors', 'processors'])
+})
+
+test('a worker that was opened again a minute ago takes room like a new one, and the reason and the number say the same', () => {
+  // Two were open all the time. One of 26 hours ago was opened again for a follow-up, and one is really new.
+  const again = workers('Build Box', 1, 26 * 60, 1).map((w) => ({ ...w, followUp: true, dispatch: 'ctx_again' }))
+  const live = [...workers('Build Box', 2, 200), ...again, ...workers('Build Box', 1, 1).map((w) => ({ ...w, dispatch: 'ctx_new' }))]
+  const now = nowOf(snapOf({ 'Build Box': at(17, 0.9, 2, LIGHT) }, live))
+  const [box] = now.roomForNewWorker.servers
+  assert.deepEqual([box.word, box.openWorkers, box.startedLately], ['busy', 4, 2])
+  const line = nowText(now).split('\n').find((l) => l.startsWith('- Build Box: busy'))!
+  assert.ok(line.includes('4 open workers, 2 started or opened again in the last 15 minutes'), line)
+  // With no room by the average alone, the load is reason enough. Two workers that it does not have are named.
+  assert.ok(line.startsWith('- Build Box: busy: processors, load 1.7x its cores; no room at full speed, up to 1 more'), line)
+  const full = (of: Snapshot['liveWorkers']) => roomsOf(snapOf({ 'Build Box': at(18, 0.9, 2, LIGHT) }, of), NOW)[0]
+  assert.deepEqual([says(full(live)), full(live).startedLately], ['full: processors, load 1.8x its cores; and workers that just started or were opened again', 2])
+  assert.deepEqual([says(full(live.slice(0, 2))), full(live.slice(0, 2)).startedLately], ['busy: processors, load 1.8x its cores', 0])
+  // The list of the live workers keeps how long each is open with its follow-ups.
+  assert.deepEqual(now.running.map((r) => Date.parse(r.startedAt!)).sort((a, b) => a - b), [NOW - 26 * HOUR, NOW - 200 * MINUTE, NOW - 200 * MINUTE, NOW - MINUTE])
+})
+
+test('how busy the processors were is the mean of the same 15 minutes, only of the computer that Bot Trace runs on', () => {
+  const said = (h: Host) => {
+    const r = room({ local: true, ...h })
+    return [r.processors, /, (?:processors [^,]*|how busy [^,]*)/.exec(roomLine(r, NOW))?.[0] ?? '']
+  }
+  const busy = (parts: (number | undefined)[], load = 11) => {
+    const u = usage(steady(load, 2 * parts.length))
+    return { usage: { ...u, readings: u.readings.map((r, i) => (parts[i] === undefined ? r : { ...r, busy: parts[i] })) } }
+  }
+  assert.deepEqual(said(busy([0.3, 0.34, 0.38, 0.4, 0.44, 0.46, 0.5, 0.54])), [{ busy: 0.42 }, ', processors 42% busy'])
+  // What was before these minutes is over, and one that is not known is left out.
+  assert.deepEqual(said(busy([1, 1, 1, 1, 0.2, 0.2, undefined, undefined, 0.3, 0.3, 0.3, 0.2])), [{ busy: 0.25 }, ', processors 25% busy'])
+  // Too few of them, none at all, and those that an older version stored: not known, and never 0%.
+  for (const parts of [[...Array(4).fill(undefined), 0.4, 0.4, 0.4, 0.4], Array(8).fill(undefined)]) assert.deepEqual(said(busy(parts)), [{ busy: null }, ', how busy its processors are is not known'])
+  assert.deepEqual(said(busy(Array(8).fill(0))), [{ busy: 0 }, ', processors 0% busy'], 'measured as idle')
+  // Before there is any average, the first word says it all.
+  assert.deepEqual(said(busy([0.4, 0.4, 0.4])), [{ busy: null }, ''])
+  // It is there where no load is, as on Windows.
+  const windows = busy(Array(8).fill(0.6))
+  windows.usage.readings = windows.usage.readings.map((r) => ({ ...r, load: null }))
+  assert.deepEqual(said(windows), [{ busy: 0.6 }, ', processors 60% busy'])
+  // Another device: Orca does not report it, so nothing is said, and nothing is guessed from the load.
+  assert.deepEqual(said({ ...busy(Array(8).fill(undefined)), local: false }), [null, ''])
+  // It decides nothing: the same word, reason and numbers whatever it is.
+  const rule = (h: Host) => { const { processors, ...r } = room({ local: true, ...h }); return r }
+  for (const part of [undefined, 0, 0.5, 1]) assert.deepEqual(rule(busy(Array(8).fill(part), 14)), rule({ usage: usage(steady(14, 16)) }))
+})
+
+test('what an older version stored stays valid: readings without the processors, and workers with one time only', () => {
+  const stored = (busy?: unknown, opened?: unknown) => {
+    const s = JSON.parse(JSON.stringify(snapOf({ 'Build Box': { local: true, usage: usage(steady(14, 20), 0.5, NOW, 1) } }, workers('Build Box', 1, 60, 2), { liveUnknown: [{ mac: 'Build Box', doing: null, began: NOW - 5 * MINUTE, opened: null }] })))
+    for (const r of s.hosts[0].usage.readings) if (busy !== undefined) r.busy = busy
+    for (const w of [...s.liveWorkers, ...s.liveUnknown]) if (opened === undefined) delete w.opened
+    return normalizeSnapshot(s)!
+  }
+  const old = stored()
+  assert.equal(old.hosts[0].usage?.readings.length, 10)
+  assert.ok(old.hosts[0].usage?.readings.every((r) => !('busy' in r)))
+  assert.deepEqual([...old.liveWorkers, ...old.liveUnknown].map((w) => w.opened), [NOW - HOUR, NOW - 5 * MINUTE], 'since the one time that is there')
+  const [r] = roomsOf(old, NOW)
+  assert.deepEqual([r.word, r.startedLately, r.processors], ['busy', 1, { busy: null }])
+  // What this version stores comes back, and what is no part of a time counts as not known.
+  assert.deepEqual(roomsOf(stored(0.42, true), NOW)[0].processors, { busy: 0.42 })
+  assert.deepEqual([...stored(0.42, true).liveWorkers, ...stored(0.42, true).liveUnknown].map((w) => w.opened), [NOW - 2 * MINUTE, null])
+  for (const odd of [null, 'high', -0.1, 42]) assert.deepEqual(roomsOf(stored(odd), NOW)[0].processors, { busy: null }, String(odd))
 })
 
 test('a short peak does not change the word, in either direction', () => {
@@ -121,7 +190,7 @@ test('a device without load numbers is not known, but says what its memory has r
   const r = room({ usage: { ...blind, readings: blind.readings.map((x) => ({ ...x, load: null })) } })
   assert.equal(says(r), 'not known: it does not say what its load is')
   assert.deepEqual([r.more, r.memoryFor, r.oneWorker?.cores, r.load], [null, 11, null, null])
-  assert.equal(roomLine(r, NOW), 'not known: it does not say what its load is; its memory has room for 11 more; one worker takes about 2 GB (learned from 3 days with 0 to 3 workers); 10 cores, memory 32 of 64 GB free, 0 open workers, 0 started in the last 15 minutes, measured 16:00')
+  assert.equal(roomLine(r, NOW), 'not known: it does not say what its load is; its memory has room for 11 more; one worker takes about 2 GB (learned from 3 days with 0 to 3 workers); 10 cores, memory 32 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00')
 })
 
 test('the order: what can take the most, at full speed first, then if slower is all right; the same in now.txt', () => {
@@ -164,10 +233,10 @@ test('the block in now.txt: the word, both numbers, what one worker takes and ho
   assert.deepEqual([heading, note], ['ROOM FOR A NEW WORKER, the server with the most room first', `${ROOM_NOTE} ${CAN_CHANGE}`])
   for (const part of ['1x the cores', 'until 2x', '15% of the memory', '"about"', '"at most"', 'more than 6 minutes']) assert.ok(numbers.includes(part), part)
   assert.deepEqual(rows, [
-    '- Spare Box: room for 3 more, up to 8 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 3 days with 0 to 3 workers); load 0.4x its 10 cores, memory 45 of 64 GB free, 0 open workers, 0 started in the last 15 minutes, measured 16:00',
-    '- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 3 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 38 of 64 GB free, 2 open workers, 1 started in the last 15 minutes, disk only 4% free (41 of 994 GB), measured 16:00',
-    '- Build Box: full: the setting, at most 4 workers; room for no more; one worker takes at most 2.1 cores and 6.5 GB (learned from 30 hours with 4 workers); load 0.4x its 10 cores, memory 32 of 64 GB free, 4 open workers of at most 4, 0 started in the last 15 minutes, measured 16:00',
-    `- Old Box: not known: not measured yet ("unknown command 'memory'"); 0 open workers, 0 started in the last 15 minutes`,
+    '- Spare Box: room for 3 more, up to 8 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 3 days with 0 to 3 workers); load 0.4x its 10 cores, memory 45 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00',
+    '- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 3 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 38 of 64 GB free, 2 open workers, 1 started or opened again in the last 15 minutes, disk only 4% free (41 of 994 GB), measured 16:00',
+    '- Build Box: full: the setting, at most 4 workers; room for no more; one worker takes at most 2.1 cores and 6.5 GB (learned from 30 hours with 4 workers); load 0.4x its 10 cores, memory 32 of 64 GB free, 4 open workers of at most 4, 0 started or opened again in the last 15 minutes, measured 16:00',
+    `- Old Box: not known: not measured yet ("unknown command 'memory'"); 0 open workers, 0 started or opened again in the last 15 minutes`,
     '- Attic Box: not known: not reachable; last reached 15:11'
   ])
 })
@@ -189,7 +258,7 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
     oneWorker: { cores: { value: 1, how: 'compared' }, memory: { value: 2 * GB, how: 'compared' }, learnedFromHours: 72, workersSeen: { least: 0, most: 3 } },
     mostWorkers: null, openWorkers: 2, startedLately: 2, size: { cores: 10, memory: 64 * GB },
     load: { average: 14.75, cores: 10, perCore: 1.48, readings: 8 },
-    memory: { available: 32 * GB, total: 64 * GB },
+    memory: { available: 32 * GB, total: 64 * GB }, processors: null,
     usual: { since: `${day}15:20:00.000Z`, load: { middle: 0.4, high: 0.4 }, memory: { middle: 0.5, high: 0.5 } },
     readAt: `${day}16:00:00.000Z`, reachedAt: `${day}16:00:00.000Z`, disk: null
   })
@@ -199,7 +268,7 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
 })
 
 test('the rule in words has the numbers of the rule', () => {
-  for (const part of ['reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 5 readings', 'last 15 minutes']) assert.ok(RULE_WORDS.includes(part), part)
+  for (const part of ['reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 5 readings', 'last 15 minutes', 'the work that runs or waits', 'processors are still partly idle', 'only for the device that Bot Trace runs on']) assert.ok(RULE_WORDS.includes(part), part)
   for (const part of ['last 7 days', '2 cores and 8 GB', 'open for 2 hours', 'between 0.5 and 8 cores', 'between 1 and 16 GB']) assert.ok(LEARN_WORDS.includes(part), part)
   const line = roomLine(room({ usage: usage(steady(1, 20), 0.0999) }), NOW)
   assert.ok(line.includes('memory 6.4 of 64 GB free'), line)

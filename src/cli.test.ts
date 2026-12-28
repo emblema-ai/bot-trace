@@ -61,11 +61,11 @@ test('a worker that runs for days counts although the worker list no longer has 
     projection: { workspace: { id: `app::/w/${id}` }, host: { kind: 'local', id: 'local' }, ...(stage ? { stage } : {}), liveness: { verdict } }
   })
   // Orca started a chat for this one; the next one's work went to a chat that was there.
-  const newest = full('new', 'ready', { activity: 'working' }, 'live', { runId: 'run_new', resource: { endpointId: 'e1', endpointIncarnation: 'structured:sess-new' } })
+  const newest = full('new', 'ready', { activity: 'working' }, 'live', { runId: 'run_new', resource: { endpointId: 'e1', endpointIncarnation: 'structured:sess-new', originDispatchId: 'new' } })
   const lists: Record<string, unknown[]> = {
     active: [
       newest,
-      full('old', 'ready', { activity: 'done', backgroundWait: { since: 1, commands: 1 } }, 'live', { agentTerminalHandle: 'orca_session_id:sess-old', resource: { endpointIncarnation: 'other:x' } })
+      full('old', 'ready', { activity: 'done', backgroundWait: { since: 1, commands: 1 } }, 'live', { agentTerminalHandle: 'orca_session_id:sess-old', resource: { endpointIncarnation: 'other:x', originDispatchId: 'before' } })
     ],
     // An ended worker, a closed session, and rows with parts missing: none of them is live.
     retained: [full('rest', 'ready', null), full('over', 'succeeded', { activity: 'done' }), full('shut', 'ready', { activity: 'done' }, 'exited'), { dispatchId: 'bare', workerState: 'ready', projection: null }]
@@ -85,9 +85,11 @@ test('a worker that runs for days counts although the worker list no longer has 
   assert.deepEqual(workers.map((w) => [w.dispatchId, w.liveness, w.activity]), [['new', 'live', 'working'], ['away', null, null], ['old', 'live', 'command'], ['rest', 'live', null]])
   // Each says which chat it is; one in a plain terminal has none.
   assert.deepEqual(workers.map((w) => w.session), ['sess-new', null, 'sess-old', null])
-  assert.deepEqual(workers[2], { dispatchId: 'old', state: 'ready', liveness: 'live', terminal: 'orca_session_id:sess-old', workspace: 'app::/w/old', host: 'local', server: null, run: null, session: 'sess-old', activity: 'command' })
-  assert.deepEqual(workers[1], { dispatchId: 'away', state: 'ready', liveness: null, terminal: null, workspace: null, host: 'The box', server: 'env-box', run: 'run_away', session: null, activity: null })
+  assert.deepEqual(workers[2], { dispatchId: 'old', state: 'ready', liveness: 'live', terminal: 'orca_session_id:sess-old', workspace: 'app::/w/old', host: 'local', server: null, run: null, session: 'sess-old', openedFor: 'before', activity: 'command' })
+  assert.deepEqual(workers[1], { dispatchId: 'away', state: 'ready', liveness: null, terminal: null, workspace: null, host: 'The box', server: 'env-box', run: 'run_away', session: null, openedFor: null, activity: null })
   assert.equal(workers[0].run, 'run_new')
+  // And which worker its session was opened for: itself, or one before it that it goes on from.
+  assert.deepEqual(workers.map((w) => w.openedFor), ['new', null, 'before', null])
   // The list alone fails: what was held stays, and the Orca is not called fully read.
   down = true
   const later = await read()

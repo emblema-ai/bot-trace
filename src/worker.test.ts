@@ -6,9 +6,11 @@ import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHost, type TestWorker } from 'orca/testing'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
 import { hostsToRead, itemLink, mostSet, serverSettings, type Runner } from './cli'
+import { renderDevicesTab } from './devices-view'
 import { BOT_ID, THIS_ORCA } from './model'
-import type { Now } from './now'
+import { nowOf, nowText, type Now } from './now'
 import { NOW_JSON, NOW_TEXT } from './now-file'
+import type { Cores } from './processors'
 import { normalizeSnapshot } from './snapshot'
 import { HEAD_KEY, STORAGE_VALUE_MAX, partKey, storedBytes } from './store'
 import * as main from './worker'
@@ -48,8 +50,11 @@ type Fake = {
   started?: () => string[]
   /** The workers of the sample run on this Orca, while their bots live on Build Box. */
   workersHere?: boolean
-  /** The worker each one goes on from. All of them began at 12:00 on the day before. */
+  /** The worker each one goes on from. All of them began at 12:00 on the day before, unless `startedAt` says when. */
   followUps?: Record<string, string>
+  startedAt?: Record<string, string>
+  /** What the counters of this computer's processors say now. */
+  cores?: () => Cores | null
 }
 
 function withChat(w: Record<string, unknown>, atWork: Fake['atWork']): Record<string, unknown> {
@@ -86,13 +91,13 @@ function fakeCli(calls: Call[], fail: Fail = () => false, fake: Fake = {}): Runn
     }
     if (key === 'orchestration worker-show') {
       const id = args[args.indexOf('--dispatch') + 1]
-      return JSON.stringify({ ok: true, result: { dispatch: { id, dispatchedAt: fake.followUps ? '2026-12-11 12:00:00' : null, followUpOf: fake.followUps?.[id] ?? null } } })
+      return JSON.stringify({ ok: true, result: { dispatch: { id, dispatchedAt: fake.startedAt?.[id] ?? (fake.followUps ? '2026-12-11 12:00:00' : null), followUpOf: fake.followUps?.[id] ?? null } } })
     }
     if (key === 'diagnostics memory') {
       const host = { loadAverage1m: fake.load?.() ?? 4, cpuCoreCount: 10, availableMemory: 32 * 2 ** 30, totalMemory: 64 * 2 ** 30 }
       return JSON.stringify({ ok: true, result: { host } })
     }
-    const more = (fake.started?.() ?? []).map((id) => ({ dispatchId: id, runId: null, workerState: 'starting', agentTerminalHandle: `term_${id}`, projection: { liveness: { verdict: 'live' }, host: { id: 'local' } } }))
+    const more = (fake.started?.() ?? []).map((id) => ({ dispatchId: id, runId: null, workerState: 'starting', agentTerminalHandle: `term_${id}`, resource: { originDispatchId: id }, projection: { liveness: { verdict: 'live' }, host: { id: 'local' } } }))
     const result =
       key === 'orchestration inbox'
         ? { messages: box ? sample.messages : [] }
@@ -117,7 +122,7 @@ async function start(calls: Call[], fail?: Fail, host = mockHost(), fake: Fake =
     if (fake.openFails) throw new Error(fake.openFails)
     fake.urls?.push(url)
   }
-  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData })
+  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores })
   worker = await mountWorker(main, { host })
   return worker
 }
@@ -779,7 +784,7 @@ test('a worker counts within a minute of its start, with the panel closed, befor
     const w = await start([], undefined, host, { userData: root, started: () => ids })
     await w.request('trace.list')
     await w.request('panel.seen', { visible: false })
-    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 0 started in the last 15 minutes, measured 18:00'), line())
+    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 0 started or opened again in the last 15 minutes, measured 18:00'), line())
     const at = async (minute: number) => {
       clock = NOW + minute * 60_000
       await main.runDuePass()
@@ -789,15 +794,93 @@ test('a worker counts within a minute of its start, with the panel closed, befor
     assert.ok((await at(4)).startsWith('room for 2 more; limit: memory; '), line())
     // Three workers start at once: there is no room left, long before a load could show it.
     ids = ['ctx_n1', 'ctx_n2', 'ctx_n3']
-    assert.ok((await at(5)).startsWith('full: memory, 50% free; and workers that just started; room for no more; '), line())
-    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 3 started in the last 15 minutes, measured 18:04'), line())
+    assert.ok((await at(5)).startsWith('full: memory, 50% free; and workers that just started or were opened again; room for no more; '), line())
+    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 3 started or opened again in the last 15 minutes, measured 18:04'), line())
     ids = ['ctx_n1']
     assert.ok((await at(6)).startsWith('room for 1 more, up to 2 more if slower is all right; ') || line().startsWith('room for 1 more; ') || line().startsWith('room for 2 more; '), line())
     for (let minute = 7; minute < 20; minute++) await at(minute)
-    assert.ok((await at(20)).includes('3 open workers, 0 started in the last 15 minutes'), line())
+    assert.ok((await at(20)).includes('3 open workers, 0 started or opened again in the last 15 minutes'), line())
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('a worker that was opened again a minute ago and a new one: now.txt, now.json and the tab say the same', async () => {
+  const { root, host, folder } = orcaData('emblema-ai.bot-trace')
+  const read = (name: string) => readFileSync(join(folder('emblema-ai.bot-trace'), name), 'utf8')
+  try {
+    // One that worked on the day before ended, and got a follow-up at 18:04; another one is really new.
+    let ids: string[] = []
+    const minute4 = new Date(NOW + 4 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+    const fake: Fake = { userData: root, started: () => ids, followUps: { ctx_again: 'ctx_first' }, startedAt: { ctx_again: minute4, ctx_new: minute4 } }
+    const w = await start([], undefined, host, fake)
+    await w.request('trace.list')
+    await w.request('panel.seen', { visible: false })
+    for (let minute = 1; minute <= 5; minute++) {
+      if (minute === 5) ids = ['ctx_again', 'ctx_new']
+      clock = NOW + minute * 60_000
+      await main.runDuePass()
+    }
+    const line = roomIn(read(NOW_TEXT), BOX)
+    assert.ok(line.startsWith('full: memory, 50% free; and workers that just started or were opened again; '), line)
+    assert.ok(line.includes(', 4 open workers, 2 started or opened again in the last 15 minutes, '), line)
+    const box = JSON.parse(read('now.json')).roomForNewWorker.servers.find((s: { server: string }) => s.server === BOX)
+    assert.deepEqual([box.word, box.why, box.openWorkers, box.startedLately], ['full', 'memory, 50% free; and workers that just started or were opened again', 4, 2])
+    const { snapshot } = await w.request('trace.list')
+    const tab = renderDevicesTab(snapshot!, clock, { folds: new Set(), details: true, picked: BOX })
+    assert.ok(tab.includes('Working there now, 2 started or opened again in the last 15 minutes'), tab)
+    // How long each is open, with its follow-ups, stays what it was.
+    const open = [...snapshot!.liveWorkers, ...snapshot!.liveUnknown].map((l) => l.began).filter((at) => at !== null).sort((a, b) => a - b)
+    assert.deepEqual(open.slice(-2), [Date.parse('2026-12-11T12:00:00Z'), NOW + 4 * 60_000])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('how busy the processors of this computer are is kept with its readings, over a restart too, and of no other', async () => {
+  // Ten cores that work for 42% of the time in which the computer is awake.
+  let [worked, idle, seen, asleep, asked] = [1_500_000, 3_500_000, NOW, 0, 0]
+  const cores = () => {
+    asked++
+    const time = Math.max(0, clock - seen - asleep)
+    ;[worked, idle, seen, asleep] = [worked + time * 0.42, idle + time * 0.58, clock, 0]
+    return Array.from({ length: 10 }, () => ({ worked, idle }))
+  }
+  const host = mockHost()
+  let w = await start([], undefined, host, { cores })
+  const snap = async () => (await w.request('trace.list')).snapshot!
+  const line = async (server: string) => roomIn(nowText(nowOf(await snap())), server)
+  const here = async () => (await snap()).hosts.find((h) => h.local)!.usage!.readings.map((r) => r.busy)
+  const at = async (minute: number) => {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  assert.deepEqual(await here(), [undefined], 'the first reading')
+  await w.request('panel.seen', { visible: false })
+  for (let minute = 1; minute <= 4; minute++) await at(minute)
+  assert.ok((await line(LOCAL_NAME)).includes(', how busy its processors are is not known, '), await line(LOCAL_NAME))
+  for (let minute = 5; minute <= 8; minute++) await at(minute)
+  assert.ok((await line(LOCAL_NAME)).includes('; load 0.4x its 10 cores, processors 42% busy, memory 32 of 64 GB free, '), await line(LOCAL_NAME))
+  assert.ok(!/processors \d|how busy/.test(await line(BOX)), await line(BOX))
+  const box = (await snap()).hosts.find((h) => h.mac === BOX)!.usage!
+  assert.ok(box.readings.length >= 5 && box.readings.every((r) => !('busy' in r)))
+  assert.equal(asked, (await here()).length, 'once for each reading of this computer, and for none of another')
+  // The computer slept for most of the time since the last reading: that one is not known, and is not in the average.
+  const before = await here()
+  assert.ok(before.slice(1).every((b) => b === 0.42), String(before))
+  asleep = 100_000
+  for (let minute = 9; minute <= 10; minute++) await at(minute)
+  assert.deepEqual((await here()).slice(before.length), [undefined])
+  assert.ok((await line(LOCAL_NAME)).includes(', processors 42% busy, '), await line(LOCAL_NAME))
+  // Orca starts again: what was read is still there, and the first new reading has nothing to compare with.
+  const held = await here()
+  const stored = JSON.parse(JSON.stringify(host.data().storage))
+  await w.deactivate()
+  w = await start([], undefined, mockHost({ storage: stored }), { cores })
+  await at(12)
+  assert.deepEqual(await here(), [...held, undefined])
+  await at(14)
+  assert.deepEqual((await here()).at(-1), 0.42)
 })
 
 test('a server that stops answering is logged once, and once when it answers again; until then it is not reachable, and nothing old is said of it', async () => {

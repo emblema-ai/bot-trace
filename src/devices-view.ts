@@ -4,7 +4,7 @@
 // this very moment is in it: one reading of a load says little.
 import type { Reading, Usage } from './model'
 import { attr, esc, foldButton, icon, plural, span } from './parts'
-import { HOW_WORDS, LEARN_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, memoryForWords, memoryWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, type Room } from './room'
+import { HOW_WORDS, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, memoryForWords, memoryWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
@@ -157,11 +157,12 @@ function workerChips(rows: readonly { bot: string | null; n: number }[], mac: st
 
 /** What the card leaves out, or nothing where there is no more to say. */
 function detailsOf(room: Room, snap: Snapshot, now: number): string {
-  const { mac, word, more, oneWorker, load, memory, openWorkers, startedLately, error } = room
+  const { mac, word, more, oneWorker, load, memory, processors, openWorkers, startedLately, error } = room
   const fact = (name: string, value: string, note = '') => `<div><dt>${esc(name)}</dt><dd><b>${esc(value)}</b>${note ? ` <span>${esc(note)}</span>` : ''}</dd></div>`
   const learned = oneWorker && learnedWords(oneWorker)
   const facts = [
     load ? fact(`Load, last ${RULE.averageOver / 60_000} minutes`, `${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`) : '',
+    processors && memory ? fact(`Processors, last ${RULE.averageOver / 60_000} minutes`, processorsWords(processors)) : '',
     memory ? fact('Memory', memoryWords(memory)) : '',
     oneWorker ? fact('One worker takes', takesWords(oneWorker), learned?.startsWith('start') ? 'still learning' : (learned ?? '')) : '',
     word === 'room' && more && more.slower > more.fast ? fact('If slower is fine', `up to ${more.slower} more`) : ''
@@ -247,7 +248,7 @@ function footer(snap: Snapshot, open: boolean, file?: string | null): string {
     `<div class="dev-links"><button class="link" data-action="fold"${attr('data-key', DEVICE_FOLDS.how)} aria-expanded="${open}"${open ? ' aria-controls="dev-how"' : ''}>How this is worked out</button>` +
     `<button class="link" data-action="copy"${attr('data-text', command)} title="Copy the command that gives your bot the same numbers as text">Copy for a bot</button><span class="meta" role="status"></span></div>` +
     (open
-      ? `<div class="dev-how" id="dev-how"><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p>` +
+      ? `<div class="dev-how" id="dev-how"><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${LOAD_WORDS} ${PROCESSORS_WORDS}`)}</p>` +
         `<p>${esc(`${LEARN_WORDS} The curve of up to ${RULE.keepFor / 3_600_000} hours is to look at: it decides nothing. The plugin's settings can set the most workers of a device.`)}</p>` +
         `<p>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</p><code>${esc(command)}</code></div>`
       : '')

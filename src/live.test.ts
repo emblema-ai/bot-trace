@@ -64,7 +64,7 @@ test('a worker on another Orca counts once, for its bot, in both directions and 
     assert.equal(all.botHomes.find((b) => b.name === 'Ox')?.mac, home)
     // Nothing says whose it is: it is in no bot's number, and said.
     const nobody = both(setup(home, away, name, { row: true }))
-    assert.deepEqual([live(nobody), nobody.liveUnknown], [[], [{ mac: away, doing: 'working', dispatch: 'ctx_a', maybe: [], began: null }]], where)
+    assert.deepEqual([live(nobody), nobody.liveUnknown], [[], [{ mac: away, doing: 'working', dispatch: 'ctx_a', maybe: [], began: null, opened: null }]], where)
   }
 })
 
@@ -220,7 +220,35 @@ test('a follow-up is open since the first of its session began, on whatever Orca
   assert.deepEqual(row(BOX, BOX, [['ctx_3', { at: second, after: null }]]), [second, false])
   // Of a chain without its times, the list of work and the items may know some.
   assert.deepEqual(row(BOX, BOX, [['ctx_3', { at: null, after: 'ctx_1' }], ['ctx_1', { at: null, after: null }]], listOf('Ox', { dispatchId: 'ctx_3', startedAt: third }, { dispatchId: 'ctx_1', startedAt: first })), [first, true])
-  // It is the time that the block for a new worker counts by, too: a follow-up is no new worker there.
   const nobody = both([orca(BOX, ['Zoo'], { workers: [runs('ctx_3')], starts: new Map(chain) })])
   assert.deepEqual(nobody.liveUnknown.map((w) => w.began), [first])
+})
+
+test('a session that was opened again for a follow-up is open since then, and one that goes on since before', () => {
+  const [first, second, third] = [NOW - 300 * MINUTE, NOW - 40 * MINUTE, NOW - MINUTE]
+  const chain: [string, Start][] = [['ctx_3', { at: third, after: 'ctx_2' }], ['ctx_2', { at: second, after: 'ctx_1' }], ['ctx_1', { at: first, after: null }]]
+  const of = (openedFor: string | null, starts = chain, more: Partial<HostData> = {}, listedAt = third) => {
+    const hosts = (bot: string) => [orca(BOX, [bot], { workers: [runs('ctx_3', { openedFor })], starts: new Map(starts), ...more })]
+    const work = listOf('Ox', { dispatchId: 'ctx_3', startedAt: listedAt })
+    const [w] = toSnapshot(both(hosts('Ox'), work), NOW, work).liveWorkers
+    // The same for one whose bot is not known, as far as its Orca knows it.
+    const [nobody] = toSnapshot(both(hosts('Zoo')), NOW).liveUnknown
+    if (starts.length > 0) assert.deepEqual([nobody.began, nobody.opened], [w.began, w.opened])
+    else assert.deepEqual([nobody.began, nobody.opened], [null, null])
+    return [w.began, w.opened]
+  }
+  assert.deepEqual(of('ctx_3'), [first, third], 'opened again for the newest')
+  assert.deepEqual(of('ctx_2'), [first, second], 'opened again for the one before, and goes on')
+  assert.deepEqual(of('ctx_1'), [first, first], 'open all the time')
+  // An Orca that does not say it, or a start that is not known: as long as the worker is there.
+  assert.deepEqual(of(null), [first, first])
+  assert.deepEqual(of('ctx_1', chain.slice(0, 2)), [second, second])
+  // The start could not be read, but the read is known that had it first. That one says nothing of a session that
+  // was there before it.
+  const unread: [string, Start][] = [['ctx_3', { at: null, after: 'ctx_1' }], ['ctx_1', { at: first, after: null }]]
+  const seen = { firstSeen: new Map([['ctx_3', third + 30_000]]) }
+  assert.deepEqual(of('ctx_3', unread, seen), [first, third + 30_000])
+  assert.deepEqual(of('ctx_2', unread, seen), [first, first])
+  // What only the bot's list of work knows of its start counts for both.
+  assert.deepEqual(of(null, [], {}, second), [second, second])
 })

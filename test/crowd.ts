@@ -17,19 +17,20 @@ const NAMES = [
 ]
 const TITLES = ['Pick a release day', 'Approve the new price page', 'Which guide comes first?', 'Choose the icon for the menu', 'May the nightly import run twice?', 'Two texts for the banner', 'Close the old survey']
 
-/** A live worker with nothing known of it but its bot, unless `more` says it. */
-export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): LiveRow => ({ bot, mac, label: 'Worker 1', state: 'ready', dispatch: '', doing: null, since: null, items: [], work: null, followUp: false, began: null, ...more })
+/** A live worker with nothing known of it but its bot, unless `more` says it. Its session was opened once, when it
+ * began, unless `opened` says otherwise. */
+export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): LiveRow => ({ bot, mac, label: 'Worker 1', state: 'ready', dispatch: '', doing: null, since: null, items: [], work: null, followUp: false, began: null, opened: more.began ?? null, ...more })
 
 /** An open item in progress, unless `more` says otherwise. */
 export const workItem = (bot: string, mac: string, number: number, more: Partial<WorkItem> = {}): WorkItem => ({ key: `${mac}:${number}`, mac, bot, botId: `bot-${number}`, number, title: `Item ${number}`, status: 'in_progress', changedAt: CROWD_NOW - number * 60_000, ...more })
 
 /** A computer with 10 cores and 64 GB, so one worker counts as 2 cores and 8 GB until `hours` says better,
- * measured every 2 minutes, the last time just now: its load each time, and the part of its memory that is
- * available. */
-export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: number | null = 0, hours: Hour[] = []): Usage => ({
+ * measured every 2 minutes, the last time just now: its load each time, the part of its memory that is
+ * available, and how busy its processors were where that is known. */
+export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: number | null = 0, hours: Hour[] = [], busy?: number): Usage => ({
   cores: 10,
   total: 64 * 2 ** 30,
-  readings: loads.map((load, i) => ({ at: at - (loads.length - 1 - i) * 120_000, load, free, workers })),
+  readings: loads.map((load, i) => ({ at: at - (loads.length - 1 - i) * 120_000, load, free, workers, ...(busy !== undefined && { busy }) })),
   hours
 })
 /** The summary of so many hours up to now with these numbers of workers in turn, where each worker takes so

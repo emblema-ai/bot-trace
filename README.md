@@ -220,10 +220,13 @@ back. With more than seven devices, a button opens the rest and says how many of
 the limit, or the device is not reachable, with the time of its last answer.
 
 **The details** under the card have the rest: the load over the time it was measured, up to 5 hours, with what it
-usually is and what is high; the load of the last 15 minutes; the memory; what one worker takes; how many more
-fit if slower is fine; how many workers started in the last 15 minutes; and which bots work there. Click a bot
-to see it on the graph, with its work and **Open chat**. They are open at first; **Details** in the card closes
-and opens them, and the panel remembers how you left them. The filters of the other tabs do not count here.
+usually is and what is high; the load of the last 15 minutes, and [how busy the processors
+were](#load-and-processors) on the device Bot Trace runs on; the memory; what one worker takes; how many more fit
+if slower is fine; how many workers started or were opened again in the last 15 minutes; and which bots work
+there. A worker is opened again when its session had ended and it got a follow-up: it takes room like a new one,
+though the list of live workers says since when it is open with all its follow-ups. Click a bot to see it on the
+graph, with its work and **Open chat**. They are open at first; **Details** in the card closes and opens them,
+and the panel remembers how you left them. The filters of the other tabs do not count here.
 
 At the bottom, **How this is worked out** explains the numbers, and **Copy for a bot** copies the command
 that gives a bot the same as text.
@@ -236,7 +239,8 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
    the memory rise by is the workers'; the rest is everything else. It takes medians, so no single peak
    moves it, and for this it keeps a summary of each hour for 7 days, in which older hours count less.
 2. **What is free now**: the cores and the memory, less the average use of the last 15 minutes, less what
-   the workers take that have only just started, as this average does not have them yet.
+   the workers take that have only just started or were just opened again, as this average does not have them
+   yet.
 3. **How many more fit**: what is free, divided by what one worker takes, rounded down. The smaller one of
    processors and memory counts.
 
@@ -249,6 +253,15 @@ How sure the first number is stands beside it, in the details:
 | 2 cores and 8 GB, **still learning** | Workers were open there for less than 2 hours in all so far. On a small device it is less: at most half of the cores and a quarter of the memory. |
 
 What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one worker.
+
+<a id="load-and-processors"></a>
+**Load and processors are not the same.** "Busy" and "full" come from the load, if not from the memory or your
+setting. The load is the work that runs or waits, so the processors can still be partly idle: a load of 1.1 times
+the cores can go with processors that are 36% busy. The device Bot Trace runs on also says how busy they really
+were in the last 15 minutes: the part of their time in which they did not idle, from their own counters, so no peak
+is missed. In the first minutes that is "not known", and time in which the computer slept does not count. The other
+devices do not say it, as Orca does not report it for them. It is there to look at: the rule stays on the load, the
+one measure that all devices have.
 
 The curve in the details, and the two numbers above it, are there to look at. They decide nothing. "Usually" is
 the median; nine of ten readings are not above "high".
@@ -375,7 +388,8 @@ reason (an error message, or the command a permission prompt asks about). For li
 the title of their task, since when they are open, their pull request and the numbers, titles and states of
 their items, for items in progress without a worker the same, and for a bot's own chat at work its title
 and when it began. For each server it stores the readings of the last 5 hours: the load, the part of the
-memory that was available and the number of open workers, under 10 KB for each; and for each hour of the last
+memory that was available and the number of open workers, and for the computer it runs on how busy the processors
+were, under 10 KB for each; and for each hour of the last
 7 days the same as averages, mostly under 40 KB. For [Working time](#working-time) it stores how many seconds the own
 chats and the workers of each bot worked, by server and hour, for the last 7 days: about 90 KB for 40 busy bots, and
 200 KB if all of them worked every hour on two servers. For the Metrics tab it stores
@@ -423,7 +437,8 @@ its own.
 what a server can still take depends on them, and the first pass that comes 2 minutes after the last measuring
 measures every computer again. Since when a worker is open is asked for once for each new one, and kept over
 a restart. One measuring takes the computer about 50 ms of one processor core, as
-Orca lists its processes for it.
+Orca lists its processes for it. How busy the processors of the computer it runs on are, Bot Trace reads from
+their counters at the same time, without a command.
 
 The Metrics tab is on none of these timers. Its history is read when you open the tab and the
 numbers are over 10 minutes old, every 10 minutes while it stays open, and on Refresh there. It shows
@@ -507,10 +522,10 @@ These are five parts of it, with made-up bots:
 ```text
 ROOM FOR A NEW WORKER, the server with the most room first
 Measured and estimated by Bot Trace, which knows no rules about what may run where. It can have changed since this was read: a new worker shows here about a minute after its start.
-Two numbers for each: how many more until the average load of the last 15 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than 6 minutes before the time now is not known any more, whatever it says here.
-- Spare Box: room for 3 more, up to 9 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, 0 started in the last 15 minutes, measured 16:00
-- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 32 of 64 GB free, 2 open workers, 0 started in the last 15 minutes, measured 16:00
-- Build Box: full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 1 started in the last 15 minutes, measured 16:00
+Two numbers for each: how many more until the average load of the last 15 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than 6 minutes before the time now is not known any more, whatever it says here. The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle. How busy the processors really are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. It decides nothing.
+- Spare Box: room for 3 more, up to 9 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
+- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, processors 42% busy, memory 32 of 64 GB free, 2 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
+- Build Box: full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 2 started or opened again in the last 15 minutes, measured 16:00
 
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)

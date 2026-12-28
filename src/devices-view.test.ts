@@ -32,14 +32,14 @@ function five(): Snapshot {
     ...crowd({ bots: 30 }),
     macs: ['Laptop', 'Build Box', 'Spare Box', 'Attic Box', LONG],
     hosts: [
-      readOrca('Laptop', { local: true, usage: usage([...steady(6, 240), ...steady(21, 30)], 0.1), disk: { free: 41e9, total: 994e9 } }),
+      readOrca('Laptop', { local: true, usage: usage([...steady(6, 240), ...steady(21, 30)], 0.1, NOW, 0, [], 0.87), disk: { free: 41e9, total: 994e9 } }),
       readOrca('Build Box', { usage: usage(steady(14, 100), 0.8), mostWorkers: 30 }),
       readOrca('Spare Box', { usage: usage([3, 3]) }),
       readOrca('Attic Box', { ok: false, reached: false, errors: ['Could not reach <Attic> Box'], usage: usage(steady(5, 60), 0.4, at), readAt: { mail: at, items: null, workers: at, sessions: at, chats: at } }),
       readOrca(LONG, { usage: null, usageError: 'unknown command' })
     ],
     liveWorkers: [...Array.from({ length: 6 }, (_, i) => liveRow('Voice Builder', 'Laptop', { dispatch: `ctx_v${i}`, began: NOW - 3 * MINUTE })), liveRow('Docs Bot', 'Build Box', { dispatch: 'ctx_d' }), liveRow('Docs Bot', 'Laptop', { dispatch: 'ctx_e' })],
-    liveUnknown: [{ mac: 'Laptop', doing: null, began: null }],
+    liveUnknown: [{ mac: 'Laptop', doing: null, began: null, opened: null }],
     notReached: [{ mac: 'Attic Box', bot: 'Docs Bot', workers: 2 }, { mac: 'Attic Box', bot: null, workers: 1 }]
   }
 }
@@ -200,7 +200,7 @@ test('the details have the rest of the numbers and who works there, each once', 
   const html = show(five(), {}, { device: 'Laptop' })
   assert.equal(
     words(details(html)),
-    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 15 minutes 2.1x its 10 cores Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
+    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 15 minutes 2.1x its 10 cores Processors, last 15 minutes 87% busy Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
   )
   assert.ok(card(html).includes('8 workers there now'))
   // A limit that somebody set stands with the workers, and how sure the estimate is with it.
@@ -213,6 +213,20 @@ test('the details have the rest of the numbers and who works there, each once', 
   // The bots that live there, the graph has.
   const homes = only([free('Laptop')], { botHomes: [{ name: 'Docs Bot', mac: 'Laptop', id: null }] })
   assert.ok(!show(homes).includes('Docs Bot'))
+})
+
+test('how busy the processors are stands beside the load, of this computer alone, and why is said once where the numbers are explained', () => {
+  const here = (more: Partial<Host>) => words(details(show(only([readOrca('Laptop', { local: true, ...more })]))))
+  has(here({ usage: usage(steady(11, 40), 0.5, NOW, 0, [], 0.42) }), 'Load, last 15 minutes 1.1x its 10 cores Processors, last 15 minutes 42% busy Memory')
+  // Not known is never 0%, and while nothing is known of the load either, one of them says so.
+  has(here({ usage: usage(steady(11, 40)) }), 'Processors, last 15 minutes not known')
+  assert.ok(!here({ usage: usage([11, 11], 0.5, NOW, 0, [], 0.42) }).includes('Processors'))
+  // Another device has no such line, and none that looks like a gap.
+  assert.ok(!words(details(show(five(), {}, { device: 'Build Box' }))).includes('Processors'))
+  const html = words(show(five(), {}, { device: 'Build Box', ...open('how') }))
+  assert.equal(html.split('Orca does not report it for the others').length, 2)
+  has(html, 'The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.')
+  assert.ok(!words(show(five(), {}, { device: 'Build Box' })).includes('does not report'), 'only there')
 })
 
 test('the curve covers the time that was measured, up to 5 hours, and has a hole where nothing was', () => {

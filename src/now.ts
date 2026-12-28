@@ -4,7 +4,7 @@
 import { DOING, buildGraph, compareRunning, devicesOf, graphMarks, liveCount, liveWords } from './graph'
 import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
 import { hhmm, plain, plural, span } from './parts'
-import { CAN_CHANGE, LEARN_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
+import { CAN_CHANGE, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 import { hours, notRead, timeByBot, type BotTime } from './time'
 
@@ -361,7 +361,7 @@ export function nowText(n: Now): string {
     '',
     'ROOM FOR A NEW WORKER, the server with the most room first',
     n.roomForNewWorker.note,
-    `Two numbers for each: how many more until the average load of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here.`,
+    `Two numbers for each: how many more until the average load of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here. ${LOAD_WORDS} ${PROCESSORS_WORDS}`,
     ...n.roomForNewWorker.servers.map(({ oneWorker: one, ...s }) => `- ${s.server}: ${roomLine({ ...s, oneWorker: one && { cores: one.cores, memory: one.memory, learnedFrom: one.learnedFromHours * HOUR, seen: one.workersSeen }, readAt: s.readAt === null ? null : Date.parse(s.readAt), reachedAt: s.reachedAt === null ? null : Date.parse(s.reachedAt) }, made)}`),
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,

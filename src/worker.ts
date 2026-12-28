@@ -11,7 +11,7 @@
 //           session, and every 3 minutes the Needs you items, for the status bar and the text for a bot
 // Every pass also reads the workspaces with their chats, one cheap command for each Orca: many a chat
 // works for a minute or two only, and counts as live just then. And whichever pass is due 2 minutes
-// after the last time measures how busy each Orca's computer is (room.ts).
+// after the last time measures how busy each Orca's computer is (room.ts), and this one's processors (processors.ts).
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // Each pass that reads both which workers have an open session and what the chats do, so one a minute, also adds up
 // how long the bots worked (worktime.ts).
@@ -48,9 +48,10 @@ import {
   type UrlOpener
 } from './cli'
 import { metricsReader } from './metrics-reader'
-import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type WorkItem, type WorkLists } from './model'
+import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type Reading, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
 import { NOW_TEXT, ownFolder, writeNow } from './now-file'
+import { busyBetween, coresNow, type Cores, type Counted } from './processors'
 import { RULE, workersOn } from './room'
 import { hoursOf } from './learn'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
@@ -160,6 +161,8 @@ type Options = {
   userData?: string
   /** Replaces the look at this computer's own disk. Without it a replaced `runner` has none. */
   disk?: () => Disk | null
+  /** The same for its processors. */
+  cores?: () => Cores | null
 }
 
 let options: Options = {}
@@ -205,6 +208,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
   const openUrl: UrlOpener = options.openUrl ?? macOpener
   const disk = options.disk ?? (options.runner === undefined ? () => diskAt(process.env.HOME ?? '/') : () => null)
+  const cores = options.cores ?? (options.runner === undefined ? coresNow : () => null)
+  /** What the processors said at the last reading of this computer. */
+  let coresThen: Counted | null = null
   const stats = { since: now(), calls: {} as Record<string, number>, passes: {} as Record<string, number> }
   const counting = (run: Runner | null): Runner | null =>
     run &&
@@ -401,6 +407,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
 
+  /** Keeps with this new reading of this computer how busy its processors were since the one before. */
+  function readCores(last: Reading): void {
+    const said = cores()
+    const counted = said && { at: now(), cores: said }
+    const busy = busyBetween(coresThen, counted, RULE.tooOld)
+    coresThen = counted
+    if (busy !== null) last.busy = Math.round(busy * 1000) / 1000
+  }
+
   async function runPass(pass: Pass, plan: ReadPlan, at: number): Promise<void> {
     if (!counted) return
     stats.passes[pass] = (stats.passes[pass] ?? 0) + 1
@@ -443,9 +458,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     // Each new reading also keeps how many workers ran there then, for what one of them takes: it is the
     // cache's own object.
-    for (const { mac, usage, unreached } of data) {
+    for (const { mac, local, usage, unreached } of data) {
       const last = usage?.readings.at(-1)
-      if (!usage || last?.at !== at || unreached) continue
+      if (!usage || last?.at !== at) continue
+      if (local && plan.usage) readCores(last)
+      if (unreached) continue
       last.workers = workersOn(model, mac).length
       usage.hours = hoursOf(usage, RULE.keepFor, at)
     }

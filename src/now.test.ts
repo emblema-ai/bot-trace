@@ -257,7 +257,7 @@ test('a bot with several workers: what each works on, since when and its pull re
     runs('Docs Bot', null, null),
     runs('Docs Bot', 'answer', 'Rename the guide', { followUp: true, ofEarlier: true, began: null })
   ]
-  const snap: Snapshot = { ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Release Desk', error: null, notOpen: 2 }, { bot: 'Docs Bot', error: null, notOpen: 0 }], liveUnknown: [{ mac: 'Build Box', doing: 'working', began: null }] }
+  const snap: Snapshot = { ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Release Desk', error: null, notOpen: 2 }, { bot: 'Docs Bot', error: null, notOpen: 0 }], liveUnknown: [{ mac: 'Build Box', doing: 'working', began: null, opened: null }] }
   assert.deepEqual(section(textOf(snap), 'RUNNING'), [
     'RUNNING: 7 live: 7 workers, 0 bot chats',
     'Workers, live while their session is open. When they were read: 2 working, 1 waiting for their own command, 1 waiting for an answer, 2 at rest, 1 state not known.',
