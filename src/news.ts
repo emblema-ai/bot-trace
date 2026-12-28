@@ -10,6 +10,17 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.18.0',
+    date: '2026-12-28',
+    lines: [
+      'New in the Layout menu: "Working time". A ring around each bot fills up with the time it worked; a full ring is the bot that worked most. The busiest have their time beside their name.',
+      'The time is that of the bot\'s own chats and all its workers together, on every server. Click a bot to see how much was which. Your bots can read it as text.',
+      'Bot Trace starts to count with this version. Until the last 24 hours or 7 days are covered, a short line says since when it counts.',
+      'In the Devices tab, the computer that Bot Trace runs on also says how busy its processors really are. A worker that was opened again now counts as one that just started.',
+      'After an update, one line tells you what is new. You find the same at the bottom of the panel at any time.'
+    ]
+  },
+  {
     version: '0.17.1',
     date: '2026-12-28',
     lines: ['In the Devices tab, the details of a device are open from the start. If you close them, they stay closed.']
