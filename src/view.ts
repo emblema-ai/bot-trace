@@ -51,6 +51,8 @@ export type UiState = {
   showStatus: boolean
   /** The legend is open. Not named `legend`, as 0.6.0 stored that one open for everybody. */
   explain: boolean
+  /** The details of the device in the card of the Devices tab: open until somebody closes them. */
+  deviceDetails: boolean
 }
 
 export const DEFAULT_UI: UiState = {
@@ -63,7 +65,8 @@ export const DEFAULT_UI: UiState = {
   selection: null,
   trace: null,
   showStatus: false,
-  explain: false
+  explain: false,
+  deviceDetails: true
 }
 
 /** A stored UI state, with anything missing or malformed set back to its default. */
@@ -81,7 +84,9 @@ export function normalizeUi(value: unknown): UiState {
     selection: kind && typeof sel?.id === 'string' ? { kind, id: sel.id } : null,
     trace: typeof v.trace === 'string' ? v.trace : null,
     showStatus: v.showStatus === true,
-    explain: v.explain === true
+    explain: v.explain === true,
+    // What a version before 0.17.1 stored does not have it.
+    deviceDetails: v.deviceDetails !== false
   }
 }
 
@@ -819,7 +824,7 @@ export function renderApp(input: ViewInput): string {
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
-    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, current.folds, v.device, v.answer?.nowFile)
+    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, { folds: current.folds, details: v.ui.deviceDetails, picked: v.device, nowFile: v.answer?.nowFile })
     else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
     return `<div class="bt">${head}<main>${body}</main></div>`
   } finally {

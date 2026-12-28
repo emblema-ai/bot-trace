@@ -186,10 +186,11 @@ back. With more than seven devices, a button opens the rest and says how many of
 **What is wrong shows without a click**, in the card and in the small line: the disk is nearly full, memory is
 the limit, or the device is not reachable, with the time of its last answer.
 
-**Details** in the card opens the rest: the load over the time it was measured, up to 5 hours, with what it
+**The details** under the card have the rest: the load over the time it was measured, up to 5 hours, with what it
 usually is and what is high; the load of the last 15 minutes; the memory; what one worker takes; how many more
 fit if slower is fine; how many workers started in the last 15 minutes; and which bots work there. Click a bot
-to see it on the graph, with its work and **Open chat**. The filters of the other tabs do not count here.
+to see it on the graph, with its work and **Open chat**. They are open at first; **Details** in the card closes
+and opens them, and the panel remembers how you left them. The filters of the other tabs do not count here.
 
 At the bottom, **How this is worked out** explains the numbers, and **Copy for a bot** copies the command
 that gives a bot the same as text.

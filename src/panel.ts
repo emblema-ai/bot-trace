@@ -473,6 +473,7 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'open-item') void openItem(data)
   else if (data.action === 'open-chat') void openChat(data)
   else if (data.action === 'fold') toggleFold(data.key ?? '')
+  else if (data.action === 'device-details') update({ deviceDetails: !ui.deviceDetails })
   else if (data.action === 'copy') void copyCommand(data.text ?? '')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })

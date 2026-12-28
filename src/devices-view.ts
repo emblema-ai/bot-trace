@@ -8,8 +8,8 @@ import { HOW_WORDS, LEARN_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, 
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
-/** What is folded open, beside the cards of the other tabs. */
-export const DEVICE_FOLDS = { details: 'device details', rest: 'device rest', how: 'device how' } as const
+/** What is folded open while the panel is, beside the cards of the other tabs. */
+export const DEVICE_FOLDS = { rest: 'device rest', how: 'device how' } as const
 /** More lines than this are folded away. */
 const MAX_LINES = 6
 /** A longer name is written smaller, so that it stays in a few lines. */
@@ -128,7 +128,8 @@ const PLOT = 64
 function loadPlot(room: Room, usage: Usage | null, now: number): string {
   const curve = curveOf(usage, PLOT, now)
   const usual = room.usual?.load
-  if (!curve || !usual) return ''
+  // Of the first few minutes there is no "usually" to tell.
+  if (!curve || !usual || readingsOf(usage, RULE.keepFor, now).length < RULE.leastReadings) return ''
   const marks = [RULE.fastLoad, RULE.slowLoad]
   return (
     `<figure class="dev-plot"><figcaption>Load by its cores: usually <b>${timesWords(usual.middle)}</b>, high <b>${timesWords(usual.high)}</b></figcaption>` +
@@ -191,7 +192,7 @@ function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapsho
     `<div class="spot-who"><h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number spot-say">${esc(mac)}</h2>` +
     `<div id="spot-say">${workers ? `<p>${esc(workers)}</p>` : ''}${notes.map((note) => `<p class="spot-note">${noteMark(note)}<span>${esc(said(note))}</span></p>`).join('')}</div></div>` +
     `<div class="spot-number" id="spot-number"><b${n.big === '?' ? ' aria-hidden="true"' : ''}>${n.big}</b> <span>${n.card}</span></div></div>` +
-    (details ? `<button class="spot-more" data-action="fold"${attr('data-key', DEVICE_FOLDS.details)} aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
+    (details ? `<button class="spot-more" data-action="device-details" aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
     `${area}</section>` +
     (details && open ? `<section class="spot-details" id="spot-details"${attr('aria-label', `Details of ${mac}`)}>${details}</section>` : '')
   )
@@ -253,15 +254,17 @@ function footer(snap: Snapshot, open: boolean, file?: string | null): string {
   )
 }
 
-/** `picked`: the device whose small line was clicked, while the panel is open. */
-export function renderDevicesTab(snap: Snapshot, now: number, folds: OpenContext['folds'], picked: string | null = null, nowFile?: string | null): string {
+/** `details`: those of the device in the card are open. `picked`: the device whose small line was clicked,
+ * while the panel is open. */
+export function renderDevicesTab(snap: Snapshot, now: number, on: { folds: OpenContext['folds']; details: boolean; picked?: string | null; nowFile?: string | null }): string {
+  const { folds, details, picked, nowFile } = on
   const all = roomsOf(snap, now).map((room) => shownOf(room, snap, now))
   // While nothing is known of any, the one that will be known first.
   const soon = all.filter((s) => s.wait !== null).sort((a, b) => (a.wait ?? 0) - (b.wait ?? 0))
   const next = all[0]?.room.word === 'not known' ? (soon[0] ?? all[0]) : all[0]
   const spot = all.find((s) => s.room.mac === picked) ?? next
   return (
-    (spot ? spotCard(spot, next, all, snap, now, folds.has(DEVICE_FOLDS.details)) : '<p class="muted">No device was read yet.</p>') +
+    (spot ? spotCard(spot, next, all, snap, now, details) : '<p class="muted">No device was read yet.</p>') +
     otherDevices(all.filter((s) => s !== spot), next, folds.has(DEVICE_FOLDS.rest)) +
     footer(snap, folds.has(DEVICE_FOLDS.how), nowFile)
   )

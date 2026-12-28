@@ -136,7 +136,7 @@ test('what is wrong is seen without a click, in the card and in the small line',
   assert.ok(!card(show(only([later]))).includes('Memory is the limit'))
   // Nothing wrong, nothing said: also not that it was measured just now.
   assert.ok(!show(only([free('Laptop'), busy('Spare Box')])).includes('class="icon warn"'))
-  assert.ok(!/measured (now|\d)|just measured/.test(words(show(five(), {}, open('details')))))
+  assert.ok(!/measured (now|\d)|just measured/.test(words(show(five()))))
 })
 
 test('a click on a small line puts that device into the card; the one for the next worker stays marked', () => {
@@ -167,9 +167,37 @@ test('one device has no list beside it, and of ten the first six lines show, wit
   assert.ok(words(show(low)).includes('1 more: 1 with room if slower, 1 with a nearly full disk'))
 })
 
-test('the details are closed at first; open, they have the rest of the numbers and who works there, each once', () => {
-  assert.equal(details(show(five())), '')
-  const html = show(five(), {}, { device: 'Laptop', ...open('details') })
+test('the details are open at first; who closes them finds them closed the next time, whatever device is in the card', () => {
+  const stored = (ui: Partial<UiState>) => normalizeUi(JSON.parse(JSON.stringify(ui)))
+  const button = (html: string) => /<button class="spot-more"[^>]*>/.exec(html)?.[0] ?? ''
+  // Nothing stored, and all that 0.17.0 kept: nobody has closed anything.
+  const { deviceDetails: _, ...before } = { ...DEFAULT_UI, tab: 'devices' as const, bot: 'Docs Bot', showStatus: true }
+  assert.deepEqual([stored({}).deviceDetails, normalizeUi(null).deviceDetails], [true, true])
+  assert.deepEqual(stored(before), { ...before, deviceDetails: true })
+  assert.match(details(show(five(), stored(before))), /Load by its cores/)
+  assert.match(button(show(five())), /data-action="device-details" aria-expanded="true" aria-controls="spot-details"/)
+  // Closed is stored with the tab and the layout, and only `false` closes them.
+  const closed = stored({ ...DEFAULT_UI, tab: 'devices', deviceDetails: false })
+  assert.equal(closed.deviceDetails, false)
+  for (const odd of [null, 0, '', 'no']) assert.equal(normalizeUi({ deviceDetails: odd }).deviceDetails, true)
+  for (const device of [null, ...five().macs]) {
+    assert.equal(details(show(five(), closed, { device })), '')
+    assert.match(button(show(five(), closed, { device })), /aria-expanded="false">/)
+    assert.notEqual(details(show(five(), {}, { device })), '')
+  }
+})
+
+test('a device with nothing more to say has no details and no button for them, and the first minutes no curve', () => {
+  const html = show(only([readOrca('Laptop', { usage: null })]))
+  assert.equal(card(html), 'Still measuring Laptop No workers there now First number in about 5 minutes ? not known')
+  assert.ok(!html.includes('spot-details') && !html.includes('device-details'))
+  // Two readings do not tell how it usually is.
+  assert.equal(words(details(show(only([young('Laptop', 2)])))), 'One worker takes 2 cores and 8 GB still learning')
+  has(words(details(show(only([young('Laptop', 5)])))), 'usually')
+})
+
+test('the details have the rest of the numbers and who works there, each once', () => {
+  const html = show(five(), {}, { device: 'Laptop' })
   assert.equal(
     words(details(html)),
     'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 15 minutes 2.1x its 10 cores Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
@@ -178,18 +206,18 @@ test('the details are closed at first; open, they have the rest of the numbers a
   // A limit that somebody set stands with the workers, and how sure the estimate is with it.
   const known = only([readOrca('Laptop', { usage: usage(steady(4, 40), 0.5, NOW, 8, learned(90, 1.8, 3, [2, 4, 8])), mostWorkers: 30 })])
   has(card(show(known)), '0 of at most 30 workers there now')
-  has(words(details(show(known, {}, open('details')))), 'One worker takes about 1.8 cores and 3 GB learned from 4 days If slower is fine up to 7 more')
-  assert.ok(!details(show(known, {}, open('details'))).includes('Working there'), 'the card says that there are none')
+  has(words(details(show(known))), 'One worker takes about 1.8 cores and 3 GB learned from 4 days If slower is fine up to 7 more')
+  assert.ok(!details(show(known)).includes('Working there'), 'the card says that there are none')
   // A peak in the newest reading shows in the average only.
-  assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 77]) })]), {}, open('details'))).includes('7.7x'))
+  assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 77]) })]))).includes('7.7x'))
   // The bots that live there, the graph has.
   const homes = only([free('Laptop')], { botHomes: [{ name: 'Docs Bot', mac: 'Laptop', id: null }] })
-  assert.ok(!show(homes, {}, open('details')).includes('Docs Bot'))
+  assert.ok(!show(homes).includes('Docs Bot'))
 })
 
 test('the curve covers the time that was measured, up to 5 hours, and has a hole where nothing was', () => {
   const plot = (u: Host['usage']) => {
-    const html = details(show(only([readOrca('Laptop', { usage: u })]), {}, open('details')))
+    const html = details(show(only([readOrca('Laptop', { usage: u })])))
     return { line: /<path class="load" d="(.*?)"/.exec(html)![1], ends: words(between(html, '<div class="plot-ends">', '</div>')), ticks: [...html.matchAll(/class="tick" style="top:([\d.]+)%">([12]x)</g)].map((m) => Number(m[1])) }
   }
   const short = plot(usage(steady(4, 24)))
@@ -211,17 +239,17 @@ test('the curve covers the time that was measured, up to 5 hours, and has a hole
 test('a server that stopped answering shows since when and what ran there, and no estimate that looks fresh', () => {
   const snap = only([away('Cellar Box', 4), busy('Laptop')], { notReached: [{ mac: 'Cellar Box', bot: 'Docs Bot', workers: 2 }, { mac: 'Cellar Box', bot: null, workers: 1 }] })
   assert.deepEqual(names(show(snap)), ['Laptop', 'Cellar Box'], 'the one that is only busy comes first')
-  const html = show(snap, {}, { device: 'Cellar Box', ...open('details') })
+  const html = show(snap, {}, { device: 'Cellar Box' })
   assert.equal(card(html), 'You are looking at Cellar Box Not reachable, last answer 4m ago ? not known Details')
   const text = words(details(html))
   has(text, 'Worked there at the last answer Docs Bot 2 bot not known 1 Could not connect')
   for (const part of ['One worker', 'its 10 cores', 'GB', 'learn']) assert.ok(!text.includes(part), part)
-  has(words(details(show(only([away('Cellar Box', 22)]), {}, open('details')))), '2h ago 22m ago')
+  has(words(details(show(only([away('Cellar Box', 22)])))), '2h ago 22m ago')
 })
 
 test('a device without load numbers shows its memory and what it has room for', () => {
   const { readings, ...rest } = usage(steady(0, 100), 0.6, NOW, 0, learned(90, 1, 3))
-  const html = show(only([readOrca('Attic Box', { usage: { ...rest, readings: readings.map((r) => ({ ...r, load: null })) } })]), {}, open('details'))
+  const html = show(only([readOrca('Attic Box', { usage: { ...rest, readings: readings.map((r) => ({ ...r, load: null })) } })]))
   has(card(html), 'Attic Box No workers there now It does not say its load; its memory has room for 9 more ? not known')
   assert.equal(words(details(html)), 'Memory 38 of 64 GB free One worker takes about 3 GB learned from 4 days')
 })
@@ -238,7 +266,7 @@ test('nothing to filter: the tab has no filter, no counts and no list of what wa
 
 test('a click on a bot shows it on the graph, where its chat is, also when a filter would hide it', () => {
   const snap = { ...five(), links: [], botHomes: [{ name: 'Docs Bot', mac: 'Build Box', id: 'bot-1' }, { name: 'Voice Builder', mac: 'Laptop', id: 'bot-2' }] }
-  assert.ok(show(snap, {}, { device: 'Laptop', ...open('details') }).includes('data-show-bot="Docs Bot" data-on="Laptop"'))
+  assert.ok(show(snap, {}, { device: 'Laptop' }).includes('data-show-bot="Docs Bot" data-on="Laptop"'))
   const ui: UiState = { ...DEFAULT_UI, tab: 'devices', mac: 'Build Box' }
   const kept = showingBot(snap, ui, 'Docs Bot', NOW)
   assert.deepEqual([kept.tab, kept.mac, kept.selection], ['graph', 'Build Box', { kind: 'node', id: 'Docs Bot' }])
@@ -251,7 +279,7 @@ test('every name is escaped', () => {
   const evil = '<img src=x onerror=1>"'
   const snap = only([readOrca(evil, { errors: [evil], usageError: evil, usage: null }), readOrca(`${evil}2`, { reached: false, errors: [evil] })], { liveWorkers: [liveRow(evil, evil)] })
   for (const device of [evil, `${evil}2`]) {
-    const html = show(snap, {}, { device, ...open('details', 'how') })
+    const html = show(snap, {}, { device, ...open('how') })
     assert.ok(!html.includes('<img'))
     assert.ok(html.includes('&lt;img src=x onerror=1&gt;&quot;'))
   }
@@ -275,13 +303,14 @@ test('two small links: how it is worked out, closed at first, and the command th
 })
 
 test('keyboard and screen reader: real buttons that say what is open, and each is found again after a refresh', () => {
-  const html = show(five(), {}, { device: 'Laptop', ...open('details', 'rest', 'how') })
+  const html = show(five(), {}, { device: 'Laptop', ...open('rest', 'how') })
   const ids = [...html.matchAll(/ id="(.*?)"/g)].map((m) => m[1])
   assert.equal(new Set(ids).size, ids.length)
   for (const [, list] of html.matchAll(/aria-(?:controls|describedby|labelledby)="(.*?)"/g)) for (const id of list.split(' ')) assert.ok(ids.includes(id), id)
   // What is closed is not on the page, so nothing points there.
-  assert.ok(!show(five()).includes('aria-controls'))
-  assert.equal([...show(five()).matchAll(/aria-expanded="false"/g)].length, 2)
+  const closed = show(five(), { deviceDetails: false })
+  assert.ok(!closed.includes('aria-controls'))
+  assert.equal([...closed.matchAll(/aria-expanded="false"/g)].length, 2)
   // The panel finds the focus again by the tag and the data attributes.
   const buttons = [...html.matchAll(/<button[^>]*>/g)].map(([tag]) => [...tag.matchAll(/ data-[\w-]+(?:="[^"]*")?/g)].join(''))
   assert.ok(buttons.every(Boolean))

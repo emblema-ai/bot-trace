@@ -375,7 +375,8 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     selection: { kind: 'edge', id: 'a→b' },
     trace: 'tr_1',
     showStatus: true,
-    explain: true
+    explain: true,
+    deviceDetails: true
   })
   // 0.6.0 stored its legend open for everybody: that is not somebody who asked for this one.
   assert.equal(normalizeUi({ legend: true }).explain, false)
@@ -527,14 +528,14 @@ test('who has not picked a layout sees Circle: with nothing stored, and with wha
   assert.deepEqual([DEFAULT_LAYOUT, DEFAULT_UI.layout, normalizeUi(null).layout, normalizeUi({}).layout], ['circle', 'circle', 'circle', 'circle'])
   // All that 0.11.0 kept, which had no layouts: the rest stays as the user left it.
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
-  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null })
+  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true })
   assert.match(view(normalizeUi(old)), /<option value="circle" selected>/)
 })
 
 test('who still has the removed layout "graph" stored sees Circle, picked in the menu, and keeps all the rest', () => {
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'graph', ring: null, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
   const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
-  assert.deepEqual(ui, { ...old, layout: 'circle' })
+  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true })
   assert.equal(view(ui), view({ ...ui, layout: 'circle' }))
   assert.deepEqual([...menu(view(ui))!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
   assert.ok(!menu(view(ui))!.includes('"graph"'))
