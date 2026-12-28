@@ -1,7 +1,7 @@
 // A made-up crowd of any size for the layouts: up to 40 bots on two Orcas, with the marks a bot can
 // have, mail between them and items that wait. Every name and title is invented. The same numbers
 // always give the same crowd.
-import { HOUR, type BotLink, type NeedsYouItem, type StuckItem, type WorkItem } from '../src/model'
+import { HOUR, type BotLink, type NeedsYouItem, type StuckItem, type Usage, type WorkItem } from '../src/model'
 import type { LiveRow, Snapshot } from '../src/snapshot'
 
 export const CROWD_NOW = Date.parse('2026-12-14T16:00:00Z')
@@ -17,13 +17,23 @@ const NAMES = [
 const TITLES = ['Pick a release day', 'Approve the new price page', 'Which guide comes first?', 'Choose the icon for the menu', 'May the nightly import run twice?', 'Two texts for the banner', 'Close the old survey']
 
 /** A live worker with nothing known of it but its bot, unless `more` says it. */
-export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): LiveRow => ({ bot, mac, label: 'Worker 1', state: 'ready', dispatch: '', doing: null, since: null, items: [], work: null, ...more })
+export const liveRow = (bot: string, mac: string, more: Partial<LiveRow> = {}): LiveRow => ({ bot, mac, label: 'Worker 1', state: 'ready', dispatch: '', doing: null, since: null, items: [], work: null, began: null, ...more })
 
 /** An open item in progress, unless `more` says otherwise. */
 export const workItem = (bot: string, mac: string, number: number, more: Partial<WorkItem> = {}): WorkItem => ({ key: `${mac}:${number}`, mac, bot, botId: `bot-${number}`, number, title: `Item ${number}`, status: 'in_progress', changedAt: CROWD_NOW - number * 60_000, ...more })
 
+/** A computer with 10 cores and 64 GB, so with 5 places unless the settings say otherwise, measured every 2
+ * minutes, the last time just now: its load each time, and the part of its memory that is available. */
+export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: number | null = 0): Usage => ({
+  cores: 10,
+  total: 64 * 2 ** 30,
+  readings: loads.map((load, i) => ({ at: at - (loads.length - 1 - i) * 120_000, load, free, workers }))
+})
+/** The same load for so many minutes. */
+export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)
+
 /** An Orca that was read just now, unless `more` says otherwise. */
-export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, chats: at }, ...more })
+export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, places: null, disk: null, ...more })
 
 export type CrowdOptions = {
   bots: number

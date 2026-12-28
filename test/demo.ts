@@ -1,8 +1,8 @@
 // The "demo" scenario behind the listing images in media/: the made-up Orcas of test/fixtures,
 // trimmed to nine bots, five items in Needs you, one stuck worker (on its usage limit) and the
 // handoffs and questions between them, with some more workers, two of them on another Orca than their
-// bot, and a third Orca that is free. Everything here is invented.
-import { buildModel, type HostData, type Model, type TraceDetail, type WorkLists } from '../src/model'
+// bot, and a third Orca that has room. Everything here is invented.
+import { buildModel, type HostData, type Model, type TraceDetail, type Usage, type WorkLists } from '../src/model'
 import type { ListAnswer } from '../src/protocol'
 import { toDetail, toSnapshot } from '../src/snapshot'
 import { DEFAULT_UI, type UiState } from '../src/view'
@@ -49,21 +49,40 @@ const ACTIVITY: Record<string, string> = { ctx_lim001: 'idle', ctx_qst001: 'comm
 /** The Home chat of Style Guide works on what it was asked. */
 const atWork = (w: Row): Row => (w.bot === 'Style Guide' && w.botHome === true ? { ...w, agents: (w.agents as Row[]).map((a) => ({ ...a, state: 'working', stateStartedAt: ago(3), activity: { title: 'Home' } })) } : w)
 
+/** What was measured in these last minutes, every 2 of them: the load goes up and down around `around`, by the
+ * cores, and `workers` says how many ran so many minutes ago. */
+const measuredFor = (minutes: number, cores: number, gb: number, around: (ago: number) => number, free: number, workers: (ago: number) => number): Usage => ({
+  cores,
+  total: gb * 2 ** 30,
+  readings: Array.from({ length: minutes / 2 }, (_, i) => {
+    const before = minutes - 2 - i * 2
+    const wave = 1 + 0.16 * Math.sin(i / 2.3) + 0.12 * Math.sin(i / 0.9 + cores) + 0.07 * Math.sin(i * 2.4)
+    return { at: ago(before), load: Math.round(around(before) * wave * cores * 100) / 100, free: Math.round((free + 0.03 * Math.sin(i / 11)) * 1000) / 1000, workers: workers(before) }
+  })
+})
+/** The laptop was measured for a while only; Build Box takes 4 workers, as its settings say. */
+const LAPTOP_USE = measuredFor(80, 10, 32, (m) => (m < 24 ? 1.42 : 0.6), 0.34, (m) => (m < 9 ? 2 : m < 21 ? 1 : 0))
+const BUILD_USE = measuredFor(300, 12, 64, (m) => (m < 45 ? 0.72 : m < 130 ? 1.5 : m < 160 ? 2.2 : 0.5), 0.41, (m) => (m < 43 ? 4 : m < 75 ? 3 : m < 170 ? 5 : 1))
+const SPARE_USE = measuredFor(300, 16, 64, (m) => (m > 190 && m < 250 ? 0.95 : 0.24), 0.71, (m) => (m > 190 && m < 250 ? 3 : 0))
+
 let model: Model | null = null
 
 function demoModel(): Model {
   if (model) return model
   const local = localHost({
+    usage: LAPTOP_USE,
     bots: localBots.filter((b) => b.server !== undefined || LOCAL_KEPT.has(String(b.name))),
     worktrees: [...localWorktrees.filter((w) => LOCAL_KEPT.has(String(w.bot))), ...placesOn(true)],
     workers: workersOn(true)
   })
   const server = serverHost({
+    usage: BUILD_USE,
+    places: 4,
     items: [...serverItems.filter((i) => ITEMS_KEPT.has(Number(i.number))), ...ITEMS],
     worktrees: [...sample.worktrees.map(atWork), ...placesOn(false)],
     workers: [...sample.workers.map((w) => ({ ...w, activity: ACTIVITY[String(w.dispatchId)] ?? null })), ...workersOn(false)]
   })
-  const spare: HostData = { mac: 'Spare Box', local: false, fetchedAt: DEMO_NOW, messages: [], runs: [], workers: [], worktrees: [], bots: [], items: [], errors: [] }
+  const spare: HostData = { mac: 'Spare Box', local: false, fetchedAt: DEMO_NOW, messages: [], runs: [], workers: [], worktrees: [], bots: [], items: [], errors: [], usage: SPARE_USE }
   model = buildModel([local, server, spare], DEMO_NOW, [], WORK)
   return model
 }
@@ -84,13 +103,14 @@ export function demoTraceId(labelStart: string): string {
 }
 
 /** The panel states the listing images show. */
-export function demoViews(): Record<'graph' | 'selected' | 'live' | 'ball' | 'trace', UiState> {
+export function demoViews(): Record<'graph' | 'selected' | 'live' | 'ball' | 'trace' | 'devices', UiState> {
   const base: UiState = { ...DEFAULT_UI, window: '7d' }
   return {
     graph: base,
     selected: { ...base, selection: { kind: 'node', id: 'Release Desk' } },
     live: { ...base, selection: { kind: 'live', id: '' } },
     ball: { ...base, tab: 'ball' },
-    trace: { ...base, trace: demoTraceId('Item 41') }
+    trace: { ...base, trace: demoTraceId('Item 41') },
+    devices: { ...base, tab: 'devices' }
   }
 }

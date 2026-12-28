@@ -7,10 +7,11 @@
 //           you items, runs, workers and what the live ones work on, bots
 //   fast    when an agent changes status while the panel is open, at most every 10 s: the newest
 //           200 messages of each Orca, merged by id into the mail held
-//   counts  every minute while the panel is closed: the newest mail, and every 3 minutes the
-//           Needs you items, for the status bar and the text for a bot
+//   counts  every minute while the panel is closed: the newest mail, which workers have an open
+//           session, and every 3 minutes the Needs you items, for the status bar and the text for a bot
 // Every pass also reads the workspaces with their chats, one cheap command for each Orca: many a chat
-// works for a minute or two only, and counts as live just then.
+// works for a minute or two only, and counts as live just then. And whichever pass is due 2 minutes
+// after the last time measures how busy each Orca's computer is (room.ts).
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
@@ -25,12 +26,14 @@ import {
   DEFAULT_SERVER_SETTINGS,
   botLink,
   collectHost,
+  diskAt,
   execRunner,
   findOrcaCli,
   hostsToRead,
   itemLink,
   listServers,
   macOpener,
+  placesSet,
   readWork,
   serverSettings,
   type HostCache,
@@ -42,9 +45,10 @@ import {
   type UrlOpener
 } from './cli'
 import { metricsReader } from './metrics-reader'
-import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type HostData, type LiveWorkspace, type Model, type WorkItem, type WorkLists } from './model'
+import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
 import { ownFolder, writeNow } from './now-file'
+import { RULE, workersOn } from './room'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, writeSnapshot } from './store'
@@ -67,16 +71,17 @@ export const STATS_KEY = 'stats'
 
 export type Pass = 'full' | 'slow' | 'fast' | 'counts'
 
+/** What each pass reads at most; `planFor` leaves out what is not due yet. */
 export const PLANS: Record<Pass, ReadPlan> = {
-  full: { inbox: 'all', directory: true, items: true },
-  slow: { inbox: 'newest', directory: true, items: true },
-  fast: { inbox: 'newest', directory: false, items: false },
-  counts: { inbox: 'newest', directory: false, items: true }
+  full: { inbox: 'all', directory: true, sessions: true, items: true, usage: true },
+  slow: { inbox: 'newest', directory: true, sessions: true, items: true, usage: true },
+  fast: { inbox: 'newest', directory: false, sessions: false, items: false, usage: true },
+  counts: { inbox: 'newest', directory: false, sessions: true, items: true, usage: true }
 }
 
 /**
- * When each pass and the last item read started (null: never), the last agent event, and whether
- * the panel shows.
+ * When each pass, the last item read and the last measuring started (null: never), how often it was
+ * measured, the last agent event, and whether the panel shows.
  */
 export type Schedule = {
   lastFull: number | null
@@ -84,6 +89,8 @@ export type Schedule = {
   lastCounts: number | null
   lastFast: number | null
   lastItems: number | null
+  lastUsage: number | null
+  usageReads: number
   lastEventAt: number | null
   panelOpen: boolean
 }
@@ -94,6 +101,8 @@ export const NEW_SCHEDULE: Schedule = {
   lastCounts: null,
   lastFast: null,
   lastItems: null,
+  lastUsage: null,
+  usageReads: 0,
   lastEventAt: null,
   panelOpen: false
 }
@@ -108,16 +117,19 @@ export function duePass(s: Schedule, now: number): Pass | null {
   return unread && since(s.lastFast) >= FAST_GAP_MS ? 'fast' : null
 }
 
-/** What `pass` reads when it starts at `now`: a counts pass reads the items every 3 minutes only. */
+/** What `pass` reads when it starts at `now`: a counts pass reads the items every 3 minutes only, and any
+ * pass measures every 2 minutes only. The first few follow each other faster, as it takes that many
+ * readings to say anything. */
 export function planFor(s: Schedule, pass: Pass, now: number): ReadPlan {
-  if (pass !== 'counts') return PLANS[pass]
-  const items = s.lastItems === null || now - s.lastItems >= CLOSED_ITEMS_EVERY_MS
-  return { ...PLANS.counts, items }
+  const since = (t: number | null) => (t === null ? Infinity : now - t)
+  const items = PLANS[pass].items && (pass !== 'counts' || since(s.lastItems) >= CLOSED_ITEMS_EVERY_MS)
+  const usage = since(s.lastUsage) >= (s.usageReads < RULE.leastReadings ? CLOSED_EVERY_MS : RULE.readEvery)
+  return { ...PLANS[pass], items, usage }
 }
 
 /** The schedule once `pass`, started at `startedAt`, is over: every pass reads the newest mail. */
 export function afterPass(s: Schedule, pass: Pass, startedAt: number, plan = planFor(s, pass, startedAt)): Schedule {
-  const next = { ...s, lastFast: startedAt, lastItems: plan.items ? startedAt : s.lastItems }
+  const next = { ...s, lastFast: startedAt, lastItems: plan.items ? startedAt : s.lastItems, ...(plan.usage ? { lastUsage: startedAt, usageReads: s.usageReads + 1 } : {}) }
   if (pass === 'full') return { ...next, lastFull: startedAt, lastSlow: startedAt }
   if (pass === 'slow') return { ...next, lastSlow: startedAt }
   if (pass === 'counts') return { ...next, lastCounts: startedAt }
@@ -141,6 +153,8 @@ type Options = {
   openUrl?: UrlOpener
   /** Replaces the folder of Orca's data. Without it a replaced `runner` writes no file. */
   userData?: string
+  /** Replaces the look at this computer's own disk. Without it a replaced `runner` has none. */
+  disk?: () => Disk | null
 }
 
 let options: Options = {}
@@ -185,6 +199,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   }
   const openUrl: UrlOpener = options.openUrl ?? macOpener
+  const disk = options.disk ?? (options.runner === undefined ? () => diskAt(process.env.HOME ?? '/') : () => null)
   const stats = { since: now(), calls: {} as Record<string, number>, passes: {} as Record<string, number> }
   const counting = (run: Runner | null): Runner | null =>
     run &&
@@ -196,9 +211,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   const counted = counting(runner)
   const cache: HostCache = new Map()
   let model: Model | null = null
-  /** What the live workers work on, read together with the workers. */
+  /** What the live workers work on, by bot, and which live workers each list was read for. */
   let work: WorkLists = new Map()
+  let workFor = new Map<string, string>()
   let workErrors = ''
+  let usageErrors = ''
+  let usageRestored = false
+  /** How many workers a server takes, as far as the settings say so. */
+  let places: ServerSettings['places'] = new Map()
   let snapshot: Snapshot | null = null
   let error: string | null = runner ? null : 'Bot Trace cannot find the orca CLI on this machine.'
   /** The Orcas the last pass read, and whether to list the servers and read the settings again. */
@@ -289,6 +309,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (hosts && !fresh && !hostsStale) return hosts
     hostsStale = false
     const settings = await readSettings()
+    places = settings.places
     if (settings.readServers) {
       try {
         servers = await listServers(run)
@@ -303,20 +324,36 @@ export default function activate(orca: OrcaWorkerApi): void {
     return hosts
   }
 
-  /** For the bots with a live worker only, or maybe one. An Orca that did not answer in this pass is not asked, as
-   * the pass would wait for it again. What fails is logged when it changes; the text says it. */
-  async function readWorkLists(run: Runner, from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number): Promise<void> {
+  /** For the bots with a live worker only, or maybe one: all of them, or only those whose live workers are
+   * others than when their list was read. An Orca that did not answer in this pass is not asked, as the
+   * pass would wait for it again. What fails is logged when it changes; the text says it. */
+  async function readWorkLists(run: Runner, from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number, all: boolean): Promise<void> {
     const macs = new Map(from.botHomes.map((b) => [b.name, b.mac]))
     const home = (bot: string): HostSpec | string => {
       const i = data.findIndex((d) => d.mac === macs.get(bot))
       if (i < 0) return 'the Orca it lives on is not known'
-      return data[i].readAt?.workers === at ? reading[i] : (data[i].errors[0] ?? 'its workers were not read')
+      return data[i].readAt?.sessions === at && !data[i].unreached ? reading[i] : (data[i].errors[0] ?? 'its workers were not read')
     }
     // The list of a bot whose items name a worker can say that it is that bot's.
-    work = await readWork(run, [...from.liveWorkers.map((w) => w.bot), ...from.liveUnknown.flatMap((w) => w.maybe)], home, work)
+    const live = [...from.liveWorkers.map((w) => [w.bot, w.dispatch]), ...from.liveUnknown.flatMap((w) => w.maybe.map((bot) => [bot, w.dispatch]))]
+    const wanted = new Map([...new Set(live.map(([bot]) => bot))].map((bot) => [bot, live.filter(([b]) => b === bot).map(([, dispatch]) => dispatch).sort().join(' ')]))
+    const read = await readWork(run, [...wanted.keys()].filter((bot) => all || workFor.get(bot) !== wanted.get(bot)), home, work)
+    const held = work
+    work = new Map([...wanted.keys()].flatMap((bot) => [read.get(bot) ?? held.get(bot)].flatMap((list) => (list ? [[bot, list] as const] : []))))
+    workFor = wanted
     const failed = [...work].flatMap(([bot, { error: why }]) => (why === null ? [] : [`${bot}: ${why}`])).join('; ')
     if (failed && failed !== workErrors) orca.log(`could not read what the workers work on: ${failed}`)
     workErrors = failed
+  }
+
+  /** The readings of the last hours outlive a restart: they are in the stored snapshot. */
+  async function restoreUsage(reading: readonly HostSpec[]): Promise<void> {
+    if (usageRestored) return
+    usageRestored = true
+    for (const { mac, local, usage } of (await cached())?.hosts ?? []) {
+      const key = local ? THIS_ORCA : mac
+      if (usage && reading.some((h) => h.mac === key)) cache.set(key, { usage, ...cache.get(key) })
+    }
   }
 
   async function runPass(pass: Pass, plan: ReadPlan, at: number): Promise<void> {
@@ -327,6 +364,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       error = 'Bot Trace reads no Orca: its settings turn off this Orca and every paired server.'
       return
     }
+    await restoreUsage(reading)
     const data = await Promise.all(reading.map((h) => collectHost(counted, h, at, cache, plan)))
     if (serversError) data[0].errors.push(serversError)
     const local = data.find((d) => d.local)
@@ -335,7 +373,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       const name = inferLocalMac(local, data.filter((d) => !d.local), THIS_ORCA)
       local.mac = data.some((d) => !d.local && d.mac === name) ? THIS_ORCA : name
       here = local.mac
+      local.disk = disk()
     }
+    data.forEach((d, i) => (d.places = placesSet(places, [d.mac, reading[i].mac, reading[i].environment])))
     // An Orca's errors are logged when they change, not on every pass.
     const errors = data
       .filter((d) => d.errors.length > 0)
@@ -343,6 +383,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       .join('\n')
     if (errors && errors !== lastErrors) for (const line of errors.split('\n')) orca.log(line)
     lastErrors = errors
+    const unmeasured = data.flatMap((d) => (d.usageError && !d.unreached ? [`${d.mac}: ${d.usageError}`] : [])).join('; ')
+    if (unmeasured && unmeasured !== usageErrors) orca.log(`could not measure how busy an Orca is: ${unmeasured}`)
+    usageErrors = unmeasured
     const failed = data.filter((d) => d.messages.length === 0 && d.errors.length > 0)
     if (failed.length === data.length) {
       error = failed.flatMap((d) => d.errors.slice(0, 1).map((e) => `${d.mac}: ${e}`)).join(' · ')
@@ -350,11 +393,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     const spaces = await liveWorkspaces()
     model = buildModel(data, at, spaces, work)
-    if (plan.directory) {
-      await readWorkLists(counted, model, reading, data, at)
+    if (plan.sessions) {
+      await readWorkLists(counted, model, reading, data, at, plan.directory)
       // Those lists are Orca's own word on which bot a worker is of: they seldom say anything new.
       const says = (w: { dispatch: string }) => listedBot(work, w.dispatch)
       if (model.liveWorkers.some((w) => (says(w) ?? w.bot) !== w.bot) || model.liveUnknown.some((w) => says(w) !== null)) model = buildModel(data, at, spaces, work)
+    }
+    // Each new reading also keeps how many workers ran there then: it is the cache's own object.
+    for (const d of data) {
+      const last = d.usage?.readings.at(-1)
+      if (last?.at === at && !d.unreached) last.workers = workersOn(model, d.mac).length
     }
     snapshot = toSnapshot(model, at, work)
     error = null

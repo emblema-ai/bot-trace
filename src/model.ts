@@ -37,6 +37,15 @@ export type HostData = {
   readAt?: ReadTimes
   /** The last try to read its workers or their chats failed: which of them are live is not known now. */
   unreached?: boolean
+  /** How busy its computer was in the last hours. Why the last try to measure it failed is no error of the
+   * read: an older Orca cannot do it. `places`: how many workers it takes, if the settings say so. */
+  usage?: Usage | null
+  usageError?: string | null
+  places?: number | null
+  disk?: Disk | null
+  /** When a worker was first in the list of those with an open session, by dispatch: only of those that
+   * were not in the read shortly before. */
+  firstSeen?: ReadonlyMap<string, number>
   messages: Obj[]
   runs: Obj[]
   /** `run`: the run it belongs to. `session`: the chat it is. `activity`: what it does now. A row with
@@ -49,13 +58,22 @@ export type HostData = {
   errors: string[]
 }
 
+/** How busy a computer was at one time: its load, which is the mean of a minute (null where it cannot be
+ * measured), the part of its memory that was available, and its workers with an open session (null: not known). */
+export type Reading = { at: number; load: number | null; free: number; workers: number | null }
+/** A computer with its processor cores and its memory in bytes, and what was measured on it, the oldest
+ * first. The newest reading stays however old it is. */
+export type Usage = { cores: number; total: number; readings: Reading[] }
+export type Disk = { free: number; total: number }
+
 /**
  * When each part of what is known of an Orca was last read without an error; null: never. A pass
  * reads only some parts, and a part that could not be read keeps its last answer, so they differ.
  * `workers` stands for the workers, runs, workspaces and bots: the oldest of them. `chats`: for what
- * the chats in the workspaces do.
+ * the chats in the workspaces do. `sessions`: for which workers have an open session, read more often
+ * than the rest of what is known of them.
  */
-export type ReadTimes = { mail: number | null; items: number | null; workers: number | null; chats: number | null }
+export type ReadTimes = { mail: number | null; items: number | null; workers: number | null; sessions: number | null; chats: number | null }
 
 /** What a chat did longer ago than this says nothing about now: many work for a few minutes only. */
 export const CHATS_FOR = 5 * 60_000
@@ -229,6 +247,9 @@ export type LiveWorker = {
   items: WorkItem[] | null
   /** The dispatches that ran in its session or workspace before it, newest first. */
   earlier: string[]
+  /** When it started, as closely as any source tells: the lists of work and the items say it, else the
+   * read that had it first. Null: not known, and not lately. */
+  began: number | null
 }
 
 /** A chat in a bot's own folder that works right now, and is no live worker: its Home chat, or another one. */
@@ -256,7 +277,7 @@ export type Model = {
   liveWorkers: LiveWorker[]
   /** The workers that are live too, of a bot that is not known: they are in no bot's number. `maybe`: the
    * bots whose items name it. */
-  liveUnknown: { mac: string; doing: Doing; dispatch: string; maybe: string[] }[]
+  liveUnknown: { mac: string; doing: Doing; dispatch: string; maybe: string[]; began: number | null }[]
   /** Workers that ran when last heard of, on an Orca that cannot be read now (`mac`): not counted. */
   notReached: { mac: string; bot: string | null; dispatch: string }[]
   /** Items in progress without an open worker, the newest change first. */
@@ -279,7 +300,7 @@ export type Model = {
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
-  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes }[]
+  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; places: number | null; disk: Disk | null }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1309,7 +1330,11 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       errors: h.errors,
       fetchedAt: h.fetchedAt,
       reached: !h.unreached,
-      readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt, chats: h.fetchedAt }
+      readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt, sessions: h.fetchedAt, chats: h.fetchedAt },
+      usage: h.usage ?? null,
+      usageError: h.usageError ?? null,
+      places: h.places ?? null,
+      disk: h.disk ?? null
     }))
   }
 }
@@ -1468,7 +1493,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
   const isOpen = (w: Obj) => !ENDED.test(str(w.state) ?? '?')
   const macOf = ({ host, w }: (typeof rows)[number]) => (isHere(str(w.host)) ? host.mac : String(w.host))
 
-  const listed = byKey([...work].flatMap(([bot, list]) => list.rows.map((r) => ({ bot, id: String(r.dispatchId) }))), (r) => [r.id])
+  const listed = byKey([...work].flatMap(([bot, list]) => list.rows.map((r) => ({ bot, id: String(r.dispatchId), startedAt: Number(r.startedAt) || 0 }))), (r) => [r.id])
   /** By dispatch, the bot that coordinates its run, as far as the mail of any Orca tells. */
   const ran = new Map<string, string>()
   for (const { host, w, id } of rows) {
@@ -1488,6 +1513,11 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
   const itemsKnown = (bot: string) => {
     const home = hosts.find((h) => botIsOn(h, bot))
     return home ? itemsRead(home) : hosts.every(itemsRead)
+  }
+  /** Of a worker by itself, not of the one it is a follow-up of. */
+  const beganAt = (id: string, host: HostData): number | null => {
+    const times = [...(listed.get(id) ?? []).map((r) => r.startedAt), ...(linksOf.get(id) ?? []).filter((l) => l.newest === id).map((l) => l.startedAt)].filter((t) => t > 0)
+    return times[0] ?? host.firstSeen?.get(id) ?? null
   }
   const itemsOf = (ids: readonly string[]) => [...new Set(ids.flatMap((id) => linksOf.get(id) ?? []).map((l) => l.item))].sort(compareWorkItems)
 
@@ -1534,12 +1564,12 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       const [listDoing, chatDoing] = [doingOf(str(w.activity)), doingOf(str(chat?.state))]
       const doing = chatDoing === null || (listDoing === 'command' && chatDoing === 'resting') ? listDoing : chatDoing
       const mac = macOf(row)
-      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))] })
+      if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began: beganAt(id, host) })
       else
         liveWorkers.push({
           bot, mac, label: dir.lane(`dispatch:${id}`, host.mac).label, state: str(w.state) ?? '?', dispatch: id, session, doing,
           since: chatDoing === null ? null : Number(chat?.stateStartedAt) || null,
-          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier
+          items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier, began: beganAt(id, host)
         })
     }
   }

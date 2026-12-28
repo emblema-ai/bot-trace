@@ -17,7 +17,7 @@ import { edgeId, standsOut } from './graph'
 import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
 import { isLayout } from './layouts'
 import { keepRing } from './ring'
-import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, normalizeUi, renderApp, selectionAfterFilter, type OpenState, type UiState } from './view'
+import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, isTab, normalizeUi, renderApp, selectionAfterFilter, showingBot, type OpenState, type UiState } from './view'
 
 const UI_KEY = 'ui'
 const TIMEOUT = { timeoutMs: 120_000 }
@@ -372,6 +372,13 @@ function showPair(id: string): void {
   root.querySelector('.pick')?.scrollIntoView({ block: 'nearest' })
 }
 
+/** A bot of the Devices tab, on the graph with its details. */
+function showBot(bot: string): void {
+  if (!answer?.snapshot) return
+  update(showingBot(answer.snapshot, ui, bot, Date.now()))
+  root.querySelector('.pick')?.scrollIntoView({ block: 'nearest' })
+}
+
 const listsLive = () => ui.selection?.kind === 'live'
 /** What stays when the bots on the graph change: the list of what is live, which follows them. */
 const keptSelection = () => (listsLive() ? ui.selection : null)
@@ -416,7 +423,7 @@ root.addEventListener('click', (event) => {
   const target = event.target as Element | null
   // A click beside the open menu shuts it.
   if (menuOpen() && !target?.closest('.analyze')) setAnalyze({ step: 'shut' })
-  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-pair],[data-trace],[data-bot]')
+  const el = target?.closest('[data-action],[data-tab],[data-jump],[data-node],[data-edge],[data-pair],[data-show-bot],[data-trace],[data-bot]')
   if (!el || el.tagName === 'INPUT') return
   const data = (el as HTMLElement | SVGElement).dataset
   if (data.action === 'refresh') void (onMetrics() ? loadMetrics(true) : loadList(true))
@@ -436,11 +443,12 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'earlier') {
     earlier += PAGE
     render()
-  } else if (data.tab === 'graph' || data.tab === 'ball' || data.tab === 'metrics') showTab(data.tab)
+  } else if (isTab(data.tab)) showTab(data.tab)
   else if (data.jump !== undefined) jump(data.jump)
   else if (data.node !== undefined) clickBot(data.node, event.detail)
   else if (data.edge !== undefined) select('edge', data.edge)
   else if (data.pair !== undefined) showPair(data.pair)
+  else if (data.showBot !== undefined) showBot(data.showBot)
   else if (data.trace !== undefined) openTrace(data.trace)
   else if (data.bot !== undefined) update({ bot: data.bot === ui.bot ? ALL : data.bot, selection: keptSelection() })
 })

@@ -12,7 +12,8 @@ it has saved.
    lines, and click a bot for its work, or a line for the messages behind it.
 2. **How your bots and their workers are spread over your devices.** A bot's colour is the device it
    lives on, and the row **Bots** counts them. The row **Workers** under it counts the workers that run
-   on each device now, whatever device their bot lives on, so a device with ×0 there is free.
+   on each device now, whatever device their bot lives on. Which device has room for one more, the tab
+   [Devices](#the-devices) says.
 3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and in the
    circle a dashed line leads from the bot to You.
 4. **Which bots have work running.** Under a bot, each green dot is one of its workers, live now, and
@@ -54,7 +55,7 @@ Trace shows comes from the `orca` CLI on your machine.
 
 ## What you see
 
-A sidebar panel, **Bot Trace**, with three tabs:
+A sidebar panel, **Bot Trace**, with four tabs:
 
 - **Graph**: your bots and **You**, in a circle unless you pick another of the
   [layouts](#the-layouts). In the circle, two bots share one line for their handoffs and questions
@@ -80,6 +81,8 @@ A sidebar panel, **Bot Trace**, with three tabs:
   stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
   of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
   your own agent or to one of your bots.
+- **Devices**: which of your computers has room for a new worker, the one with the most room first. See
+  [The devices](#the-devices).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
@@ -152,6 +155,49 @@ What to keep in mind:
   server, whatever server you pick, so that none looks free that is not; if you pick a bot, it counts
   that bot's workers only.
 
+### The devices
+
+**New in 0.17.0.** The tab **Devices** says in its first line which device has the most room for a new
+worker, or that none has room now. Under it is a block for each device, in the same order as in the
+[text for a bot](#for-a-bot-right-now-as-text), with one of four words and the reason for it:
+
+| Word | When |
+| --- | --- |
+| **full** | No free place; or the average load of the last 15 minutes is above 2 times the processor cores; or less than 15% of the memory is available. |
+| **busy** | A free place, but the load is above 1 time the cores, or less than 25% of the memory is available. |
+| **room** | A free place, and none of that. |
+| **not known** | Not reachable, last measured more than 6 minutes ago, or fewer than 5 readings in the last 15 minutes. |
+
+Three questions are behind that, each with its own time:
+
+1. **Is there a place?** This decides first. Each device has a number of places, and each open worker
+   takes one from the moment it starts, also one at rest, so nobody has to wait for the load to show it.
+   Set the numbers in the [settings](#settings). Without one it is half the processor cores, or one for
+   each 8 GB of memory if that is less, and at least 1. That is a first guess, and the block says
+   "default number" beside it.
+2. **Is it overloaded?** This is only a brake: the average load and memory of the last 15 minutes. A
+   short peak does not change the word.
+3. **How is it usually?** The middle and the high value of the last 5 hours, and a line of them with the
+   open workers under it. The middle one is the median; nine of ten readings are not above the high one.
+   This never decides. It is there for you, to choose a good number of places.
+
+A block also has the open workers, how many of them started in the last 10 minutes and which bots they
+are of, and the bots that live there. Click a bot to see it on the graph, with its work and **Open
+chat**. The filters of the other tabs do not count here.
+
+What to keep in mind:
+
+- **There is no number of this very moment.** A load jumps from one minute to the next, so one reading
+  says little. A device is measured every 2 minutes.
+- **Bot Trace only shows it.** It starts, stops and moves no worker, and your own rules about what may
+  run where come first.
+- **A device that is not reachable** keeps its block, with since when, and is never called "room".
+- **After an install or an update from an older version** it takes about 4 minutes until there are enough
+  readings. A restart keeps them. With less than 5 hours of them, the block says how long it is.
+- **Windows** does not say what its load is, so a server on Windows is "not known".
+- **The disk** shows only for the computer that runs Bot Trace, and only when less than 10% of it is
+  free: Orca has no command that tells it of another server. It decides nothing.
+
 ### Open chat
 
 **Open chat** brings Orca to a bot and its Home chat, so that you can write to it. The button is beside
@@ -181,7 +227,7 @@ It asks for:
 | `workspace:read` | To show permission prompts Orca shows right now, even when no worker mailed about them, and to propose the workspace you look at for the chat of Analyze it. |
 | `agent:launch` | New in 0.10.0. To put an agent to work when you press the button for it in Analyze it, and at no other time: **Start the chat** starts a new chat with your own agent, and **Send to** a bot puts a message from you into that bot's Home Chat, on this Orca or on a paired server. Orca has no permission for exactly that message; this one is the closest. The worker does both with the `orca` CLI, which works without this entry: it is here so that you know and decide. |
 | `storage:own` | To keep the last list and the last numbers it showed, so the panel opens at once, and the panel's tab, filters, layout and order of the bots. In the same folder it keeps the picture of right now as text, for a bot. |
-| `settings:own` | To read its own settings: which Orcas to read. |
+| `settings:own` | To read its own settings: which Orcas to read, and how many workers each device takes. |
 
 ### The commands it runs
 
@@ -201,6 +247,7 @@ For what it shows, only these read commands, on this Orca and, with `--environme
 | `orca bot list --json` | the bots on each Orca |
 | `orca bot item list --json --limit 100 --bot <name>` | the open items, one bot at a time: those in Needs you, and the workers linked to each (up to 3 pages) |
 | `orca bot work list --json --bot <name>` | which workers are this bot's, with the title, start and pull request of each, only for the bots that have a live one |
+| `orca diagnostics memory --json` | the load, the processor cores and the memory of each computer, for [Devices](#the-devices) |
 
 The Metrics tab reads the history with these four, and with the ones above for runs, workspaces and bots
 (there with every page). They run only while that tab is open:
@@ -240,7 +287,8 @@ It stores the list it last showed: subjects, item titles and questions, and for 
 reason (an error message, or the command a permission prompt asks about). For live workers it stores
 the title of their task, when they started, their pull request and the numbers, titles and states of
 their items, for items in progress without a worker the same, and for a bot's own chat at work its title
-and when it began. For the Metrics tab it stores
+and when it began. For each server it stores the readings of the last 5 hours: the load, the part of the
+memory that was available and the number of open workers, under 10 KB for each. For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
@@ -248,7 +296,8 @@ item's history.
 
 Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
 of bots, servers and workspaces, the titles of items, pieces of work, workers' tasks and bots' own
-chats at work, pull request links, the subjects of questions without an answer, the short reasons of stuck workers, and when each server was read. Only your own
+chats at work, pull request links, the subjects of questions without an answer, the short reasons of stuck
+workers, how busy each server is, and when it was read. Only your own
 user can read them. An update or turning Bot Trace off leaves them; removing it deletes them, with
 everything else it stores.
 
@@ -261,6 +310,7 @@ Under Settings → Plugins → Bot Trace:
 | Read this Orca | on | Read the Orca the plugin runs in. |
 | Read paired servers | on | Also read every paired server `orca environment list` names. |
 | Servers to skip | empty | Servers never to read: one per line (or comma-separated), by name or id. |
+| Places for workers | empty | How many workers may be open at a time on a server: one per line, as `Build Box: 6`, by the name Bot Trace shows. One without a line gets the [default number](#the-devices). 0 means none. |
 
 The list of servers is read again every 10 minutes, on Refresh, and at the next read after a setting
 changes. A server that cannot be reached shows a warning; the others still show.
@@ -272,11 +322,16 @@ changes. A server that cannot be reached shows a warning; the others still show.
 | full | at start, then every 10 minutes | the server list, the whole inbox, worktrees, runs, workers and their work, bots, items |
 | slow | each minute while the panel shows, and on Refresh | the newest 200 messages, worktrees, runs, workers and their work, bots, items |
 | fast | after an agent changes status while the panel shows, at most every 10 s | the newest 200 messages, worktrees |
-| counts | each minute while the panel is closed | the newest 200 messages, worktrees, and every 3 minutes the items |
+| counts | each minute while the panel is closed | the newest 200 messages, worktrees, the workers with an open session, and every 3 minutes the items |
 
 The worktrees have the chats and what each does. They are read on every pass, as many a chat works for
 a few minutes only: so **live** is at most about a minute behind for them. It is one quick command for
 each Orca.
+
+**New in 0.17.0.** The workers with an open session are read every minute with the panel closed too, as
+each one takes a place on its server, and the first pass that comes 2 minutes after the last measuring
+measures every computer again. One measuring takes the computer about 50 ms of one processor core, as
+Orca lists its processes for it.
 
 The Metrics tab is on none of these timers. Its history is read when you open the tab and the
 numbers are over 10 minutes old, every 10 minutes while it stays open, and on Refresh there. It shows
@@ -323,12 +378,12 @@ Orca takes the name its servers' mail gives it, or "This Orca".
 
 ## For a bot: right now as text
 
-**New in 0.16.0: which item each worker works for, and which server is free.** Beside each live worker
-the text names its item, and a line has the workers by the server they run on. Items in progress without
-an open worker have a part of their own. Workers that run on another server than their bot are no longer
-missing. In `now.json`, `items` and `doingSince` in `running`, `workersByServer`, `inProgressNoWorker`,
-`inProgressWorkerUnseen` and `notReached` in `notCounted` are new, and everything it had is still there.
-There is nothing to set up, and the update asks for no new permission.
+**New in 0.17.0: which server has room for a new worker.** The text has a block for it near the top, so
+that a bot can look before it starts one, with the same words and order as the tab
+[Devices](#the-devices). In `now.json`, `roomForNewWorker` and `openWorkers` in `servers` are new, and
+everything it had is still there. The last 5 hours, which decide nothing, are only in `now.json`, as
+`usual`. There is nothing to set up, but a number of places for each server helps, and the update asks for
+no new permission.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command:
@@ -338,20 +393,28 @@ date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plu
 ```
 
 The command only reads, asks Orca nothing and needs no other program. The path stays the same with
-every version. The text takes about 6 to 9 KB for 30 bots:
+every version. The text takes about 7 to 10 KB for 30 bots:
 
 - when it was made, and when each server was read. One that could not be read is named, and a count
   that misses it says so;
+- which server has room for a new worker, the one with the most room first;
 - what needs you, the longest wait first, and which bots are idle until you answer;
 - stuck workers and why, those of the last day apart from older ones;
 - the bots' own chats that work now, and since when, and the live workers of each bot with the title of
   their task and their items;
-- how many workers run on each server, and the items in progress without an open worker;
+- how many workers run on each server and what they do, and the items in progress without an open worker;
 - who holds the work that moves, and the questions between bots without an answer.
 
-These are three parts of it, with made-up bots:
+These are four parts of it, with made-up bots:
 
 ```text
+ROOM FOR A NEW WORKER, the server with the most room first
+Measured numbers only: limits and rules from the owner or another bot about what may run where come first, and when no server has room, wait or ask instead of taking the least bad one. Places can be taken since this was read. After you start a worker, look again before you start the next one.
+Each open worker takes a place, also one at rest; a new one shows here about a minute after its start. Load and memory are the average of the last 15 minutes. What was measured more than 6 minutes before the time now is not known any more, whatever it says here.
+- Spare Box: room: 5 free places; 0 of 5 places taken (default number), 0 started in the last 10 minutes, load 0.3x its 10 cores, memory 46 of 64 GB free, measured 16:00
+- Laptop: busy: load 1.4x its cores; 2 of 5 places taken (default number), 0 started in the last 10 minutes, load 1.4x its 10 cores, memory 22 of 64 GB free, measured 16:00
+- Build Box: full: no free place; 6 of 6 places taken, 1 started in the last 10 minutes, load 0.8x its 10 cores, memory 26 of 64 GB free, measured 16:00
+
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)
 Workers, live while their session is open. When they were read: 5 working, 1 waiting for their own command, 2 at rest.
@@ -359,7 +422,7 @@ The bot with the most workers is first; of one bot, those at work, then the newe
 - Release Desk 5: "Build the installer for v2.5.0" (items 41 "Ship v2.5.0", 44, 47, working, for 6m, PR 120 draft); "Check the signature on a clean machine" (item 41 "Ship v2.5.0", working, for 42m); follow-up of "Write the release notes" (no item, working); "Run every test on the release branch" (no item, waits for its own command, for 2h 11m); "Compare the two price pages" (no item, at rest, for 1d 2h, PR 117 draft)
 - Docs Bot 2: "Search the docs by 'exact words'" (item 57 "Search in the docs", working, for 18m); "Rename the first guide" (no item, at rest, for 3h 20m)
 - Test Bench 1: "Worker 8192a3 · Checkout" (no title, item not known, working)
-Workers by the server they run on, 0 is a free one: Laptop 2 (2 working); Build Box 6 (3 working, 1 waiting, 2 at rest); Spare Box 0
+Workers by the server they run on: Laptop 2 (2 working); Build Box 6 (3 working, 1 waiting, 2 at rest); Spare Box 0
 TITLES NOT READ, so missing or old: Test Bench ("no answer in time")
 Not counted: work that Orca lists as working, but without an open session (Docs Bot 1)
 
@@ -381,11 +444,14 @@ What to keep in mind:
 
 - **It is on the computer that runs Bot Trace**, and covers what Bot Trace reads there: that Orca and
   the paired servers it has saved. For a bot on another computer, install Bot Trace in the Orca there.
-- **How old it can be.** With the panel closed, the mail and what the bots' chats do are at most about 1
-  minute old, the items 3 and the workers and bots 10, plus the time a read takes, which is longer while a server does not
-  answer. While Orca is closed, the computer sleeps or Bot Trace is off, the file stays as it was. So
+- **How old it can be.** With the panel closed, the mail, which workers are open and what the bots' chats
+  do are at most about 1 minute old, the load 2, the items 3 and the rest of the workers and bots 10, plus
+  the time a read takes, which is longer while a server does not answer. While Orca is closed, the computer sleeps or Bot Trace is off, the file stays as it was. So
   the command prints the time now first, and the text says that a picture of more than 10 minutes ago
   is old.
+- **Several bots can read the same text at the same time** and all start a worker on the same server. So
+  the block tells a bot to look again after each worker it starts, and that a new worker shows about a
+  minute after its start. Bot Trace does not reserve a place.
 - **Its numbers are the panel's**, counted by the same code, for every server and bot. The panel opens
   on the last 24 hours. The text has the stuck workers and open questions of the last 7 days, so set
   the period to 7 days to see the same number of them.
@@ -396,7 +462,7 @@ What to keep in mind:
   chats do not count, and the text says so.
 - **What is not counted, but said.** A live worker whose bot is not known. The workers on a server that
   cannot be read now. A chat at work in another workspace of a bot that is no worker Bot Trace knows of:
-  often a worker that started a few minutes ago.
+  often a worker that has just started.
 - **What can count wrong.** Workers and chats are matched by the id of their session. A worker in a
   plain terminal does not give one, so if it also shows up as a chat in its bot's own folder, it counts
   twice. A worker that has just started in that folder counts as a chat until the workers are read.
@@ -504,7 +570,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, live list, store, metrics, analyze, picture for a bot, panel view and report tests
+orca plugin test . --json      # model, CLI, worker, graph, live list, devices, store, metrics, analyze, picture for a bot, panel view and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -524,7 +590,7 @@ own: `plugins-data/local.bot-trace`.
 
 The listing images in `media/` show the demo in `test/demo.ts`: the same made-up data, trimmed to
 nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that
-is free. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
+has room. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
 the cover leaves out the lists below the graph. `live.png` has the list of what is live beside the
 graph. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
 and the rest over 7 days. The pictures of the Metrics tab and of Analyze it show the numbers and bots

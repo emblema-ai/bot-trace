@@ -13,7 +13,7 @@ const LAPTOP_THERE = 'My old laptop'
 
 /** An Orca with these bots, whose Home chats rest. */
 const orca = (mac: string, bots: string[], more: Partial<HostData> = {}): HostData => ({
-  mac, local: mac === LAPTOP, ids: mac === LAPTOP ? [] : [`env-${mac}`], fetchedAt: NOW, readAt: { mail: NOW, items: NOW, workers: NOW, chats: NOW },
+  mac, local: mac === LAPTOP, ids: mac === LAPTOP ? [] : [`env-${mac}`], fetchedAt: NOW, readAt: { mail: NOW, items: NOW, workers: NOW, sessions: NOW, chats: NOW },
   messages: [], runs: [], workers: [], items: [], errors: [],
   worktrees: bots.map((bot) => ({ path: `/w/${bot}`, displayName: bot, bot, botHome: true, hostId: 'local', agents: [{ orcaSessionId: `home-${bot}`, state: 'done' }] })),
   bots: bots.map((name) => ({ id: `id-${name}`, name })),
@@ -64,7 +64,7 @@ test('a worker on another Orca counts once, for its bot, in both directions and 
     assert.equal(all.botHomes.find((b) => b.name === 'Ox')?.mac, home)
     // Nothing says whose it is: it is in no bot's number, and said.
     const nobody = both(setup(home, away, name, { row: true }))
-    assert.deepEqual([live(nobody), nobody.liveUnknown], [[], [{ mac: away, doing: 'working', dispatch: 'ctx_a', maybe: [] }]], where)
+    assert.deepEqual([live(nobody), nobody.liveUnknown], [[], [{ mac: away, doing: 'working', dispatch: 'ctx_a', maybe: [], began: null }]], where)
   }
 })
 
@@ -167,7 +167,7 @@ test('of an Orca that cannot be read no worker counts, and what it had is said',
 
 test('an item whose worker began after the workers were read is not called one without', () => {
   const at = (items: number, workers: number, begun: number) =>
-    both([orca(BOX, ['Ox'], { readAt: { mail: NOW, items, workers, chats: NOW }, items: [item('Ox', 7, [link('ctx_new', { startedAt: begun })])] })])
+    both([orca(BOX, ['Ox'], { readAt: { mail: NOW, items, workers, sessions: workers, chats: NOW }, items: [item('Ox', 7, [link('ctx_new', { startedAt: begun })])] })])
   assert.deepEqual(loose(at(NOW, NOW - 5 * MINUTE, NOW - MINUTE)), { none: [], unseen: ['7 on null'] })
   // It began before that read, which did not have it: it is over.
   assert.deepEqual(loose(at(NOW, NOW - 5 * MINUTE, NOW - 9 * MINUTE)), { none: [7], unseen: [] })
@@ -190,7 +190,7 @@ test('what a worker does now is what its chat says, since when, and the list of 
 })
 
 test('the items of a worker are unknown, and not none, while the items of its bot were never read', () => {
-  const box = (items: number | null) => orca(BOX, ['Ox'], { workers: [runs('ctx_a', { run: 'run_ctx_a' })], messages: [started('Ox', 'ctx_a')], readAt: { mail: NOW, items, workers: NOW, chats: NOW } })
+  const box = (items: number | null) => orca(BOX, ['Ox'], { workers: [runs('ctx_a', { run: 'run_ctx_a' })], messages: [started('Ox', 'ctx_a')], readAt: { mail: NOW, items, workers: NOW, sessions: NOW, chats: NOW } })
   assert.equal(both([box(null)]).liveWorkers[0].items, null)
   assert.deepEqual(both([box(NOW)]).liveWorkers[0].items, [])
 })

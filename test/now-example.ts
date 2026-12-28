@@ -1,15 +1,15 @@
 // The made-up picture behind the example in the README: eight live workers of three bots, one of them on
 // another server than its bot, three chats of bots at work, one list of work that was not read, two items
-// in progress without a worker, and work that moves. A test holds the README to what the code prints of it.
+// in progress without a worker, work that moves, and three servers of which one has room. A test holds the README to what the code prints of it.
 import { HOUR } from '../src/model'
 import type { LiveRow, Snapshot, TraceRow } from '../src/snapshot'
-import { CROWD_NOW, crowd, liveRow, readOrca, workItem } from './crowd'
+import { CROWD_NOW, crowd, liveRow, readOrca, steady, usage, workItem } from './crowd'
 
 const ago = (minutes: number) => CROWD_NOW - minutes * 60_000
 const HOME: Record<string, string> = { 'Release Desk': 'Build Box', 'Docs Bot': 'Build Box', 'Test Bench': 'Laptop', 'Idea Box': 'Laptop' }
 
 const worker = (bot: string, id: string, doing: LiveRow['doing'], work: LiveRow['work'], more: Partial<LiveRow> = {}): LiveRow =>
-  liveRow(bot, HOME[bot], { label: `Worker ${id} · Checkout`, dispatch: `ctx_${id}`, doing, since: ago(3), work, ...more })
+  liveRow(bot, HOME[bot], { label: `Worker ${id} · Checkout`, dispatch: `ctx_${id}`, doing, since: ago(3), work, began: work?.startedAt ?? null, ...more })
 const item = (bot: string, number: number, title: string, minutes: number, status = 'in_progress') => workItem(bot, HOME[bot], number, { title, status, changedAt: ago(minutes) })
 const work = (title: string, minutes: number, pr: number | null = null): LiveRow['work'] => ({ title, followUp: false, startedAt: ago(minutes), pr: pr === null ? null : { number: pr, state: 'draft', url: `https://example.com/pull/${pr}` } })
 
@@ -23,7 +23,7 @@ export function exampleSnapshot(): Snapshot {
     ...crowd({ bots: 0, pairs: 0 }),
     stuck: [],
     macs: ['Laptop', 'Build Box', 'Spare Box'],
-    hosts: [readOrca('Laptop', { local: true }), readOrca('Build Box'), readOrca('Spare Box')],
+    hosts: [readOrca('Laptop', { local: true, usage: usage(steady(14, 20), 0.34) }), readOrca('Build Box', { usage: usage(steady(8, 20), 0.4), places: 6 }), readOrca('Spare Box', { usage: usage(steady(3, 20), 0.72) })],
     botHomes: Object.entries(HOME).map(([name, mac]) => ({ name, mac, id: null })),
     liveWorkers: [
       worker('Release Desk', '1a2b3c', 'working', work('Build the installer for v2.5.0', 6, 120), { items: [installer, item('Release Desk', 44, 'Renew the signing key', 90), item('Release Desk', 47, 'Send the beta to the testers', 300, 'waiting')] }),

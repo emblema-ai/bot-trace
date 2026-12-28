@@ -4,6 +4,7 @@ import {
   HOUR,
   WINDOWS,
   type BotLink,
+  type Disk,
   type Doing,
   type LiveWorker,
   type Model,
@@ -13,6 +14,7 @@ import {
   type TraceDetail,
   type TraceState,
   type TraceSummary,
+  type Usage,
   type Window,
   type WorkItem,
   type WorkLists
@@ -33,7 +35,7 @@ export type Work = {
   pr: { number: number; state: string | null; url: string | null } | null
 }
 /** `work` is null when the list of work was not read, or does not have the worker. */
-export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'dispatch' | 'doing' | 'since' | 'items'> & { work: Work | null }
+export type LiveRow = Pick<LiveWorker, 'bot' | 'mac' | 'label' | 'state' | 'dispatch' | 'doing' | 'since' | 'items' | 'began'> & { work: Work | null }
 
 export type Snapshot = {
   generatedAt: number
@@ -46,7 +48,7 @@ export type Snapshot = {
   botHomes: Model['botHomes']
   liveWorkers: LiveRow[]
   /** One entry for each live worker whose bot is not known. */
-  liveUnknown: { mac: string; doing: Doing }[]
+  liveUnknown: { mac: string; doing: Doing; began: number | null }[]
   /** How many workers of a bot ran on an Orca that cannot be read now. */
   notReached: { mac: string; bot: string | null; workers: number }[]
   noWorker: Model['noWorker']
@@ -90,7 +92,7 @@ function withWork({ liveWorkers, notReached }: Model, lists: WorkLists): Pick<Sn
       const before = earlier.map((d) => rows.get(d)).find((row) => row !== undefined)
       // The list knows an agent at rest too, but only for a worker on the bot's own Orca.
       const doing = w.doing ?? (own?.idle === true ? 'resting' : null)
-      return { ...w, doing, work: own ? workOf(own, false) : before ? workOf(before, true) : null }
+      return { ...w, doing, work: own ? workOf(own, false) : before ? workOf(before, true) : null, began: numOrNull(own?.startedAt) ?? w.began }
     }),
     workLists: [...lists].map(([bot, { rows, error }]) => ({ bot, error, notOpen: rows.filter((r) => r.state === 'working' && !accounted.has(String(r.dispatchId))).length }))
   }
@@ -132,7 +134,7 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
     items: model.items.map((item) => ({ ...item, traceIds: item.traceIds.filter((id) => ids.has(id)) })),
     botHomes: model.botHomes,
     ...withWork(model, work),
-    liveUnknown: model.liveUnknown.map(({ mac, doing }) => ({ mac, doing })),
+    liveUnknown: model.liveUnknown.map(({ mac, doing, began }) => ({ mac, doing, began })),
     notReached: countAway(model.notReached),
     noWorker: model.noWorker,
     workerUnseen: model.workerUnseen,
@@ -158,9 +160,18 @@ const textOrNull = (v: unknown): string | null => (typeof v === 'string' ? v : n
 const texts = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
 const readTimes = (v: unknown): ReadTimes => {
   const t = isObj(v) ? v : {}
-  return { mail: numOrNull(t.mail), items: numOrNull(t.items), workers: numOrNull(t.workers), chats: numOrNull(t.chats) }
+  return { mail: numOrNull(t.mail), items: numOrNull(t.items), workers: numOrNull(t.workers), sessions: numOrNull(t.sessions), chats: numOrNull(t.chats) }
 }
 const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
+/** What a word can be made of: whole readings of a computer with a core and some memory. */
+const usageOf = (v: unknown): Usage | null => {
+  const u = isObj(v) ? v : {}
+  const readings = rows(u.readings)
+    .map((r) => ({ at: num(r.at), load: numOrNull(r.load), free: num(r.free, -1), workers: numOrNull(r.workers) }))
+    .filter((r) => r.at > 0 && r.free >= 0)
+  return num(u.cores) > 0 && num(u.total) > 0 && readings.length > 0 ? { cores: num(u.cores), total: num(u.total), readings } : null
+}
+const diskOf = (v: unknown): Disk | null => (isObj(v) && num(v.total) > 0 ? { free: num(v.free), total: num(v.total) } : null)
 const STATES: readonly TraceState[] = ['stuck', 'waiting', 'moving', 'done', 'quiet']
 const DOING: readonly Doing[] = ['working', 'command', 'answer', 'resting']
 const doingOf = (v: unknown): Doing => DOING.find((d) => d === v) ?? null
@@ -266,8 +277,8 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       .map((b) => ({ name: b.name as string, mac: text(b.mac), id: typeof b.id === 'string' && BOT_ID.test(b.id) ? b.id : null })),
     liveWorkers: rows(raw.liveWorkers)
       .filter((w) => typeof w.bot === 'string')
-      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), dispatch: text(w.dispatch), doing: doingOf(w.doing), since: numOrNull(w.since), items: Array.isArray(w.items) ? workItems(w.items) : null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
-    liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), doing: doingOf(u.doing) })),
+      .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), dispatch: text(w.dispatch), doing: doingOf(w.doing), since: numOrNull(w.since), began: numOrNull(w.began), items: Array.isArray(w.items) ? workItems(w.items) : null, work: isObj(w.work) ? workOf(w.work, w.work.followUp === true) : null })),
+    liveUnknown: rows(raw.liveUnknown).map((u) => ({ mac: text(u.mac), doing: doingOf(u.doing), began: numOrNull(u.began) })),
     notReached: rows(raw.notReached).map((u) => ({ mac: text(u.mac), bot: textOrNull(u.bot), workers: num(u.workers) })),
     noWorker: workItems(raw.noWorker),
     workerUnseen: rows(raw.workerUnseen).flatMap((i) => workItems([i]).map((item) => ({ ...item, on: textOrNull(i.on) }))),
@@ -293,7 +304,12 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         errors: texts(h.errors),
         fetchedAt: num(h.fetchedAt),
         // 0.12.0 and older did not store it.
-        readAt: readTimes(h.readAt)
+        readAt: readTimes(h.readAt),
+        // 0.16.0 and older did not measure it.
+        usage: usageOf(h.usage),
+        usageError: textOrNull(h.usageError),
+        places: numOrNull(h.places),
+        disk: diskOf(h.disk)
       }))
   }
 }

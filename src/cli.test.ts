@@ -1,7 +1,7 @@
 // Merging the newest messages into the mail Bot Trace holds for an Orca, the workers with an open
 // session and what they work on, and failed commands.
 import { assert, test } from 'orca/testing'
-import { BOT_READS_AT_ONCE, INBOX_LIMIT, collectHost, execRunner, failureOf, mergeMessages, readWork, type HostCache, type Runner } from './cli'
+import { BOT_READS_AT_ONCE, INBOX_LIMIT, collectHost, execRunner, failureOf, measured, mergeMessages, readWork, type HostCache, type Runner } from './cli'
 import type { WorkLists } from './model'
 
 const msg = (id: string, at: string, sequence = 0, subject = id) => ({ id, created_at: at, sequence, subject })
@@ -79,7 +79,7 @@ test('a worker that runs for days counts although the worker list no longer has 
     return ok({ workers: lists[args[args.indexOf('--terminal-state') + 1]] })
   }
   const cache: HostCache = new Map()
-  const read = () => collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'all', directory: true, items: true })
+  const read = () => collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'all', directory: true, sessions: true, items: true, usage: false })
   const { workers, errors } = await read()
   assert.deepEqual(errors, [])
   assert.deepEqual(workers.map((w) => [w.dispatchId, w.liveness, w.activity]), [['new', 'live', 'working'], ['away', null, null], ['old', 'live', 'command'], ['rest', 'live', null]])
@@ -112,7 +112,7 @@ test('a list of workers of several pages is read to its end, and so are the item
     if (!args.includes('--full')) return ok({ workers: [{ dispatchId: id, state: 'ready', liveness: 'live' }, ...(page === 3 ? [{ dispatchId: 'open2', state: 'ready', liveness: 'live' }] : [])], nextCursor: next })
     return ok({ workers: [full(id)], page: { limit: 100, nextCursor: next } })
   }
-  const { workers, items, errors } = await collectHost(run, { mac: 'Laptop', environment: null }, 1, new Map(), { inbox: 'all', directory: true, items: true })
+  const { workers, items, errors } = await collectHost(run, { mac: 'Laptop', environment: null }, 1, new Map(), { inbox: 'all', directory: true, sessions: true, items: true, usage: false })
   assert.deepEqual(errors, [])
   assert.deepEqual(workers.map((w) => w.dispatchId), ['all1', 'all2', 'all3', 'open2', 'open1', 'open3'])
   // Only the newest come from the full list; one with an open session has its full row all the same.
@@ -135,7 +135,7 @@ test('an Orca whose workers cannot be read is not reached, until they are read a
   const pass = async (directory: boolean, ...broken: string[]) => {
     down = new Set(broken)
     calls.length = 0
-    const { unreached } = await collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'newest', directory, items: false })
+    const { unreached } = await collectHost(run, { mac: 'Laptop', environment: null }, 1, cache, { inbox: 'newest', directory, sessions: false, items: false, usage: false })
     return [unreached, calls.filter((c) => c === 'orchestration worker-list').length]
   }
   assert.deepEqual(await pass(true), [false, 3])
@@ -164,8 +164,8 @@ test('every pass reads what the chats do now, and says when; a read that fails k
     const { worktrees, readAt, errors } = await collectHost(run, { mac: 'Laptop', environment: null }, now, cache, plan)
     return { state: (worktrees[0].agents as { state: string }[])[0].state, chats: readAt?.chats, workers: readAt?.workers, errors: errors.length }
   }
-  const fast = { inbox: 'newest', directory: false, items: false } as const
-  assert.deepEqual(await at(1_000, { inbox: 'all', directory: true, items: true }), { state: 'working', chats: 1_000, workers: 1_000, errors: 0 })
+  const fast = { inbox: 'newest', directory: false, sessions: false, items: false, usage: false } as const
+  assert.deepEqual(await at(1_000, { inbox: 'all', directory: true, sessions: true, items: true, usage: false }), { state: 'working', chats: 1_000, workers: 1_000, errors: 0 })
   state = 'done'
   assert.deepEqual(await at(2_000, fast), { state: 'done', chats: 2_000, workers: 1_000, errors: 0 })
   assert.deepEqual(calls.sort(), ['orchestration inbox', 'worktree ps'], 'one command more than the mail, and no other')
@@ -202,4 +202,39 @@ test('the work of each bot with a live worker is read once, on its own Orca, a f
   assert.ok(work.get('Bot 4')?.error)
   assert.equal(work.get('Nowhere')?.error, 'Spare Box did not answer')
   for (const bot of ['Bot 0', 'Bot 5', 'Bot 10']) assert.deepEqual(work.get(bot), { rows: [{ dispatchId: bot, title: `New of ${bot}` }], error: null })
+})
+
+test('a computer is measured from what Orca says of it, in few digits; Windows has no load, and half an answer counts for nothing', () => {
+  const answer = (more: Record<string, unknown> = {}) => ({ host: { loadAverage1m: 12.3456, cpuCoreCount: 8, availableMemory: 10 * 2 ** 30, totalMemory: 32 * 2 ** 30, ...more } })
+  const at = 10 * 3_600_000
+  const first = measured(answer(), null, at, 'darwin')
+  assert.deepEqual(first, { cores: 8, total: 32 * 2 ** 30, readings: [{ at, load: 12.35, free: 0.313, workers: null }] })
+  // The next one goes behind it, and what is 5 hours old goes.
+  assert.deepEqual(measured(answer({ loadAverage1m: 0 }), first, at + 120_000, null).readings.map((r) => [r.at, r.load]), [[at, 12.35], [at + 120_000, 0]])
+  assert.equal(measured(answer(), first, at + 5 * 3_600_000, null).readings.length, 1)
+  assert.equal(measured(answer({ loadAverage1m: 0 }), null, at, 'win32').readings[0].load, null)
+  for (const broken of [{}, answer({ loadAverage1m: null }), answer({ cpuCoreCount: 0 }), answer({ totalMemory: 0 }), answer({ availableMemory: 'much' })]) assert.throws(() => measured(broken, null, at), /no load or memory in the answer/)
+})
+
+test('a worker is new from the read that has it first, but not when the reads are far apart', async () => {
+  let open: string[] = ['a']
+  const row = (id: string) => ({ dispatchId: id, runId: null, workerState: 'ready', agentTerminalHandle: `term_${id}`, projection: { liveness: { verdict: 'live' }, host: { id: 'local' } } })
+  const run: Runner = async (args) => {
+    const workers = args.includes('active') ? open.map(row) : args.includes('retained') ? [] : ['a', 'gone'].map(row)
+    return JSON.stringify({ ok: true, result: { messages: [], runs: [], workers, worktrees: [], bots: [] } })
+  }
+  const cache: HostCache = new Map()
+  const at = async (now: number, directory = false) => {
+    const { firstSeen, workers } = await collectHost(run, { mac: 'Laptop', environment: null }, now, cache, { inbox: 'newest', directory, sessions: true, items: false, usage: false })
+    return [Object.fromEntries(firstSeen ?? []), workers.filter((w) => w.liveness === 'live').map((w) => w.dispatchId)]
+  }
+  const minute = 60_000
+  assert.deepEqual(await at(minute, true), [{}, ['a', 'gone']], 'nobody knows since when those of the first read run')
+  open = ['a', 'b']
+  assert.deepEqual(await at(2 * minute), [{ b: 2 * minute }, ['b', 'a', 'gone']])
+  // One that ended is not open any more, although the longer list, which is older, still says so.
+  open = ['b']
+  assert.deepEqual(await at(3 * minute), [{ b: 2 * minute }, ['b', 'gone']])
+  open = ['b', 'c']
+  assert.deepEqual((await at(30 * minute))[0], { b: 2 * minute })
 })

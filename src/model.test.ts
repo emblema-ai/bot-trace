@@ -288,7 +288,7 @@ test('a live worker without a bot of its own works for the bot whose workers had
   const model = buildModel([box({ messages: [mail('first', 'Ox'), mail('ox', 'Ox'), mail('zoo', 'Zoo')], worktrees, workers, runs: [] })], NOW)
   assert.deepEqual(model.liveWorkers.map(({ bot, dispatch, doing, earlier }) => ({ bot, dispatch, doing, earlier })), [{ bot: 'Ox', dispatch: 'ctx_next', doing: 'working', earlier: ['ctx_first', 'ctx_closed'] }])
   // The panel does not count them either, and the text says how many they are.
-  assert.deepEqual(model.liveUnknown, [{ mac: BOX, doing: 'resting', dispatch: 'ctx_both', maybe: [] }, { mac: BOX, doing: null, dispatch: 'ctx_alone', maybe: [] }])
+  assert.deepEqual(model.liveUnknown, [{ mac: BOX, doing: 'resting', dispatch: 'ctx_both', maybe: [], began: null }, { mac: BOX, doing: null, dispatch: 'ctx_alone', maybe: [], began: null }])
 
   // Its title comes from its own row, else from the worker before it: then as a follow-up, without a time.
   const list = (...rows: Record<string, unknown>[]) => toSnapshot(model, NOW, new Map([['Ox', { rows, error: null }]]))
@@ -422,7 +422,7 @@ test('one chat in the lists of two Orcas counts once, and the list of the Orca i
   assert.deepEqual(chats(here('working'), there('done')), [zoo])
   assert.deepEqual(chats(here('done'), there('working')), [`Ox on ${BOX}: Home`, zoo])
   // That Orca does not answer: what this one says of it is all there is.
-  assert.deepEqual(chats(here('working'), there('done', { readAt: { mail: null, items: null, workers: null, chats: null } })), [`Ox on ${BOX}: Home`, zoo])
+  assert.deepEqual(chats(here('working'), there('done', { readAt: { mail: null, items: null, workers: null, sessions: null, chats: null } })), [`Ox on ${BOX}: Home`, zoo])
   // The same worker in two lists is one worker.
   const twice = buildModel([quietBox({ worktrees: [homeOf('Ox', [])], workers: [job('w1', 's_w1', '/w/Ox'), job('w1', 's_w1', '/w/Ox'), job('w0', 's_w1', '/w/Ox')] })], NOW)
   assert.deepEqual(twice.liveWorkers.map((w) => w.dispatch), ['ctx_w1'])
@@ -449,7 +449,7 @@ test('a live worker that also shows up as a chat counts once, as a worker, where
 
 test('of a server that was not read for some minutes no chat counts, and its workers still do', () => {
   const part = { worktrees: [homeOf('Ox', [chat('s_ox', 'working')])], workers: [job('w1', 's_w1', '/w/Ox')] }
-  const read = (chats: number | null) => liveOf(buildModel([quietBox({ ...part, errors: ['Could not reach Build Box'], readAt: { mail: NOW, items: NOW, workers: chats, chats } })], NOW))
+  const read = (chats: number | null) => liveOf(buildModel([quietBox({ ...part, errors: ['Could not reach Build Box'], readAt: { mail: NOW, items: NOW, workers: chats, sessions: chats, chats } })], NOW))
   assert.deepEqual(read(NOW - CHATS_FOR), { chats: [`Ox on ${BOX}: Home`], workers: ['Ox: s_w1'], others: [], working: ['Ox'] })
   for (const old of [NOW - CHATS_FOR - 1, null]) assert.deepEqual(read(old), { chats: [], workers: ['Ox: s_w1'], others: [], working: [] })
 })
@@ -466,7 +466,7 @@ test('a stuck entry says why in full, names the worker and its bot, and since wh
   assert.equal(s.laneLabel, 'Worker s1 · Deploy Preview')
   assert.equal(s.bot, 'Release Desk')
   assert.equal(s.since, Date.parse('2026-12-12T10:00:00Z'))
-  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, since: null, items: [], earlier: [] }])
+  assert.deepEqual(model.liveWorkers, [{ bot: 'Release Desk', mac: BOX, label: 'Worker s1 · Deploy Preview', state: 'ready', dispatch: 'ctx_s1', session: null, doing: null, since: null, items: [], earlier: [], began: null }])
 
   const permission = escalated({
     subject: 'Worker is waiting for permission',

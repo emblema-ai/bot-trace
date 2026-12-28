@@ -31,7 +31,7 @@ test('demo: nine made-up bots on two of three made-up Orcas, five items, one stu
 })
 
 test('demo: the graph, a selected bot, the list of what is live, Who has the ball and the release trace all draw', () => {
-  const shows: Record<string, string> = { graph: 'class="bt-graph"', selected: 'class="idle-note"', live: '<h2>Live 7</h2>', ball: 'Who has the ball (', trace: 'class="swimlane"' }
+  const shows: Record<string, string> = { graph: 'class="bt-graph"', selected: 'class="idle-note"', live: '<h2>Live 7</h2>', ball: 'Who has the ball (', trace: 'class="swimlane"', devices: 'Most room: Spare Box' }
   for (const [name, ui] of Object.entries(demoViews())) {
     const html = renderApp({
       answer: demoList(),

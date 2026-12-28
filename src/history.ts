@@ -5,7 +5,7 @@
 //
 // A read that fails is never an empty answer: it goes into `missing`, with the server and the
 // item, and both say so beside the numbers it touches.
-import { READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from './cli'
+import { DEFAULT_SERVER_SETTINGS, READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from './cli'
 import { THIS_ORCA, inferLocalMac, type HostData } from './model'
 
 /** The commands the metrics run besides READ_COMMANDS in cli.ts. */
@@ -267,7 +267,7 @@ async function listHosts(run: Runner, skipNames: readonly string[]): Promise<{ h
     missing.push(serversMissing(error))
   }
   const skip = skipNames.map((name) => name.toLowerCase())
-  const every = hostsToRead(paired, { readThisOrca: true, readServers: true, skipServers: [] })
+  const every = hostsToRead(paired, DEFAULT_SERVER_SETTINGS)
   const names = (host: HostSpec) => [host.mac.toLowerCase(), ...(host.environment ? [host.environment.toLowerCase()] : [])]
   const isSkipped = (host: HostSpec) => names(host).some((name) => skip.includes(name))
   const unknown = skip.find((name) => !every.some((host) => names(host).includes(name)))

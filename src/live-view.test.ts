@@ -36,7 +36,7 @@ function scene(more: Partial<Snapshot> = {}): Snapshot {
       job('Support Desk', BOX, 'b1', { work: null, items: null, doing: null, since: null }),
       job('Release Desk', BOX, 'c1', { work: { title: 'Check the installer', followUp: true, startedAt: null, pr: null } })
     ],
-    liveUnknown: [{ mac: BOX, doing: 'working' }],
+    liveUnknown: [{ mac: BOX, doing: 'working', began: null }],
     ownChats: [{ bot: 'Docs Bot', mac: BOX, title: 'Home', since: NOW - 3 * MINUTE }, { bot: 'Roadmap Bot', mac: BOX, title: 'Plan the summer', since: null }],
     noWorker: [workItem('Docs Bot', BOX, 50, { title: 'Sort the old pages', changedAt: NOW - 20 * MINUTE }), workItem('Test Bench', BOX, 51, { title: 'Test the slow pages' })],
     ...more

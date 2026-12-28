@@ -26,7 +26,7 @@ const tallied = (line: string) => sum([...line.matchAll(/ (\d+)(?=,|$)/g)].map((
 
 const orca = (mac: string, at: number, h: Parameters<typeof readOrca>[1] = {}) => readOrca(mac, h, at)
 const ORDER = 'The bot with the most workers is first; of one bot, those at work, then the newest. The time is since the worker started; its items are the open ones it is linked to.'
-const BY_SERVER = 'Workers by the server they run on, 0 is a free one: '
+const BY_SERVER = 'Workers by the server they run on: '
 const NOTHING: Snapshot = { ...crowd({ bots: 0, pairs: 0 }), stuck: [], hosts: [orca('Laptop', CROWD_NOW), orca('Build Box', CROWD_NOW)] }
 
 /** 30 bots that all have everything there is, each with more to say than fits a line. */
@@ -134,22 +134,22 @@ test('the demo, word for word: what a bot reads', () => {
 })
 
 test('a server that was not read is named, and a count without it never looks whole', () => {
-  const never = { mail: null, items: null, workers: null, chats: null }
+  const never = { mail: null, items: null, workers: null, sessions: null, chats: null }
   const text = textOf({ ...NOTHING, hosts: [orca('Laptop', CROWD_NOW), orca('Build Box', CROWD_NOW, { ok: false, errors: ['Could not reach Build Box'], readAt: never })] })
-  assert.deepEqual(section(text, 'READ AT').slice(1), ['- Laptop: mail 16:00, items 16:00, workers 16:00, bot chats 16:00', '- Build Box: NOT READ ("Could not reach Build Box"). What it has is missing below.'])
+  assert.deepEqual(section(text, 'READ AT').slice(1), ['- Laptop: mail 16:00, items 16:00, workers 16:00, open workers 16:00, bot chats 16:00', '- Build Box: NOT READ ("Could not reach Build Box"). What it has is missing below.'])
   for (const heading of ['NEEDS THE OWNER', 'STUCK WORKERS', 'RUNNING', 'MOVING WORK', 'QUESTIONS BETWEEN BOTS']) assert.ok(section(text, heading)[0].endsWith('NOT COMPLETE: Build Box not read'), heading)
   // Only the part that is missing makes its counts incomplete.
-  const items = textOf({ ...NOTHING, hosts: [orca('Laptop', CROWD_NOW, { ok: false, errors: ['bot item list (Docs Bot): no answer in time'], readAt: { mail: CROWD_NOW, items: null, workers: CROWD_NOW, chats: CROWD_NOW } })] })
-  assert.equal(section(items, 'READ AT')[1], '- Laptop: NOT FULLY READ NOW ("bot item list (Docs Bot): no answer in time"), so what is below of it can be old: mail 16:00, items NEVER, workers 16:00, bot chats 16:00')
+  const items = textOf({ ...NOTHING, hosts: [orca('Laptop', CROWD_NOW, { ok: false, errors: ['bot item list (Docs Bot): no answer in time'], readAt: { mail: CROWD_NOW, items: null, workers: CROWD_NOW, sessions: CROWD_NOW, chats: CROWD_NOW } })] })
+  assert.equal(section(items, 'READ AT')[1], '- Laptop: NOT FULLY READ NOW ("bot item list (Docs Bot): no answer in time"), so what is below of it can be old: mail 16:00, items NEVER, workers 16:00, open workers 16:00, bot chats 16:00')
   assert.equal(section(items, 'NEEDS THE OWNER')[0], 'NEEDS THE OWNER: nothing. NOT COMPLETE: Laptop not read')
   assert.equal(section(items, 'STUCK WORKERS')[0], 'STUCK WORKERS: none')
 })
 
 test('an old picture shows its age: when it was made, and how old each part of a server is', () => {
-  const at = { mail: CROWD_NOW - 2 * HOUR, items: CROWD_NOW - 3 * HOUR, workers: CROWD_NOW - 30 * HOUR, chats: CROWD_NOW - HOUR }
+  const at = { mail: CROWD_NOW - 2 * HOUR, items: CROWD_NOW - 3 * HOUR, workers: CROWD_NOW - 30 * HOUR, sessions: CROWD_NOW - 2 * HOUR, chats: CROWD_NOW - HOUR }
   const text = textOf({ ...NOTHING, hosts: [orca('Build Box', CROWD_NOW, { ok: false, errors: ['Could not reach Build Box'], readAt: at })] })
   assert.match(text, /Made 2026-12-14 16:00 UTC\.\nCompare that with the time now\. If it is more than 10 minutes ago, this is an OLD picture/)
-  assert.ok(text.includes('NOT FULLY READ NOW ("Could not reach Build Box"), so what is below of it can be old: mail 14:00, items 13:00, workers 12-13 10:00, bot chats 15:00'))
+  assert.ok(text.includes('NOT FULLY READ NOW ("Could not reach Build Box"), so what is below of it can be old: mail 14:00, items 13:00, workers 12-13 10:00, open workers 14:00, bot chats 15:00'))
   // It was read once, so nothing is missing, only old. But what a chat did an hour ago says nothing of now.
   assert.equal(text.split('NOT COMPLETE').length, 2)
   assert.equal(section(text, 'RUNNING')[0], 'RUNNING: 0 live. NOT COMPLETE: no bot chat of Build Box counts, as they were not read in the last 5 minutes')
@@ -157,24 +157,25 @@ test('an old picture shows its age: when it was made, and how old each part of a
 
 test('nothing to report is said, not left out', () => {
   const text = textOf(NOTHING)
-  assert.ok(!text.includes('\n- ') || section(text, 'READ AT').length === 3)
-  const headings = text.split('\n\n').slice(2).map((p) => p.trimEnd().split('\n'))
+  assert.equal(section(text, 'READ AT').length, 3)
+  assert.equal(section(text, 'ROOM FOR A NEW WORKER').length, 5)
+  const headings = text.split('\n\n').slice(3).map((p) => p.trimEnd().split('\n'))
   assert.deepEqual(headings, [
     ['NEEDS THE OWNER: nothing'],
     ['STUCK WORKERS: none'],
-    ['RUNNING: 0 live', 'Workers by the server they run on, 0 is a free one: Laptop 0; Build Box 0'],
+    ['RUNNING: 0 live', 'Workers by the server they run on: Laptop 0; Build Box 0'],
     ['ITEMS IN PROGRESS WITHOUT AN OPEN WORKER: none'],
     ['MOVING WORK: 0 pieces with mail in the last 6 hours, not known to be done'],
     ['QUESTIONS BETWEEN BOTS WITHOUT AN ANSWER: none']
   ])
 })
 
-test('30 bots take under 11 KB on a busy day, and under 13 KB whatever they have', () => {
+test('30 bots take under 12 KB on a busy day, and under 14 KB whatever they have', () => {
   const all = busy()
   // Every bot has seven live workers and two chats at work there, and every title is longer than its line.
   const day: Snapshot = { ...all, items: all.items.slice(0, 15), stuck: all.stuck.slice(0, 8), workingBots: all.workingBots.slice(0, 10), noWorker: all.noWorker.slice(0, 5), ownChats: all.ownChats.slice(0, 10), liveWorkers: all.liveWorkers.slice(0, 40), links: crowd({ bots: 30, pairs: 60 }).links }
-  assert.ok(bytes(textOf(day)) < 11 * 1024, `${bytes(textOf(day))} bytes`)
-  assert.ok(bytes(textOf(all)) < 13 * 1024, `${bytes(textOf(all))} bytes`)
+  assert.ok(bytes(textOf(day)) < 12 * 1024, `${bytes(textOf(day))} bytes`)
+  assert.ok(bytes(textOf(all)) < 14 * 1024, `${bytes(textOf(all))} bytes`)
 })
 
 test('a list that is cut says how many more and whose, and the JSON has all of it', () => {
@@ -255,7 +256,7 @@ test('a bot with several workers: what each works on, since when and its pull re
     runs('Docs Bot', null, null),
     runs('Docs Bot', 'answer', 'Rename the guide', { followUp: true, startedAt: null })
   ]
-  const snap: Snapshot = { ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Release Desk', error: null, notOpen: 2 }, { bot: 'Docs Bot', error: null, notOpen: 0 }], liveUnknown: [{ mac: 'Build Box', doing: 'working' }] }
+  const snap: Snapshot = { ...WITH_BOTS, liveWorkers, workLists: [{ bot: 'Release Desk', error: null, notOpen: 2 }, { bot: 'Docs Bot', error: null, notOpen: 0 }], liveUnknown: [{ mac: 'Build Box', doing: 'working', began: null }] }
   assert.deepEqual(section(textOf(snap), 'RUNNING'), [
     'RUNNING: 7 live: 7 workers, 0 bot chats',
     'Workers, live while their session is open. When they were read: 2 working, 1 waiting for their own command, 1 waiting for an answer, 2 at rest, 1 state not known.',
@@ -335,7 +336,7 @@ test('the chats of bots at work: one number with the workers, its two parts, and
 test('the example in the README is what the code prints', () => {
   const readme = readFileSync(decodeURIComponent(new URL('../README.md', import.meta.url).pathname), 'utf8')
   const text = textOf(exampleSnapshot())
-  for (const heading of ['RUNNING', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
+  for (const heading of ['ROOM FOR A NEW WORKER', 'RUNNING', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
 })
 
 test('moving work is what is not known to be done, and handoffs with a reply are told apart', () => {

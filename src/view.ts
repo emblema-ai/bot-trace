@@ -4,6 +4,7 @@
 import { buildGraph, devicesOf, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Device, type Graph, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
+import { DEVICES_CSS, renderDevicesTab } from './devices-view'
 import { LIVE_CSS, deviceRows, liveRows, looseItems, notCounted, renderLiveList } from './live-view'
 import { DEFAULT_LAYOUT, LAYOUTS, LAYOUT_CSS, drawLayout, isLayout, type LayoutName } from './layouts'
 import { STUCK_LABEL, WINDOWS, clip, type Lane, type NeedsYouItem, type StuckItem, type TraceDetail, type TraceEvent, type TraceState, type Window } from './model'
@@ -29,8 +30,10 @@ import {
   type TraceRow
 } from './snapshot'
 
-export type Tab = 'graph' | 'ball' | 'metrics'
-const TABS: Record<Tab, string> = { graph: 'Graph', ball: 'Who has the ball', metrics: 'Metrics' }
+export type Tab = 'graph' | 'ball' | 'metrics' | 'devices'
+/** The tabs in their order, with their names: only here. */
+export const TABS: Record<Tab, string> = { graph: 'Graph', ball: 'Who has the ball', metrics: 'Metrics', devices: 'Devices' }
+export const isTab = (v: unknown): v is Tab => typeof v === 'string' && Object.hasOwn(TABS, v)
 
 /** What the panel remembers between openings (plugin storage). */
 export type UiState = {
@@ -69,7 +72,7 @@ export function normalizeUi(value: unknown): UiState {
   const sel = v.selection as { kind?: unknown; id?: unknown } | null | undefined
   const kind = (['node', 'edge', 'live'] as const).find((k) => k === sel?.kind)
   return {
-    tab: v.tab === 'ball' || v.tab === 'metrics' ? v.tab : 'graph',
+    tab: isTab(v.tab) ? v.tab : DEFAULT_UI.tab,
     mac: typeof v.mac === 'string' ? v.mac : ALL,
     bot: typeof v.bot === 'string' ? v.bot : ALL,
     window: v.window === '7d' ? '7d' : '24h',
@@ -271,7 +274,8 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
   ]
   return (
     `<p>${PLACES[layout]}</p><dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>` +
-    '<p><b>Bots</b> counts the bots on the graph by the server they live on. <b>Workers</b> counts the live workers by the server they run on, so ×0 there is a free one. ' +
+    '<p><b>Bots</b> counts the bots on the graph by the server they live on. <b>Workers</b> counts the live workers by the server they run on, and the tab ' +
+    `${TABS.devices} says which one has room for another. ` +
     'A server you pick leaves that row as it is; a bot you pick leaves only its own workers.' +
     (unknown > 0 ? ` ${esc(`${plural(unknown, 'worker')} in it ${unknown === 1 ? 'is' : 'are'} of a bot that is not known, so ${unknown === 1 ? 'it has' : 'they have'} no dot on the graph and ${unknown === 1 ? 'is' : 'are'} not in the number live.`)}` : '') +
     '</p>'
@@ -352,7 +356,8 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
   const f = filtersOf(ui)
   const read = snap ? `read ${span(now - snap.generatedAt)} ago` : ''
   const out = [titleRow(v.busy ? 'reading…' : read, v.busy, 'Read every Orca now, items included'), tabBar(ui)]
-  if (snap && !ui.trace) {
+  // The devices are always all of them, as they are now: no filter, and each says itself what is wrong with it.
+  if (snap && !ui.trace && ui.tab !== 'devices') {
     out.push(filterBar(snap, f, graph && ui.layout))
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
@@ -814,11 +819,18 @@ export function renderApp(input: ViewInput): string {
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
+    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, current)
     else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
     return `<div class="bt">${head}<main>${body}</main></div>`
   } finally {
     current = NO_OPENS
   }
+}
+
+/** The graph with this bot picked, without the filters if they would hide it. */
+export function showingBot(snap: Snapshot, ui: UiState, bot: string, now: number): UiState {
+  const next: UiState = { ...ui, tab: 'graph', trace: null, selection: { kind: 'node', id: bot } }
+  return selectionAfterFilter(snap, next, now) ? next : { ...next, mac: ALL, bot: ALL }
 }
 
 /** Keeps the selection only while the graph still has it, so a stale one never sticks. */
@@ -850,6 +862,7 @@ h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); f
 .btn.ghost { background: transparent; border-color: transparent; color: var(--orca-muted-foreground); padding-left: 0; }
 .tabs { display: flex; gap: 2px; margin: 10px 0 8px; border-bottom: 1px solid var(--orca-border); }
 .tab { font: inherit; font-weight: 600; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
+@media (max-width: 380px) { .tab { font-size: 12px; padding: 6px 4px; white-space: nowrap; } }
 .tab[aria-selected="true"] { color: var(--orca-foreground); border-bottom-color: var(--orca-primary); }
 .filters { display: flex; gap: 6px; font-size: 12px; }
 .filters select { font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius, 6px); padding: 2px 4px; flex: 1 1 0; min-width: 0; height: 26px; }
@@ -1051,4 +1064,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
-${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}`
+${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}`

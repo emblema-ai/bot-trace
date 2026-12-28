@@ -4,8 +4,9 @@
 // reads. Open item hands Orca's own orca://bot/<id>?botItem=<n> link to macOS `open` (`macOpener`).
 // The two commands that send something are in src/send.ts, for Analyze it.
 import { execFile } from 'node:child_process'
-import { accessSync, constants } from 'node:fs'
-import { BOT_ID, ENDED, THIS_ORCA, statusOf, type HostData, type WorkLists } from './model'
+import { accessSync, constants, statfsSync } from 'node:fs'
+import { BOT_ID, ENDED, THIS_ORCA, statusOf, type Disk, type HostData, type Usage, type WorkLists } from './model'
+import { RULE, readingsOf } from './room'
 
 /** Runs the CLI with these arguments and resolves with what it printed. */
 export type Runner = (args: readonly string[]) => Promise<string>
@@ -13,9 +14,10 @@ export type Runner = (args: readonly string[]) => Promise<string>
 /**
  * One Orca to read, under the name the panel shows: `environment` null is this Orca, otherwise
  * the id of a saved paired server, passed as `--environment`. `ids` are the ids Orca's workspace
- * list may name that server by (its environment id and runtime id).
+ * list may name that server by (its environment id and runtime id). `platform`: what it runs on, as Node
+ * names it.
  */
-export type HostSpec = { mac: string; environment: string | null; ids?: readonly string[] }
+export type HostSpec = { mac: string; environment: string | null; ids?: readonly string[]; platform?: string | null }
 
 /** The only commands Bot Trace runs. Each one reads; `--environment` picks the server. */
 export const READ_COMMANDS = {
@@ -36,7 +38,10 @@ export const READ_COMMANDS = {
   /** Followed by `--bot <name>`: one bot's open items, with the workers linked to each. */
   items: ['bot', 'item', 'list', '--json', '--limit', '100'],
   /** Followed by `--bot <name>`: the title, start and pull request of each worker of one bot. */
-  work: ['bot', 'work', 'list', '--json']
+  work: ['bot', 'work', 'list', '--json'],
+  /** The load and the memory of the computer. It also lists its processes for Orca, which takes it about
+   * 50 ms of one core: not a thing for every pass. */
+  usage: ['diagnostics', 'memory', '--json']
 } as const satisfies Record<string, readonly string[]>
 
 export type ReadCommand = keyof typeof READ_COMMANDS
@@ -198,6 +203,9 @@ export type HostCache = Map<
     sessions?: HostData['workers']
     bots?: HostData['bots']
     items?: HostData['items']
+    usage?: Usage
+    usageError?: string | null
+    firstSeen?: ReadonlyMap<string, number>
     /** When each part was last read without an error. */
     readAt?: Partial<Record<Part, number>>
     /** The parts whose last try failed. */
@@ -210,9 +218,10 @@ type Part = 'messages' | 'worktrees' | 'runs' | 'workers' | 'sessions' | 'bots' 
 const LIVE_PARTS: readonly Part[] = ['worktrees', 'workers', 'sessions']
 
 /** What one pass reads: the whole inbox or only its newest messages, the directory (runs, workers,
- * bots), the open items. Every pass reads the worktrees, for the chats that work right now. A part
- * never read yet is read anyway, and a directory that could not be read as soon as the Orca answers. */
-export type ReadPlan = { inbox: 'all' | 'newest'; directory: boolean; items: boolean }
+ * bots), of it only the workers with an open session (`sessions`), the open items, how busy the computer
+ * is (`usage`). Every pass reads the worktrees, for the chats that work right now. A part never read yet
+ * is read anyway, but for the usage, and a directory that could not be read as soon as the Orca answers. */
+export type ReadPlan = { inbox: 'all' | 'newest'; directory: boolean; sessions: boolean; items: boolean; usage: boolean }
 
 const Obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const timeOf = (m: Record<string, unknown>): number => Date.parse(String(m.created_at ?? '')) || 0
@@ -310,11 +319,51 @@ async function readSessions(run: Runner, where: readonly string[]) {
 }
 
 /** The worker list has only the newest 300: a worker that runs for days drops out of it, so the ones
- * with an open session are added. Of those in both, the row that says more is kept. */
-function withSessions(workers: HostData['workers'], sessions: HostData['workers']): HostData['workers'] {
+ * with an open session are added. Of those in both, the row that says more is kept. `isNew`: it began
+ * after the list was read, so it goes before the others, as the list has the newest first. */
+function withSessions(workers: HostData['workers'], sessions: HostData['workers'], isNew: (dispatch: string) => boolean): HostData['workers'] {
   const listed = new Set(workers.map((w) => w.dispatchId))
   const open = new Map(sessions.map((s) => [s.dispatchId, s]))
-  return [...workers.map((w) => open.get(w.dispatchId) ?? w), ...[...open.values()].filter((s) => !listed.has(s.dispatchId) && s.liveness === 'live' && !ENDED.test(String(s.state)))]
+  const others = [...open.values()].filter((s) => !listed.has(s.dispatchId) && s.liveness === 'live' && !ENDED.test(String(s.state)))
+  const later = others.filter((s) => isNew(String(s.dispatchId)))
+  return [...later, ...workers.map((w) => open.get(w.dispatchId) ?? w), ...others.filter((s) => !later.includes(s))]
+}
+
+/**
+ * What two reads of the open sessions say together, the first one at `before`: `ended`, the workers that
+ * have none any more, and when each of the others was seen first. That is not known of those that were
+ * there from the first read, or when the reads are too far apart to say that a worker is new.
+ */
+function compareSessions(held: HostData['workers'] | undefined, before: number, firstSeen: ReadonlyMap<string, number> | undefined, fresh: HostData['workers'], now: number) {
+  const ids = (rows: HostData['workers']) => new Set(rows.map((s) => String(s.dispatchId)))
+  const [was, is] = [ids(held ?? []), ids(fresh)]
+  const tells = held !== undefined && now - before <= RULE.newFor
+  const seen = new Map<string, number>()
+  for (const id of is) {
+    const at = firstSeen?.get(id) ?? (tells && !was.has(id) ? now : null)
+    if (at !== null) seen.set(id, at)
+  }
+  return { ended: new Set([...was].filter((id) => !is.has(id))), firstSeen: seen }
+}
+
+/** How busy the computer is, from `diagnostics memory`, after what is held of it. Few digits, as hours of
+ * it are stored. Windows has no load: Node says 0 there, which would look free. */
+export function measured(result: Record<string, unknown>, held: Usage | null, at: number, platform: string | null = null): Usage {
+  const host = Obj(result.host) ? result.host : {}
+  const [load, cores, available, total] = [host.loadAverage1m, host.cpuCoreCount, host.availableMemory, host.totalMemory].map((v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null))
+  if (load === null || !cores || available === null || !total) throw new Error('diagnostics memory: no load or memory in the answer')
+  const reading = { at, load: platform === 'win32' ? null : Math.round(load * 100) / 100, free: Math.round((available / total) * 1000) / 1000, workers: null }
+  return { cores, total, readings: [...readingsOf(held, RULE.keepFor, at), reading] }
+}
+
+/** The disk that has this path, as `df` counts it. Null where it cannot be read. */
+export function diskAt(path: string): Disk | null {
+  try {
+    const { bsize, blocks, bavail } = statfsSync(path)
+    return blocks > 0 ? { free: bavail * bsize, total: blocks * bsize } : null
+  } catch {
+    return null
+  }
 }
 
 /**
@@ -398,10 +447,19 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   const directory: Promise<boolean> =
     plan.directory || !held.runs || !held.workers || !held.sessions || !held.bots ? Promise.resolve(true) : missed ? worktreesRead.then(() => !failed.has('worktrees')) : Promise.resolve(false)
   /** A part of the directory, read when it is due. */
-  const inDirectory = async <K extends 'runs' | 'workers' | 'sessions' | 'bots'>(part: K, label: string, work: () => Promise<HostData['workers']>) => ((await directory) ? attempt(part, label, work) : (held[part] ?? []))
+  const inDirectory = async <K extends 'runs' | 'workers' | 'sessions' | 'bots'>(part: K, label: string, work: () => Promise<HostData['workers']>) => ((part === 'sessions' && plan.sessions) || (await directory) ? attempt(part, label, work) : (held[part] ?? []))
+  /** An error here is none of the read: everything else is as good without it. */
+  const measure = async () => {
+    try {
+      next.usage = measured(await read(run, 'usage', where), held.usage ?? null, now, host.platform)
+      next.usageError = null
+    } catch (error) {
+      next.usageError = error instanceof Error ? error.message : 'diagnostics memory failed'
+    }
+  }
   const botsRead = inDirectory('bots', 'bot list', async () => list(await read(run, 'bots', where), 'bots'))
   const itemErrors: string[] = []
-  const [messages, worktrees, runs, workers, sessions, bots, items] = await Promise.all([
+  const [messages, worktrees, runs, , sessions, bots, items] = await Promise.all([
     whole
       ? attempt('messages', 'inbox', async () => list(await read(run, 'inbox', where), 'messages'))
       : attempt('messages', 'inbox', async () => mergeMessages(held.messages ?? [], list(await read(run, 'newest', where), 'messages'))),
@@ -419,24 +477,32 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
           if (itemErrors.length === 0 && next.bots) readAt.items = now
           return itemErrors.length === 0 && rows.length > 0 ? fresh : (held.items ?? fresh)
         })
-      : held.items
+      : held.items,
+    plan.usage ? measure() : undefined
   ])
   errors.push(...itemErrors)
+  if (next.sessions && next.sessions !== held.sessions) {
+    const { ended, firstSeen } = compareSessions(held.sessions, held.readAt?.sessions ?? 0, held.firstSeen, next.sessions, now)
+    next.firstSeen = firstSeen
+    // The longer list is read less often, and may still call them open.
+    if (next.workers === held.workers) next.workers = held.workers?.map((w) => (ended.has(String(w.dispatchId)) ? { ...w, liveness: 'exited' } : w))
+  }
+  const isNew = (dispatch: string) => (next.firstSeen?.get(dispatch) ?? 0) > (readAt.workers ?? 0)
   cache.set(host.mac, next)
   const oldest = (...parts: Part[]) => {
     const times = parts.map((p) => readAt[p] ?? null)
     return times.includes(null) ? null : Math.min(...(times as number[]))
   }
-  const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'sessions', 'bots'), chats: oldest('worktrees') }
+  const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'sessions', 'bots'), sessions: oldest('sessions'), chats: oldest('worktrees') }
   const unreached = LIVE_PARTS.some((part) => failed.has(part))
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(workers, sessions), worktrees, bots, items, errors }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, firstSeen: next.firstSeen }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Which Orcas to read
 
 /** A saved paired Orca server, as `orca environment list` prints it. */
-export type Server = { id: string; name: string; runtimeId: string | null }
+export type Server = { id: string; name: string; runtimeId: string | null; platform?: string | null }
 
 /** An id Bot Trace passes after `--environment`: it starts with a letter or digit, so the CLI
  * never reads it as a flag. */
@@ -450,21 +516,36 @@ export async function listServers(run: Runner): Promise<Server[]> {
     if (!ENVIRONMENT_ID.test(id) || servers.some((s) => s.id === id)) continue
     const name = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : id
     const runtimeId = typeof row.runtimeId === 'string' && row.runtimeId ? row.runtimeId : null
-    servers.push({ id, name, runtimeId })
+    servers.push({ id, name, runtimeId, platform: textAt(row, 'hostPlatform') })
   }
   return servers
 }
 
-/** The plugin's settings that pick what to read (`contributes.settings` in orca-plugin.json). */
-export type ServerSettings = { readThisOrca: boolean; readServers: boolean; skipServers: string[] }
+/** The plugin's settings (`contributes.settings` in orca-plugin.json): what to read, and how many workers a
+ * server takes, by its name or id in small letters. */
+export type ServerSettings = { readThisOrca: boolean; readServers: boolean; skipServers: string[]; places: ReadonlyMap<string, number> }
 
-export const DEFAULT_SERVER_SETTINGS: ServerSettings = { readThisOrca: true, readServers: true, skipServers: [] }
+export const DEFAULT_SERVER_SETTINGS: ServerSettings = { readThisOrca: true, readServers: true, skipServers: [], places: new Map() }
 
 /** The settings as Orca hands them over; anything missing or of another type reads as its default. */
 export function serverSettings(raw: unknown): ServerSettings {
   const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {}
-  const skip = typeof r.skipServers === 'string' ? r.skipServers.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) : []
-  return { readThisOrca: r.readThisOrca !== false, readServers: r.readServers !== false, skipServers: skip }
+  const lines = (value: unknown) => (typeof value === 'string' ? value.split(/[\n,]/).map((s) => s.trim()).filter(Boolean) : [])
+  // "Build server: 6". A line of another kind counts for nothing: the tab says which numbers nobody set.
+  const places = lines(r.workerPlaces).flatMap((line) => {
+    const [, name, n] = /^(.+?)\s*[:=]\s*(\d{1,3})$/.exec(line) ?? []
+    return name ? [[name.toLowerCase(), Number(n)] as const] : []
+  })
+  return { readThisOrca: r.readThisOrca !== false, readServers: r.readServers !== false, skipServers: lines(r.skipServers), places: new Map(places) }
+}
+
+/** The number of places set for a server that goes by any of these names; null when none is set. */
+export function placesSet(places: ServerSettings['places'], names: readonly (string | null)[]): number | null {
+  for (const name of names) {
+    const n = name === null ? undefined : places.get(name.toLowerCase())
+    if (n !== undefined) return n
+  }
+  return null
 }
 
 /**
@@ -472,14 +553,14 @@ export function serverSettings(raw: unknown): ServerSettings {
  * id, in any case). Each goes by its own name; a name two servers share gets the start of its id.
  */
 export function hostsToRead(servers: readonly Server[], settings: ServerSettings): HostSpec[] {
-  const hosts: HostSpec[] = settings.readThisOrca ? [{ mac: THIS_ORCA, environment: null }] : []
+  const hosts: HostSpec[] = settings.readThisOrca ? [{ mac: THIS_ORCA, environment: null, platform: process.platform }] : []
   if (!settings.readServers) return hosts
   const skip = new Set(settings.skipServers.map((s) => s.toLowerCase()))
   const kept = servers.filter((s) => !skip.has(s.name.toLowerCase()) && !skip.has(s.id.toLowerCase()))
   for (const s of kept) {
     const shared = s.name === THIS_ORCA || kept.filter((o) => o.name === s.name).length > 1
     const ids = s.runtimeId ? [s.id, s.runtimeId] : [s.id]
-    hosts.push({ mac: shared ? `${s.name} (${s.id.slice(0, 8)})` : s.name, environment: s.id, ids })
+    hosts.push({ mac: shared ? `${s.name} (${s.id.slice(0, 8)})` : s.name, environment: s.id, ids, platform: s.platform })
   }
   return hosts
 }
