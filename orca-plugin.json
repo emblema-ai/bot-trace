@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "bot-trace",
   "name": "Bot Trace",
-  "version": "0.16.0",
-  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you, which have workers running and which device is free. An orange ring marks a bot that sits idle until you answer: start there. Click live for a list of every worker and chat that runs now, with the item it works for. Six layouts show the same bots, from a circle around you to a timeline, and Open chat brings you to a bot's chat. A bot can read the same picture as text, with one command. The Metrics tab counts how long your answers take, who gets asked and what stands still. Analyze it sends those numbers to a new chat with your own agent, or to a bot you pick, which sees them as a message from you. Bot names and item titles go along, message text does not, and it uses your agent's tokens. You see the text first, and nothing is sent until you press the button. Everything else only reads and uses no language model.",
+  "version": "0.17.0",
+  "description": "All your Orca bots on one graph: who works with whom, how they are spread over your devices, which ones need you, which have workers running and which device has room for one more. An orange ring marks a bot that sits idle until you answer: start there. Click live for a list of every worker and chat that runs now, with the item it works for. Six layouts show the same bots, from a circle around you to a timeline, and Open chat brings you to a bot's chat. The Devices tab names the computer for the next worker and says how many more fit on each one, estimated from what it measures there. A bot can read the same picture as text, with one command, also before it starts a worker. The Metrics tab counts how long your answers take, who gets asked and what stands still. Analyze it sends those numbers to a new chat with your own agent, or to a bot you pick, which sees them as a message from you. Bot names and item titles go along, message text does not, and it uses your agent's tokens. You see the text first, and nothing is sent until you press the button. Everything else only reads and uses no language model.",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
@@ -12,8 +12,13 @@
   "screenshots": [
     {
       "path": "media/live.png",
-      "alt": "The graph with the badge live pressed. Beside it the list: seven rows by bot, each with its state and since when, then items in progress without a worker.",
-      "caption": "Click live to see what runs now: each worker with its item, since when and where. Click a bot to see what it asks."
+      "alt": "The graph with the badge live pressed. Beside it the list: six workers, the one open for the longest first, a bot chat, items without a worker.",
+      "caption": "Click live to see what runs now: the worker open for the longest is on top. Click a bot to see what it asks."
+    },
+    {
+      "path": "media/devices.png",
+      "alt": "The Devices tab twice, with made-up computers: a green card starts the next worker on Spare Box, where 8 more fit; a red one shows that Build Box is full.",
+      "caption": "Devices: where the next worker goes and how many more fit on each computer, learned from its own load and memory."
     },
     {
       "path": "media/layouts.png",
@@ -34,11 +39,6 @@
       "path": "media/metrics.png",
       "alt": "The Metrics tab: 4 items wait for you, and the button Analyze it. Below, bars for the bots asked most, the busiest pairs, and what stands still.",
       "caption": "Metrics: how long your answers take, which bots get asked most, and what stands still."
-    },
-    {
-      "path": "media/analyze.png",
-      "alt": "Analyze it. Left, the menu: a new chat, then the bots by server. Right, the preview for Docs Bot: the prompt, what goes along, and Send to Docs Bot.",
-      "caption": "Analyze it: pick a new chat or a bot, read and edit the prompt, then press send. Nothing is sent before that."
     }
   ],
   "engines": {
