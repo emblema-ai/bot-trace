@@ -59,7 +59,7 @@ import { NOW_TEXT, ownFolder, writeNow } from './now-file'
 import { packer } from './pieces'
 import { busyBetween, coresNow, startedAt, type Cores, type Counted } from './processors'
 import { RULE, workersOn } from './room'
-import { hoursOf } from './learn'
+import { hoursOf, markSettling } from './learn'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { newestPart, statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, readWorkTime, writeSnapshot, writeWorkTime, type StoredDays } from './store'
@@ -475,12 +475,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     // Each new reading also keeps how many workers ran there then, for what one of them takes: it is the
     // cache's own object.
-    for (const { mac, local, usage, unreached } of data) {
+    for (const { mac, local, usage, unreached, restartedAt: since } of data) {
       const last = usage?.readings.at(-1)
       if (!usage || last?.at !== at) continue
       if (local && plan.usage) readCores(last)
       if (unreached) continue
       last.workers = workersOn(model, mac).length
+      markSettling(usage, since ?? null, RULE.tooOld)
       usage.hours = hoursOf(usage, RULE.keepFor, at)
     }
     if (plan.sessions) await countTime(data, model, at)

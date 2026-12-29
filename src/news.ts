@@ -15,7 +15,8 @@ export const NEWS: readonly Entry[] = [
     lines: [
       'In the Devices tab, the room for the next worker goes by the last 5 minutes instead of 15. A device that has become free shows it sooner, and so does one that has become busy.',
       'Why a device is busy or full stands beside its number: the processors, the memory, your setting, or that it was restarted a moment ago.',
-      'A disk that is nearly full now stands apart from that, as it is never the reason. It shows later than before: with less than 5% or 20 GB free, or 10% of a small disk. The details always say how much is free.'
+      'A disk that is nearly full now stands apart from that, as it is never the reason. It shows later than before: with less than 5% or 20 GB free, or 10% of a small disk. The details always say how much is free.',
+      'What one worker takes is no longer learned from the first half hour after a restart, nor from one odd hour. On the computer that Bot Trace runs on it is now learned from how busy the processors really are, so there it starts anew: for the first hours with workers it says "still learning". What was learned on your other devices stays.'
     ]
   },
   {

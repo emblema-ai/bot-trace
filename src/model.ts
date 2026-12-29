@@ -66,11 +66,13 @@ export type HostData = {
 /** How busy a computer was at one time: its load, which is the mean of a minute (null where it cannot be
  * measured), the part of its memory that was available, and its workers with an open session (null: not known).
  * `busy`: the part of the time since the reading before in which its processors worked, only where that is known, so
- * on the computer that Bot Trace runs on. Up to 0.17.1 no reading had it. */
-export type Reading = { at: number; load: number | null; free: number; workers: number | null; busy?: number }
-/** What the readings of one hour with the same number of workers come to: how many they are, their mean load
- * and the mean memory in use, in GB. It is kept longer than they are. */
-export type Hour = { at: number; workers: number; readings: number; load: number | null; used: number }
+ * on the computer that Bot Trace runs on. Up to 0.17.1 no reading had it.
+ * `settling`: the computer had just been started, so this says nothing of its workers (learn.ts). */
+export type Reading = { at: number; load: number | null; free: number; workers: number | null; busy?: number; settling?: true }
+/** What the readings of one hour with the same number of workers come to: how many they are, their mean load, the
+ * mean memory in use, in GB, and how busy the processors were (null: not known). It is kept longer than they are.
+ * Up to 0.19.0 no hour had `busy`, and those after a start of the computer are among them. */
+export type Hour = { at: number; workers: number; readings: number; load: number | null; used: number; busy?: number | null }
 /** A computer with its processor cores and its memory in bytes, and what was measured on it, the oldest
  * first. The newest reading stays however old it is. */
 export type Usage = { cores: number; total: number; readings: Reading[]; hours: Hour[] }

@@ -257,8 +257,12 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
 
 1. **What one worker takes there**, as "about 1.8 cores and 3 GB". Nothing says this directly: a load is of
    everything that runs. So Bot Trace compares times with few and with many open workers. What the load and
-   the memory rise by is the workers'; the rest is everything else. It takes medians, so no single peak
-   moves it, and for this it keeps a summary of each hour for 7 days, in which older hours count less.
+   the memory rise by is the workers'; the rest is everything else. It takes medians of three hours or more, so no
+   single peak and no odd hour moves it, and for this it keeps a summary of each hour for 7 days, in which older
+   hours count less. On the device it runs on, it learns the cores from [how busy the processors
+   were](#load-and-processors) and not from the load. **A restart teaches it nothing:** the first 30 minutes after
+   one are left out. Of another device it does not know the restart, so there it leaves out loads of over 2 times
+   the cores in the first 30 minutes after a gap in its readings.
 2. **What is free now**: the cores and the memory, less the average use of the last 5 minutes, less what
    the workers take that have only just started or were just opened again, as this average does not have them
    yet. Once it has them, nothing more is taken off, so no worker counts twice.
@@ -269,9 +273,9 @@ How sure the first number is stands beside it, in the details:
 
 | It says | What it means |
 | --- | --- |
-| **about** 1.8 cores, learned from 3 days | Times with few and with many workers could be compared: one number at least 1.5 times the other, each for an hour or more. |
+| **about** 1.8 cores, learned from 3 days | Times with few and with many workers could be compared: one number at least 1.5 times the other, each for an hour or more, and not mostly in one single hour. |
 | **at most** 1.8 cores, learned from 3 days | There was nothing to compare, for example as the number of workers never changed. This is everything in use divided by the workers, so on a device with much other work it is too high, and the room too small. |
-| 2 cores and 8 GB, **still learning** | Workers were open there for less than 2 hours in all so far. On a small device it is less: at most half of the cores and a quarter of the memory. |
+| 2 cores and 8 GB, **still learning** | Workers were open there for less than 2 hours in all so far, or mostly in one single hour. On a small device it is less: at most half of the cores and a quarter of the memory. |
 
 What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one worker.
 

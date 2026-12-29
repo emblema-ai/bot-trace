@@ -117,7 +117,8 @@ export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fas
 /** Where the size of one worker comes from. */
 export const LEARN_WORDS =
   `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: "about" compares times with few and with many workers; ` +
-  `"at most" is everything in use divided by the workers, as there was nothing to compare; the start value is ${start.cores} cores and ${start.memory / GB} GB, or less on a small device, until workers were open for ${hours(LEARN.leastTime)}. ` +
+  `"at most" is everything in use divided by the workers, as there was nothing to compare; the start value is ${start.cores} cores and ${start.memory / GB} GB, or less on a small device, until workers were open for ${hours(LEARN.leastTime)} and no single hour decides. ` +
+  `The cores are learned from how busy the processors really were on the device that Bot Trace runs on, and from the load on the others. The first ${minutes(LEARN.settling)} after a restart teach nothing. ` +
   `It stays between ${limits.cores[0]} and ${limits.cores[1]} cores and between ${limits.memory[0] / GB} and ${limits.memory[1] / GB} GB.`
 /** Said wherever a bot reads the numbers. */
 export const ROOM_NOTE = 'Measured and estimated by Bot Trace, which knows no rules about what may run where.'

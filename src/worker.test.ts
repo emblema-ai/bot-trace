@@ -914,6 +914,25 @@ test('that this computer was restarted is known of no other, and the clock besid
   assert.equal((await at(4)).hosts[0].restartedAt, null)
 })
 
+test('what is read in the half hour after a restart of this computer is in no summary of an hour, and that is stored', async () => {
+  const host = mockHost()
+  const w = await start([], undefined, host, { restartedAt: () => NOW - 24 * 60_000 })
+  await readList(w)
+  await w.request('panel.seen', { visible: false })
+  for (let minute = 1; minute <= 11; minute++) {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  const { hosts } = (await readList(w)).snapshot!
+  const said = hosts.map(({ usage }) => [usage!.readings.map((r) => r.settling === true), usage!.hours.reduce((sum, h) => sum + h.readings, 0)])
+  // The readings of minutes 0, 1, 3, 5, 7, 9 and 11: it was started 24 minutes before the first.
+  assert.deepEqual(said, [[[true, true, true, true, false, false, false], 3], [Array(7).fill(false), 7]])
+  const stored = JSON.parse(JSON.stringify(host.data().storage))
+  await w.deactivate()
+  const again = (await readList(await start([], undefined, mockHost({ storage: stored }), { restartedAt: () => null }))).snapshot!
+  assert.deepEqual(again.hosts[0].usage!.readings.slice(0, 5).map((r) => r.settling === true), [true, true, true, true, false])
+})
+
 test('a server that stops answering is logged once, and once when it answers again; until then it is not reachable, and nothing old is said of it', async () => {
   const { root, host, folder } = orcaData('emblema-ai.bot-trace')
   const line = () => roomIn(readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8'), BOX)
@@ -1001,7 +1020,7 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   const before = await usageOf(w)
   assert.equal(before.readings.length, 11)
   assert.deepEqual(before.readings.at(-1), { at: NOW + 19 * 60_000, load: 4, free: 0.5, workers: 2 })
-  const hour = { at: NOW, workers: 2, readings: 11, load: 4, used: 32 }
+  const hour = { at: NOW, workers: 2, readings: 11, load: 4, used: 32, busy: null }
   assert.deepEqual(before.hours, [hour])
   await w.deactivate()
 
