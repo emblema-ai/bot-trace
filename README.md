@@ -237,12 +237,12 @@ your [setting](#settings) for the most workers, or that it was restarted in the 
 processors busy by itself. Bot Trace knows of a restart only on the device it runs on. The same words are in the
 text for a bot. Point at the number, or at a small line, to see what ends the room where there is some.
 
-**What is wrong shows without a click** too: the disk is nearly full, or the device is not reachable, with the
-time of its last answer.
+**What is wrong shows without a click** too: that a device is not reachable, with the time of its last answer, and,
+apart from the state, that its disk is nearly full. The disk is never the reason for the state.
 
 **The details** under the card have the rest: the load over the time it was measured, up to 5 hours, with what it
 usually is and what is high; the load of the last 5 minutes, and [how busy the processors
-were](#load-and-processors) on the device Bot Trace runs on; the memory; what one worker takes; how many more fit
+were](#load-and-processors) and the disk on the device Bot Trace runs on; the memory; what one worker takes; how many more fit
 if slower is fine; how many workers started or were opened again in the last 15 minutes; and which bots work
 there. A worker is opened again when its session had ended and it got a follow-up: it takes room like a new one,
 though the list of live workers says since when it is open with all its follow-ups. Click a bot to see it on the
@@ -307,8 +307,9 @@ What to keep in mind:
   keeps the readings, and what was learned.
 - **Windows** does not say what its load is, so a server on Windows is "not known". Its card still says how
   many more its memory has room for.
-- **The disk** shows only for the computer that runs Bot Trace, and only when less than 10% of it is
-  free: Orca has no command that tells it of another server. It decides nothing.
+- **The disk** shows only for the computer that runs Bot Trace, as Orca has no command that tells it of another
+  server. How much is free stands in the details. It counts as nearly full with less than 5% or less than 20 GB
+  free, and a disk under 200 GB with less than 10%. It decides nothing.
 
 ### Open chat
 

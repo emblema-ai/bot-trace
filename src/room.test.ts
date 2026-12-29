@@ -208,6 +208,20 @@ test('a device that was restarted in the last half hour says so where its proces
   assert.equal(ago(10, 4), 'room: room for 2 more')
 })
 
+test('a disk is short of space under 5% or 20 GB, a small one under a tenth, and that decides nothing', () => {
+  const at = (free: number, total: number) => room({ usage: usage(steady(4, 20)), disk: { free: free * 1e9, total: total * 1e9 } })
+  for (const [total, limit] of [[64, 6.4], [128, 12.8], [200, 20], [256, 20], [400, 20], [500, 25], [995, 49.75], [4000, 200]]) {
+    assert.deepEqual([at(limit - 0.1, total).disk?.low, at(limit + 0.1, total).disk?.low], [true, false], `${total} GB`)
+  }
+  assert.equal(at(99, 995).disk?.low, false)
+  // Without any space left the word, the reason and the room are the same.
+  const { disk: _, ...none } = at(0, 995)
+  const { disk: __, ...plenty } = at(900, 995)
+  assert.deepEqual(none, plenty)
+  assert.ok(roomLine(at(0, 995), NOW).includes('disk nearly full: 0 of 995 GB free') && !roomLine(at(99, 995), NOW).includes('disk'))
+  assert.equal(room({ usage: usage(steady(4, 20)) }).disk, null)
+})
+
 test('the limit of the settings holds whatever the estimate says, and never makes more room', () => {
   assert.deepEqual(more(room({ ...at(4, 0.5, 2, LIGHT), mostWorkers: 5 }, 2)), [3, 3, 'setting', 'setting'])
   assert.deepEqual(more(room({ ...at(4, 0.5, 2, LIGHT), mostWorkers: 50 }, 2)), [6, 11, 'processors', 'memory'])
@@ -270,7 +284,7 @@ test('the block in now.txt: the word, both numbers, what one worker takes and ho
   for (const part of ['1x the cores', 'until 2x', '15% of the memory', '"about"', '"at most"', 'more than 6 minutes']) assert.ok(numbers.includes(part), part)
   assert.deepEqual(rows, [
     '- Spare Box: room for 3 more, up to 8 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 3 days with 0 to 3 workers); load 0.4x its 10 cores, memory 45 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00',
-    '- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 3 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 38 of 64 GB free, 2 open workers, 1 started or opened again in the last 15 minutes, disk only 4% free (41 of 994 GB), measured 16:00',
+    '- Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 3 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 38 of 64 GB free, 2 open workers, 1 started or opened again in the last 15 minutes, disk nearly full: 41 of 994 GB free, measured 16:00',
     '- Build Box: full: the setting, at most 4 workers; room for no more; one worker takes at most 2.1 cores and 6.5 GB (learned from 30 hours with 4 workers); load 0.4x its 10 cores, memory 32 of 64 GB free, 4 open workers of at most 4, 0 started or opened again in the last 15 minutes, measured 16:00',
     `- Old Box: not known: not measured yet ("unknown command 'memory'"); 0 open workers, 0 started or opened again in the last 15 minutes`,
     '- Attic Box: not known: not reachable; last reached 15:11'

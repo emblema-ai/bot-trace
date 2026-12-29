@@ -20,7 +20,7 @@ const LONG_NAME = 20
 type Note = { card: string; line: string; bad: boolean }
 /** A device with all that is said about it. `reason`: why nothing is known, or why it is busy or full, which stands
  * beside that. `wait`: how long until its first number, if it is still measured. */
-type Shown = { room: Room; reason: Note | null; notes: Note[]; wait: number | null }
+type Shown = { room: Room; reason: Note | null; wait: number | null }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const same = (line: string, bad = true): Note => ({ card: capital(line), line, bad })
@@ -41,8 +41,7 @@ function shownOf(room: Room, snap: Snapshot, now: number): Shown {
   return {
     room,
     wait,
-    reason: room.word === 'busy' || room.word === 'full' ? { card: room.why, line: room.why, bad: false } : unknownNote(room, host, wait, now),
-    notes: room.disk ? [{ card: `Disk nearly full, ${diskWords(room.disk)}`, line: 'disk nearly full', bad: true }] : []
+    reason: room.word === 'busy' || room.word === 'full' ? { card: room.why, line: room.why, bad: false } : unknownNote(room, host, wait, now)
   }
 }
 
@@ -153,13 +152,14 @@ function workerChips(rows: readonly { bot: string | null; n: number }[], mac: st
 
 /** What the card leaves out, or nothing where there is no more to say. */
 function detailsOf(room: Room, snap: Snapshot, now: number): string {
-  const { mac, word, more, oneWorker, load, memory, processors, openWorkers, startedLately, error } = room
+  const { mac, word, more, oneWorker, load, memory, processors, openWorkers, startedLately, disk, error } = room
   const fact = (name: string, value: string, note = '') => `<div><dt>${esc(name)}</dt><dd><b>${esc(value)}</b>${note ? ` <span>${esc(note)}</span>` : ''}</dd></div>`
   const learned = oneWorker && learnedWords(oneWorker)
   const facts = [
     load ? fact(`Load, last ${RULE.averageOver / 60_000} minutes`, `${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`) : '',
     processors && memory ? fact(`Processors, last ${RULE.averageOver / 60_000} minutes`, processorsWords(processors)) : '',
     memory ? fact('Memory', memoryWords(memory)) : '',
+    disk ? fact('Disk', diskWords(disk)) : '',
     oneWorker ? fact('One worker takes', takesWords(oneWorker), learned?.startsWith('start') ? 'still learning' : (learned ?? '')) : '',
     word === 'room' && more && more.slower > more.fast ? fact('If slower is fine', `up to ${more.slower} more`) : ''
   ].join('')
@@ -175,8 +175,8 @@ function detailsOf(room: Room, snap: Snapshot, now: number): string {
 }
 
 function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapshot, now: number, open: boolean): string {
-  const { room, reason, notes, wait } = spot
-  const { mac, openWorkers, mostWorkers, load } = room
+  const { room, reason, wait } = spot
+  const { mac, openWorkers, mostWorkers, load, disk } = room
   const n = numberOf(room)
   const lead = leadWords(spot, next, all)
   const workers = openWorkers === null ? '' : mostWorkers !== null ? `${openWorkers} of at most ${plural(mostWorkers, 'worker')} there now` : `${plural(openWorkers, 'worker').replace(/^0/, 'No')} there now`
@@ -184,15 +184,17 @@ function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapsho
   const details = detailsOf(room, snap, now)
   // The line above the name has the first half of this sentence already.
   const said = (note: Note) => (wait !== null && spot === next ? capital(note.card.replace('Still measuring, ', '')) : note.card)
-  // The state and why it is so come first, then what works there, then all the rest.
+  // The state and why it is so come first, then what works there, then all the rest. The disk is never why, so it
+  // stands outside the card, and quieter.
   return (
     `<section class="spot ${tone(room)}" aria-labelledby="spot-name"><div class="spot-top"><p class="spot-lead">${esc(lead)}</p>` +
     `<h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number${reason ? ' spot-why' : ''} spot-say">${esc(mac)}</h2>` +
     `<div class="spot-state"${attr('title', wordWords(room))}><div class="spot-number" id="spot-number"><b${n.big === '?' ? ' aria-hidden="true"' : ''}>${n.big}</b> <span>${n.card}</span></div>` +
-    `${reason ? `<p class="spot-why" id="spot-why">${noteMark(reason)}<span>${esc(said(reason))}</span></p>` : ''}</div>` +
-    `<div id="spot-say">${workers ? `<p>${esc(workers)}</p>` : ''}${notes.map((note) => `<p class="spot-note">${noteMark(note)}<span>${esc(note.card)}</span></p>`).join('')}</div></div>` +
+    `${reason ? `<p class="spot-why" id="spot-why">${noteMark(reason)}<span>${esc(said(reason)).replaceAll('; ', ';<br>')}</span></p>` : ''}</div>` +
+    `<div id="spot-say">${workers ? `<p>${esc(workers)}</p>` : ''}</div></div>` +
     (details ? `<button class="spot-more" data-action="device-details" aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
     `${area}</section>` +
+    (disk?.low ? `<p class="disk-note" title="The disk has no part in the number above">${icon('warn')}<span>${esc(`Disk nearly full: ${diskWords(disk)}`)}</span></p>` : '') +
     (details && open ? `<section class="spot-details" id="spot-details"${attr('aria-label', `Details of ${mac}`)}>${details}</section>` : '')
   )
 }
@@ -201,12 +203,12 @@ function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapsho
 // The other devices, and the two links at the end
 
 /** `next`: this one should take the next worker, while the card shows another. */
-function smallLine({ room, reason, notes }: Shown, next: boolean): string {
+function smallLine({ room, reason }: Shown, next: boolean): string {
   const n = numberOf(room)
   const value = n.line ? `<b>${n.big}</b> ${n.line}` : `<b>${n.card}</b>`
   return (
     `<li><button class="mini ${tone(room)}"${attr('data-device', room.mac)}${attr('title', wordWords(room))}><i class="dot"></i><span class="mini-who"><span class="mini-name">${esc(room.mac)}</span> ` +
-    `${next ? '<span class="mini-next">next worker</span> ' : ''}${[...(reason ? [reason] : []), ...notes].map((note) => `<span class="mini-note">${noteMark(note)}${esc(note.line)}</span> `).join('')}</span><span class="mini-value">${value}</span></button></li>`
+    `${next ? '<span class="mini-next">next worker</span> ' : ''}${reason ? `<span class="mini-note">${noteMark(reason)}${esc(reason.line)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${value}</span></button></li>`
   )
 }
 
@@ -218,7 +220,7 @@ function restWords(hidden: readonly Shown[]): string {
     ['full', (s) => s.room.word === 'full'],
     ['not known', (s) => s.room.word === 'not known' && s.room.openWorkers !== null],
     ['not reachable', (s) => s.room.word === 'not known' && s.room.openWorkers === null],
-    ['with a nearly full disk', (s) => s.room.disk !== null]
+    ['with a nearly full disk', (s) => s.room.disk?.low === true]
   ]
   return `${hidden.length} more: ${kinds.flatMap(([word, is]) => (hidden.some(is) ? [`${hidden.filter(is).length} ${word}`] : [])).join(', ')}`
 }
@@ -284,15 +286,13 @@ export const DEVICES_CSS = `
 .spot h2.long { font-size: 22px; line-height: 1.2; letter-spacing: -.01em; }
 .spot h2:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 3px; border-radius: 4px; }
 #spot-say { grid-column: 1; margin-top: 6px; font-size: 14px; line-height: 1.4; }
-.spot-note, .spot-why { display: flex; gap: 6px; }
-.spot-note { font-weight: 600; }
-.spot-note .icon { margin-top: 3px; color: var(--ink); }
 .spot-state { grid-column: 2; grid-row: 1 / span 3; max-width: 230px; padding-top: 4px; text-align: right; }
 .spot-number b { display: block; font-size: 60px; line-height: .95; font-weight: 740; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink); }
 .spot-number span { display: block; margin-top: 5px; font-size: 13px; color: var(--soft); }
 .t-busy .spot-number span, .t-full .spot-number span { font-weight: 600; color: var(--ink); }
-.spot .spot-why { justify-content: end; margin-top: 2px; font-size: 13px; line-height: 1.35; text-wrap: balance; }
+.spot .spot-why { display: flex; gap: 6px; justify-content: end; margin-top: 2px; font-size: 13px; line-height: 1.35; }
 .spot-why .icon { margin-top: 2px; color: var(--ink); }
+.disk-note { display: flex; align-items: center; gap: 6px; margin: 10px 16px 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .spot-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 12px 12px; padding: 4px 8px; font: inherit; font-size: 12px; border: 0; border-radius: 6px; background: none; color: var(--soft); cursor: pointer; }
 .spot-more:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--tone) 14%, transparent); }
 .spot-top:last-child { padding-bottom: 18px; }
@@ -332,8 +332,10 @@ export const DEVICES_CSS = `
 .mini-who { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; }
 .mini-name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .mini-next { font-size: 11px; font-weight: 600; padding: 0 7px; border-radius: 999px; color: var(--ink); background: color-mix(in srgb, var(--tone) 12%, var(--orca-background)); white-space: nowrap; }
-.mini-note { font-size: 12px; color: var(--quiet); }
-.mini-note .icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1.5px; color: var(--ink); }
+.mini-note, .mini-disk { font-size: 12px; color: var(--quiet); }
+.mini-note .icon, .mini-disk .icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1.5px; }
+.mini-note .icon { color: var(--ink); }
+.mini-disk { flex-basis: 100%; }
 .mini-value { color: var(--quiet); white-space: nowrap; }
 .mini-value b { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
 .minis + .quiet { margin-left: 6px; text-align: left; }

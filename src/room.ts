@@ -37,8 +37,9 @@ export const RULE = {
   /** A worker is said to have just started for this long. That alone takes nothing off: what the average lacks
    * of a worker, the readings that do not have it yet say. */
   newFor: 15 * MINUTE,
-  /** A disk with less than this part free is worth a word. It decides nothing. */
-  lowDisk: 0.1
+  /** A disk is short of space, and worth a word, with less free than this part or than so many bytes. On a small disk
+   * that many are much of it: there it is short with less than the other part. It decides nothing. */
+  lowDisk: { part: 0.05, bytes: 20e9, partOfSmall: 0.1 }
 }
 
 export type RoomWord = 'room' | 'busy' | 'full' | 'not known'
@@ -88,8 +89,8 @@ export type Room = {
   /** When it was last measured, and when anything of it was last read. */
   readAt: number | null
   reachedAt: number | null
-  /** Only where it is known and low. */
-  disk: Disk | null
+  /** Only where it is known. `low`: it is short of space. */
+  disk: (Disk & { low: boolean }) | null
   /** When it was started, only where that is known. */
   restartedAt: number | null
 }
@@ -164,7 +165,7 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     usual: usualOf(usage, now),
     readAt: last?.at ?? null,
     reachedAt: host ? Math.max(0, last?.at ?? 0, ...Object.values(host.readAt).map((t) => t ?? 0)) || null : null,
-    disk: host?.disk && host.disk.free < RULE.lowDisk * host.disk.total ? host.disk : null,
+    disk: host?.disk ? { ...host.disk, low: isLow(host.disk) } : null,
     restartedAt: host?.restartedAt ?? null
   }
   /** That it has as many as it may have is known without any measuring. */
@@ -229,6 +230,8 @@ export function firstNumberIn(room: Room, host: Snapshot['hosts'][number] | unde
   return Math.max(MINUTE, last.at + (RULE.leastReadings - recent.length) * every - now)
 }
 
+const isLow = ({ free, total }: Disk) => free < Math.max(RULE.lowDisk.part * total, Math.min(RULE.lowDisk.bytes, RULE.lowDisk.partOfSmall * total))
+
 /** As many whole workers; a hair below a whole number is one. */
 const whole = (n: number) => Math.max(0, Math.floor(n + 1e-9))
 const settingWords = (most: number) => `the setting, at most ${plural(most, 'worker')}`
@@ -287,8 +290,8 @@ export const memoryWords = (m: NonNullable<Room['memory']>): string => `${gb(m.a
 export const startedWords = (n: number): string => `${n} started or opened again in the last ${minutes(RULE.newFor)}`
 /** "42% busy" */
 export const processorsWords = ({ busy }: NonNullable<Room['processors']>): string => (busy === null ? 'not known' : `${percent(busy)} busy`)
-/** A disk is sold in thousands. */
-export const diskWords = (d: Disk): string => `only ${percent(d.free / d.total)} free (${Math.round(d.free / 1e9)} of ${Math.round(d.total / 1e9)} GB)`
+/** "99 of 995 GB free": a disk is sold in thousands. */
+export const diskWords = (d: Disk): string => `${Math.round(d.free / 1e9)} of ${Math.round(d.total / 1e9)} GB free`
 
 /** The word with its reason, and what ends the number: "full: memory, 10% free; room for no more". */
 export function wordWords({ word, why, more, memoryFor }: Pick<Room, 'word' | 'why' | 'more' | 'memoryFor'>, error = ''): string {
@@ -311,7 +314,7 @@ export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: nu
       memory ? `memory ${memoryWords(memory)}` : size && `${gb(size.memory)} GB of memory`,
       openWorkers === null ? null : `${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}`,
       startedLately === null ? null : startedWords(startedLately),
-      disk && `disk ${diskWords(disk)}`,
+      disk?.low && `disk nearly full: ${diskWords(disk)}`,
       away ? `last reached ${hhmm(r.reachedAt ?? 0, now)}` : readAt === null ? null : `measured ${hhmm(readAt, now)}`
     ]
       .filter(Boolean)

@@ -114,9 +114,7 @@ test('while nothing is known yet, the card says that it is still measuring and a
 })
 
 test('what is wrong is seen without a click, in the card and in the small line', () => {
-  const disk = { free: 41e9, total: 994e9 }
   const wrong: [Host, string, string][] = [
-    [free('Laptop', { disk }), 'Disk nearly full, only 4% free (41 of 994 GB)', 'disk nearly full'],
     [away('Laptop', 22), 'Not reachable, last answer 22m ago', 'not reachable, last answer 22m ago'],
     [readOrca('Laptop', { reached: false, usage: null, readAt: { mail: null, items: null, workers: null, sessions: null, chats: null } }), 'Not reachable, no answer yet', 'not reachable, no answer yet'],
     [readOrca('Laptop', { usage: usage(steady(2, 100), 0.8, NOW - 22 * MINUTE) }), 'Last measured 22m ago', 'last measured 22m ago'],
@@ -127,11 +125,29 @@ test('what is wrong is seen without a click, in the card and in the small line',
     has(card(picked), inCard)
     const [line] = lines(show(only([host, free('Spare Box', { usage: usage(steady(1, 100), 0.9) })])))
     has(line, inLine)
-    assert.match(between(picked, `class="spot-${host.disk ? 'note' : 'why'}"`, '</p>'), /class="icon warn"/)
+    assert.match(between(picked, 'class="spot-why"', '</p>'), /class="icon warn"/)
   }
   // Nothing wrong, nothing said: also not that it was measured just now.
   assert.ok(!show(only([free('Laptop'), busy('Spare Box')])).includes('class="icon warn"'))
   assert.ok(!/measured (now|\d)|just measured/.test(words(show(five()))))
+})
+
+test('a disk short of space stands apart from the state and its reason, and one with space only in the details', () => {
+  const snap = (gb: number, more: Partial<Host> = {}) => only([full('Laptop', { disk: { free: gb * 1e9, total: 995e9 }, ...more }), free('Spare Box')])
+  const low = show(snap(18), {}, { device: 'Laptop' })
+  // The card is the same with it and without it: the reason, and nothing of the disk.
+  assert.equal(card(low), 'You are looking at Laptop 0 full processors, load 2.4x its cores No workers there now Details')
+  assert.equal(card(low), card(show(snap(99), {}, { device: 'Laptop' })))
+  assert.equal(words(between(low, '<p class="disk-note"', '</p>')), 'Disk nearly full: 18 of 995 GB free')
+  assert.ok(low.indexOf('class="disk-note"') > low.indexOf('</section>'), 'outside the card')
+  has(lines(show(snap(18)))[0], 'load 2.4x its cores disk nearly full full')
+  // A tenth of a large disk is enough, so nothing warns. The size stands in the details in both cases.
+  for (const html of [show(snap(99), {}, { device: 'Laptop' }), show(snap(99))]) assert.ok(!/disk nearly full/i.test(html) && !html.includes('class="icon warn"'))
+  has(words(details(show(snap(99), {}, { device: 'Laptop' }))), 'Disk 99 of 995 GB free')
+  has(words(details(low)), 'Disk 18 of 995 GB free')
+  // It is seen with closed details too, and nothing is said of a disk that nobody can read.
+  has(show(snap(18), { deviceDetails: false }, { device: 'Laptop' }), 'class="disk-note"')
+  assert.ok(!/disk/i.test(words(show(only([full('Laptop')])))))
 })
 
 test('why a device is busy or full stands beside that, in the same words in the card, in its small line and in the text for a bot', () => {
@@ -220,7 +236,7 @@ test('the details have the rest of the numbers and who works there, each once', 
   const html = show(five(), {}, { device: 'Laptop' })
   assert.equal(
     words(details(html)),
-    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
+    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free Disk 41 of 994 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
   )
   assert.ok(card(html).includes('8 workers there now'))
   // A limit that somebody set stands with the workers, and how sure the estimate is with it.

@@ -14,7 +14,8 @@ export const NEWS: readonly Entry[] = [
     date: null,
     lines: [
       'In the Devices tab, the room for the next worker goes by the last 5 minutes instead of 15. A device that has become free shows it sooner, and so does one that has become busy.',
-      'Why a device is busy or full stands beside its number: the processors, the memory, your setting, or that it was restarted a moment ago.'
+      'Why a device is busy or full stands beside its number: the processors, the memory, your setting, or that it was restarted a moment ago.',
+      'A disk that is nearly full now stands apart from that, as it is never the reason. It shows later than before: with less than 5% or 20 GB free, or 10% of a small disk. The details always say how much is free.'
     ]
   },
   {
