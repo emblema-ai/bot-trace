@@ -34,7 +34,7 @@ function five(): Snapshot {
     hosts: [
       readOrca('Laptop', { local: true, usage: usage([...steady(6, 240), ...steady(21, 30)], 0.1, NOW, 0, [], 0.87), disk: { free: 41e9, total: 994e9 } }),
       readOrca('Build Box', { usage: usage(steady(14, 100), 0.8), mostWorkers: 30 }),
-      readOrca('Spare Box', { usage: usage([3, 3]) }),
+      readOrca('Spare Box', { usage: usage([3]) }),
       readOrca('Attic Box', { ok: false, reached: false, errors: ['Could not reach <Attic> Box'], usage: usage(steady(5, 60), 0.4, at), readAt: { mail: at, items: null, workers: at, sessions: at, chats: at } }),
       readOrca(LONG, { usage: null, usageError: 'unknown command' })
     ],
@@ -96,21 +96,21 @@ test('the line above the name says why this one is in the card, and claims nothi
 })
 
 test('while nothing is known yet, the card says that it is still measuring and about when the first number comes', () => {
-  assert.equal(card(show(only([young('Laptop', 2)]))), 'Still measuring Laptop No workers there now First number in about 3 minutes ? not known Details')
-  assert.ok(card(show(only([young('Laptop', 4)]))).includes('in about 1 minute ?'))
-  // After a sleep they come every 2 minutes.
-  assert.ok(card(show(only([young('Laptop', 3, 2 * MINUTE)]))).includes('in about 4 minutes ?'))
-  assert.ok(card(show(only([readOrca('Laptop', { usage: null })]))).includes('in about 5 minutes ?'))
+  assert.equal(card(show(only([young('Laptop', 1)]))), 'Still measuring Laptop No workers there now First number in about 1 minute ? not known Details')
+  assert.ok(card(show(only([readOrca('Laptop', { usage: null })]))).includes('in about 2 minutes ?'))
+  // Two readings are enough. After a gap the next one comes in 2 minutes, and until then the old ones say nothing.
+  assert.ok(card(show(only([young('Laptop', 2)]))).startsWith('Start the next worker on Laptop'))
+  assert.ok(card(show(only([young('Laptop', 3, 6 * MINUTE)]))).includes('in about 2 minutes ?'))
   // It is in the card also where another one, that nobody can tell of, comes before it by its name.
-  const html = show(only([readOrca('Attic Box', { usage: null, usageError: 'unknown command' }), young('Laptop', 2)]))
+  const html = show(only([readOrca('Attic Box', { usage: null, usageError: 'unknown command' }), young('Laptop', 1)]))
   assert.deepEqual(names(html), ['Laptop', 'Attic Box'])
   assert.ok(!words(html).includes('No device is free'))
   // Of two, the one whose number comes first.
-  assert.deepEqual(names(show(only([young('Laptop', 1), young('Spare Box', 3)]))), ['Spare Box', 'Laptop'])
+  assert.deepEqual(names(show(only([readOrca('Laptop', { usage: null }), young('Spare Box', 1)]))), ['Spare Box', 'Laptop'])
   // One that is only looked at says all of it in one line, and it takes nobody's place who is known.
-  const beside = only([busy('Laptop'), young('Attic Box', 2)])
+  const beside = only([busy('Laptop'), young('Attic Box', 1)])
   assert.ok(card(show(beside)).includes('Laptop'))
-  assert.equal(card(show(beside, {}, { device: 'Attic Box' })), 'You are looking at Attic Box No workers there now Still measuring, first number in about 3 minutes ? not known Details')
+  assert.equal(card(show(beside, {}, { device: 'Attic Box' })), 'You are looking at Attic Box No workers there now Still measuring, first number in about 1 minute ? not known Details')
 })
 
 test('what is wrong is seen without a click, in the card and in the small line', () => {
@@ -189,10 +189,10 @@ test('the details are open at first; who closes them finds them closed the next 
 
 test('a device with nothing more to say has no details and no button for them, and the first minutes no curve', () => {
   const html = show(only([readOrca('Laptop', { usage: null })]))
-  assert.equal(card(html), 'Still measuring Laptop No workers there now First number in about 5 minutes ? not known')
+  assert.equal(card(html), 'Still measuring Laptop No workers there now First number in about 2 minutes ? not known')
   assert.ok(!html.includes('spot-details') && !html.includes('device-details'))
-  // Two readings do not tell how it usually is.
-  assert.equal(words(details(show(only([young('Laptop', 2)])))), 'One worker takes 2 cores and 8 GB still learning')
+  // A few readings do not tell how it usually is.
+  assert.equal(words(details(show(only([young('Laptop', 4)])))), 'Load, last 5 minutes 0.4x its 10 cores Memory 32 of 64 GB free One worker takes 2 cores and 8 GB still learning')
   has(words(details(show(only([young('Laptop', 5)])))), 'usually')
 })
 
@@ -200,7 +200,7 @@ test('the details have the rest of the numbers and who works there, each once', 
   const html = show(five(), {}, { device: 'Laptop' })
   assert.equal(
     words(details(html)),
-    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 15 minutes 2.1x its 10 cores Processors, last 15 minutes 87% busy Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
+    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
   )
   assert.ok(card(html).includes('8 workers there now'))
   // A limit that somebody set stands with the workers, and how sure the estimate is with it.
@@ -209,7 +209,8 @@ test('the details have the rest of the numbers and who works there, each once', 
   has(words(details(show(known))), 'One worker takes about 1.8 cores and 3 GB learned from 4 days If slower is fine up to 7 more')
   assert.ok(!details(show(known)).includes('Working there'), 'the card says that there are none')
   // A peak in the newest reading shows in the average only.
-  assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 77]) })]))).includes('7.7x'))
+  has(words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 76]) })]))), 'Load, last 5 minutes 2.8x')
+  assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 76]) })]))).includes('7.6x'))
   // The bots that live there, the graph has.
   const homes = only([free('Laptop')], { botHomes: [{ name: 'Docs Bot', mac: 'Laptop', id: null }] })
   assert.ok(!show(homes).includes('Docs Bot'))
@@ -217,10 +218,10 @@ test('the details have the rest of the numbers and who works there, each once', 
 
 test('how busy the processors are stands beside the load, of this computer alone, and why is said once where the numbers are explained', () => {
   const here = (more: Partial<Host>) => words(details(show(only([readOrca('Laptop', { local: true, ...more })]))))
-  has(here({ usage: usage(steady(11, 40), 0.5, NOW, 0, [], 0.42) }), 'Load, last 15 minutes 1.1x its 10 cores Processors, last 15 minutes 42% busy Memory')
+  has(here({ usage: usage(steady(11, 40), 0.5, NOW, 0, [], 0.42) }), 'Load, last 5 minutes 1.1x its 10 cores Processors, last 5 minutes 42% busy Memory')
   // Not known is never 0%, and while nothing is known of the load either, one of them says so.
-  has(here({ usage: usage(steady(11, 40)) }), 'Processors, last 15 minutes not known')
-  assert.ok(!here({ usage: usage([11, 11], 0.5, NOW, 0, [], 0.42) }).includes('Processors'))
+  has(here({ usage: usage(steady(11, 40)) }), 'Processors, last 5 minutes not known')
+  assert.ok(!here({ usage: usage([11], 0.5, NOW, 0, [], 0.42) }).includes('Processors'))
   // Another device has no such line, and none that looks like a gap.
   assert.ok(!words(details(show(five(), {}, { device: 'Build Box' }))).includes('Processors'))
   const html = words(show(five(), {}, { device: 'Build Box', ...open('how') }))
@@ -247,7 +248,7 @@ test('the curve covers the time that was measured, up to 5 hours, and has a hole
   // The area in the card is the same curve, without numbers and not read out.
   const area = between(show(only([free('Laptop')])), '<svg class="spot-area"', '</svg>')
   assert.ok(area.includes('aria-hidden="true"') && !/<text|NaN|Infinity/.test(area))
-  assert.ok(!show(only([young('Laptop', 2)])).includes('spot-area'), 'two readings are no curve')
+  assert.ok(!show(only([young('Laptop', 4)])).includes('spot-area'), 'a few readings are no curve')
 })
 
 test('a server that stopped answering shows since when and what ran there, and no estimate that looks fresh', () => {

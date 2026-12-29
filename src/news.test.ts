@@ -14,7 +14,7 @@ const BEFORE = NEWS[1].version
 const show = (ui: Partial<UiState> = {}, news: OpenNews = null) =>
   renderApp({ answer: demoList(), busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, ...ui }, now: DEMO_NOW, width: 580, timeZone: 'UTC', news })
 /** The versions whose entries show, from the top. */
-const shown = (html: string) => [...html.matchAll(/<h3>(\d+\.\d+\.\d+) <span>/g)].map((m) => m[1])
+const shown = (html: string) => [...html.matchAll(/<h3>(\d+\.\d+\.\d+)(?: <span>|<\/h3>)/g)].map((m) => m[1])
 
 test('the version of the plugin has the newest entry, and CHANGELOG.md is what the panel shows', () => {
   assert.equal(VERSION, (JSON.parse(file('orca-plugin.json')) as { version: string }).version, 'write what is new in src/news.ts')
@@ -31,9 +31,12 @@ test('an entry is short plain text, and the newest version is the first', () => 
     assert.ok(text.length <= 2000, `${e.version} has ${text.length} characters`)
     assert.ok(e.lines.length >= 1 && e.lines.length <= 5, e.version)
     for (const line of e.lines) assert.match(line, /^[A-Z"][^\n`*_<>#[\]]*[.]$/, e.version)
-    assert.match(e.date, /^\d{4}-\d\d-\d\d$/)
-    if (i > 0) assert.ok(isNewer(NEWS[i - 1].version, e.version) && NEWS[i - 1].date >= e.date, e.version)
+    // Only the newest can still be without the day of its tag.
+    assert.match(e.date ?? (i === 0 ? '2026-12-29' : ''), /^\d{4}-\d\d-\d\d$/, e.version)
+    if (i > 0) assert.ok(isNewer(NEWS[i - 1].version, e.version) && (NEWS[i - 1].date ?? '9') >= (e.date ?? ''), e.version)
   })
+  const heading = (date: string | null) => changelog([{ version: '1.2.0', date, lines: ['A.'] }]).split('\n')[2]
+  assert.deepEqual([heading('2027-01-01'), heading(null)], ['## 1.2.0 (2027-01-01)', '## 1.2.0'])
 })
 
 test('versions are compared by their numbers, and what is new begins after the one somebody knows', () => {

@@ -96,13 +96,16 @@ function runs(readings: readonly Reading[]): Reading[][] {
   return out
 }
 
+/** Fewer readings than this are no curve, and do not tell how it usually is. */
+const LEAST_CURVE = 5
+
 type Curve = { from: number; to: number; y: (times: number) => string; lines: string[]; areas: string[] }
 
 /** The load by the cores as lines from the first reading to the last, in a picture this high. */
 function curveOf(usage: Usage | null, height: number, now: number): Curve | null {
   const all = readingsOf(usage, RULE.keepFor, now).filter((r) => r.load !== null)
   const [from, to] = [all[0]?.at ?? 0, all.at(-1)?.at ?? 0]
-  if (!usage || to <= from) return null
+  if (!usage || all.length < LEAST_CURVE || to <= from) return null
   const times = (r: Reading) => (r.load ?? 0) / usage.cores
   const top = Math.min(SCALE[1], Math.max(SCALE[0], ...all.map(times)))
   const x = (at: number) => ((W * (at - from)) / (to - from)).toFixed(1)
@@ -128,8 +131,7 @@ const PLOT = 64
 function loadPlot(room: Room, usage: Usage | null, now: number): string {
   const curve = curveOf(usage, PLOT, now)
   const usual = room.usual?.load
-  // Of the first few minutes there is no "usually" to tell.
-  if (!curve || !usual || readingsOf(usage, RULE.keepFor, now).length < RULE.leastReadings) return ''
+  if (!curve || !usual) return ''
   const marks = [RULE.fastLoad, RULE.slowLoad]
   return (
     `<figure class="dev-plot"><figcaption>Load by its cores: usually <b>${timesWords(usual.middle)}</b>, high <b>${timesWords(usual.high)}</b></figcaption>` +

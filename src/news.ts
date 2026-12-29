@@ -3,12 +3,19 @@
 // and the text of a release from it. Pure.
 export type Entry = {
   version: string
-  /** The day of its tag. */
-  date: string
+  /** The day of its tag. Null until it has one. */
+  date: string | null
   lines: readonly string[]
 }
 
 export const NEWS: readonly Entry[] = [
+  {
+    version: '0.20.0',
+    date: null,
+    lines: [
+      'In the Devices tab, the room for the next worker goes by the last 5 minutes instead of 15. A device that has become free shows it sooner, and so does one that has become busy.'
+    ]
+  },
   {
     version: '0.19.0',
     date: '2026-12-29',
@@ -183,4 +190,4 @@ export const entryText = (entry: Entry): string => entry.lines.map((line) => `- 
 
 /** CHANGELOG.md. */
 export const changelog = (news: readonly Entry[] = NEWS): string =>
-  `# What's new in Bot Trace\n\n${news.map((e) => `## ${e.version} (${e.date})\n\n${entryText(e)}\n`).join('\n')}`
+  `# What's new in Bot Trace\n\n${news.map((e) => `## ${e.version}${e.date === null ? '' : ` (${e.date})`}\n\n${entryText(e)}\n`).join('\n')}`

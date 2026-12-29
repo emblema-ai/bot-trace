@@ -220,10 +220,10 @@ card names that device and says how many more workers fit there. Its colour says
 
 | The card says | Colour | When | In the [text for a bot](#for-a-bot-right-now-as-text) |
 | --- | --- | --- | --- |
-| **+4** fit at full speed | green | So many more until the average load of the last 15 minutes reaches 1 time the processor cores. | room |
+| **+4** fit at full speed | green | So many more until the average load of the last 5 minutes reaches 1 time the processor cores. | room |
 | **+2** fit, but slower | amber | None until there, but so many until 2 times the cores: everything on the device gets slower. | busy |
 | **0** full | red | None at all. For all three, 15% of the memory has to be left. | full |
-| **?** not known | grey | Not reachable, last measured more than 6 minutes ago, fewer than 5 readings in the last 15 minutes, or a device that does not say its load. | not known |
+| **?** not known | grey | Not reachable, last measured more than 6 minutes ago, fewer than 2 readings in the last 5 minutes, or a device that does not say its load. | not known |
 
 The quiet curve at the lower edge of the card is the load of the last hours.
 
@@ -236,7 +236,7 @@ back. With more than seven devices, a button opens the rest and says how many of
 the limit, or the device is not reachable, with the time of its last answer.
 
 **The details** under the card have the rest: the load over the time it was measured, up to 5 hours, with what it
-usually is and what is high; the load of the last 15 minutes, and [how busy the processors
+usually is and what is high; the load of the last 5 minutes, and [how busy the processors
 were](#load-and-processors) on the device Bot Trace runs on; the memory; what one worker takes; how many more fit
 if slower is fine; how many workers started or were opened again in the last 15 minutes; and which bots work
 there. A worker is opened again when its session had ended and it got a follow-up: it takes room like a new one,
@@ -254,9 +254,9 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
    everything that runs. So Bot Trace compares times with few and with many open workers. What the load and
    the memory rise by is the workers'; the rest is everything else. It takes medians, so no single peak
    moves it, and for this it keeps a summary of each hour for 7 days, in which older hours count less.
-2. **What is free now**: the cores and the memory, less the average use of the last 15 minutes, less what
+2. **What is free now**: the cores and the memory, less the average use of the last 5 minutes, less what
    the workers take that have only just started or were just opened again, as this average does not have them
-   yet.
+   yet. Once it has them, nothing more is taken off, so no worker counts twice.
 3. **How many more fit**: what is free, divided by what one worker takes, rounded down. The smaller one of
    processors and memory counts.
 
@@ -274,7 +274,7 @@ What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one wo
 **Load and processors are not the same.** "Busy" and "full" come from the load, if not from the memory or your
 setting. The load is the work that runs or waits, so the processors can still be partly idle: a load of 1.1 times
 the cores can go with processors that are 36% busy. The device Bot Trace runs on also says how busy they really
-were in the last 15 minutes: the part of their time in which they did not idle, from their own counters, so no peak
+were in the last 5 minutes: the part of their time in which they did not idle, from their own counters, so no peak
 is missed. In the first minutes that is "not known", and time in which the computer slept does not count. The other
 devices do not say it, as Orca does not report it for them. It is there to look at: the rule stays on the load, the
 one measure that all devices have.
@@ -285,7 +285,8 @@ the median; nine of ten readings are not above "high".
 What to keep in mind:
 
 - **There is no number of this very moment.** A load jumps from one minute to the next, so one reading
-  says little. A device is measured every 2 minutes.
+  says little. A device is measured every 2 minutes, and what counts is the average of the last 5 minutes up to
+  the newest reading: two or three of them. A short peak can change the word for that long, and no longer.
 - **It is an estimate.** The next worker may do more or less than the usual one there. And if other work on a
   device always comes and goes together with the workers, nobody can tell the two apart from outside: then
   one worker seems to take too much.
@@ -296,7 +297,7 @@ What to keep in mind:
 - **A device that is not reachable** keeps its line, at the end, and never gets a number. What one worker takes
   there is not shown until it answers again. The plugin's log says once that it stopped answering, and once that
   it answers again.
-- **After an install or an update from an older version** it takes about 4 minutes until there are enough
+- **After an install or an update from an older version** it takes a minute or two until there are enough
   readings. Until then the card says that it is still measuring, and about when the first number comes. A restart
   keeps the readings, and what was learned.
 - **Windows** does not say what its load is, so a server on Windows is "not known". Its card still says how
@@ -561,7 +562,7 @@ These are five parts of it, with made-up bots:
 ```text
 ROOM FOR A NEW WORKER, the server with the most room first
 Measured and estimated by Bot Trace, which knows no rules about what may run where. It can have changed since this was read: a new worker shows here about a minute after its start.
-Two numbers for each: how many more until the average load of the last 15 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than 6 minutes before the time now is not known any more, whatever it says here. The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle. How busy the processors really are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. It decides nothing.
+Two numbers for each: how many more until the average load of the last 5 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than 6 minutes before the time now is not known any more, whatever it says here. The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle. How busy the processors really are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. It decides nothing.
 - Spare Box: room for 3 more, up to 9 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
 - Laptop: busy: processors, load 1.4x its cores; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, processors 42% busy, memory 32 of 64 GB free, 2 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
 - Build Box: full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 2 started or opened again in the last 15 minutes, measured 16:00

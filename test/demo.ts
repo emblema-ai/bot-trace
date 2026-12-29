@@ -64,7 +64,7 @@ const measuredFor = (minutes: number, cores: number, gb: number, around: (ago: n
   hours
 })
 /** The laptop was measured for a while only, so it still has the start value; of the others some days are known. */
-const LAPTOP_USE = measuredFor(80, 10, 48, (m) => (m < 24 ? 1.42 : 0.6), 0.6, (m) => (m < 9 ? 2 : m < 21 ? 1 : 0), [], 0.31)
+const LAPTOP_USE = measuredFor(80, 10, 48, (m) => (m < 24 ? 1.56 : 0.6), 0.6, (m) => (m < 9 ? 2 : m < 21 ? 1 : 0), [], 0.31)
 const BUILD_USE = measuredFor(300, 12, 64, (m) => (m < 45 ? 0.72 : m < 130 ? 1.5 : m < 160 ? 2.2 : 0.5), 0.17, (m) => (m < 43 ? 4 : m < 75 ? 3 : m < 170 ? 5 : 1), learned(72, 1.6, 4.2, [1, 3, 4, 5, 4, 2], DEMO_NOW))
 const SPARE_USE = measuredFor(300, 16, 64, (m) => (m > 190 && m < 250 ? 0.95 : 0.24), 0.71, (m) => (m > 190 && m < 250 ? 3 : 0), learned(120, 1.4, 2.6, [0, 0, 1, 3, 2, 0], DEMO_NOW))
 

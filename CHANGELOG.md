@@ -1,5 +1,9 @@
 # What's new in Bot Trace
 
+## 0.20.0
+
+- In the Devices tab, the room for the next worker goes by the last 5 minutes instead of 15. A device that has become free shows it sooner, and so does one that has become busy.
+
 ## 0.19.0 (2026-12-29)
 
 - New in the Metrics tab: what got done. You see how many items your bots finished, how many it was in the period before, and which bots finished most.

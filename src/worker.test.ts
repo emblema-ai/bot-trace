@@ -358,7 +358,7 @@ test('the schedule: every computer is measured each minute until there are enoug
     if (planFor(s, pass, NOW + minute * 60_000).usage) measured.push(minute)
     s = afterPass(s, pass, NOW + minute * 60_000)
   }
-  assert.deepEqual(measured, [0, 1, 2, 3, 4, 6, 8, 10, 12])
+  assert.deepEqual(measured, [0, 1, 3, 5, 7, 9, 11])
   const now = afterPass(NEW_SCHEDULE, 'full', NOW)
   assert.equal(planFor(now, 'fast', NOW + 10_000).usage, false)
   assert.equal(planFor(now, 'fast', NOW + 60_000).usage, true)
@@ -384,9 +384,9 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   // 9 slow passes (each minute) and 50 fast ones (five a minute), no whole inbox: per minute
   // 2 + 2·5 reads each of the newest mail and of the workspaces with their chats, 11 item reads, 2
   // each of runs and bots, 6 of workers (the list, and those with an open session twice), and the work
-  // of the 2 bots with a live worker. The computers are measured at the minutes 1 to 4, 6 and 8. Since when
+  // of the 2 bots with a live worker. The computers are measured at the minutes 1, 3, 5, 7 and 9. Since when
   // the 2 workers are open does not change, so nobody asks for it again.
-  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 118, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99, 'diagnostics memory': 12 })
+  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 118, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99, 'diagnostics memory': 10 })
 
   // Closed: events are not read; once a minute the newest mail, which workers have an open session and
   // what the chats do, every 2 minutes the load and every 3 the items.
@@ -795,15 +795,17 @@ test('a worker counts within a minute of its start, with the panel closed, befor
       await main.runDuePass()
       return line()
     }
-    for (let minute = 1; minute < 4; minute++) await at(minute)
-    assert.ok((await at(4)).startsWith('room for 2 more; limit: memory; '), line())
+    // Two readings are enough, and the second one comes after a minute.
+    for (let minute = 1; minute <= 3; minute++) assert.ok((await at(minute)).startsWith('room for 2 more; limit: memory; '), line())
     // Three workers start at once: there is no room left, long before a load could show it.
     ids = ['ctx_n1', 'ctx_n2', 'ctx_n3']
-    assert.ok((await at(5)).startsWith('full: memory, 50% free; and workers that just started or were opened again; room for no more; '), line())
-    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 3 started or opened again in the last 15 minutes, measured 18:04'), line())
+    assert.ok((await at(4)).startsWith('full: memory, 50% free; and workers that just started or were opened again; room for no more; '), line())
+    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 3 started or opened again in the last 15 minutes, measured 18:03'), line())
     ids = ['ctx_n1']
-    assert.ok((await at(6)).startsWith('room for 1 more, up to 2 more if slower is all right; ') || line().startsWith('room for 1 more; ') || line().startsWith('room for 2 more; '), line())
-    for (let minute = 7; minute < 20; minute++) await at(minute)
+    // One of them is left. It is in one of the three readings, and later in all of them: then nothing is taken off for it.
+    assert.ok((await at(5)).startsWith('room for 2 more; '), line())
+    for (let minute = 6; minute < 18; minute++) assert.ok((await at(minute)).includes('3 open workers, 1 started or opened again'), line())
+    for (let minute = 18; minute < 20; minute++) await at(minute)
     assert.ok((await at(20)).includes('3 open workers, 0 started or opened again in the last 15 minutes'), line())
   } finally {
     rmSync(root, { recursive: true, force: true })
@@ -814,15 +816,15 @@ test('a worker that was opened again a minute ago and a new one: now.txt, now.js
   const { root, host, folder } = orcaData('emblema-ai.bot-trace')
   const read = (name: string) => readFileSync(join(folder('emblema-ai.bot-trace'), name), 'utf8')
   try {
-    // One that worked on the day before ended, and got a follow-up at 18:04; another one is really new.
+    // One that worked on the day before ended, and got a follow-up at 18:03; another one is really new.
     let ids: string[] = []
-    const minute4 = new Date(NOW + 4 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
-    const fake: Fake = { userData: root, started: () => ids, followUps: { ctx_again: 'ctx_first' }, startedAt: { ctx_again: minute4, ctx_new: minute4 } }
+    const minute3 = new Date(NOW + 3 * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+    const fake: Fake = { userData: root, started: () => ids, followUps: { ctx_again: 'ctx_first' }, startedAt: { ctx_again: minute3, ctx_new: minute3 } }
     const w = await start([], undefined, host, fake)
     await readList(w)
     await w.request('panel.seen', { visible: false })
-    for (let minute = 1; minute <= 5; minute++) {
-      if (minute === 5) ids = ['ctx_again', 'ctx_new']
+    for (let minute = 1; minute <= 4; minute++) {
+      if (minute === 4) ids = ['ctx_again', 'ctx_new']
       clock = NOW + minute * 60_000
       await main.runDuePass()
     }
@@ -836,7 +838,7 @@ test('a worker that was opened again a minute ago and a new one: now.txt, now.js
     assert.ok(tab.includes('Working there now, 2 started or opened again in the last 15 minutes'), tab)
     // How long each is open, with its follow-ups, stays what it was.
     const open = [...snapshot!.liveWorkers, ...snapshot!.liveUnknown].map((l) => l.began).filter((at) => at !== null).sort((a, b) => a - b)
-    assert.deepEqual(open.slice(-2), [Date.parse('2026-12-11T12:00:00Z'), NOW + 4 * 60_000])
+    assert.deepEqual(open.slice(-2), [Date.parse('2026-12-11T12:00:00Z'), NOW + 3 * 60_000])
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -862,9 +864,9 @@ test('how busy the processors of this computer are is kept with its readings, ov
   }
   assert.deepEqual(await here(), [undefined], 'the first reading')
   await w.request('panel.seen', { visible: false })
-  for (let minute = 1; minute <= 4; minute++) await at(minute)
+  for (let minute = 1; minute <= 2; minute++) await at(minute)
   assert.ok((await line(LOCAL_NAME)).includes(', how busy its processors are is not known, '), await line(LOCAL_NAME))
-  for (let minute = 5; minute <= 8; minute++) await at(minute)
+  for (let minute = 3; minute <= 9; minute++) await at(minute)
   assert.ok((await line(LOCAL_NAME)).includes('; load 0.4x its 10 cores, processors 42% busy, memory 32 of 64 GB free, '), await line(LOCAL_NAME))
   assert.ok(!/processors \d|how busy/.test(await line(BOX)), await line(BOX))
   const box = (await snap()).hosts.find((h) => h.mac === BOX)!.usage!
@@ -874,7 +876,7 @@ test('how busy the processors of this computer are is kept with its readings, ov
   const before = await here()
   assert.ok(before.slice(1).every((b) => b === 0.42), String(before))
   asleep = 100_000
-  for (let minute = 9; minute <= 10; minute++) await at(minute)
+  for (let minute = 10; minute <= 11; minute++) await at(minute)
   assert.deepEqual((await here()).slice(before.length), [undefined])
   assert.ok((await line(LOCAL_NAME)).includes(', processors 42% busy, '), await line(LOCAL_NAME))
   // Orca starts again: what was read is still there, and the first new reading has nothing to compare with.
@@ -882,9 +884,9 @@ test('how busy the processors of this computer are is kept with its readings, ov
   const stored = JSON.parse(JSON.stringify(host.data().storage))
   await w.deactivate()
   w = await start([], undefined, mockHost({ storage: stored }), { cores })
-  await at(12)
+  await at(13)
   assert.deepEqual(await here(), [...held, undefined])
-  await at(14)
+  await at(15)
   assert.deepEqual((await here()).at(-1), 0.42)
 })
 
@@ -907,13 +909,13 @@ test('a server that stops answering is logged once, and once when it answers aga
     assert.deepEqual(logs(), [])
     off = true
     // Every kind of pass, over 40 minutes: the first one says it.
-    for (let minute = 7; minute <= 47; minute++) assert.match(await at(minute), /^not known: not reachable; 10 cores, 64 GB of memory, last reached 18:06$/)
+    for (let minute = 7; minute <= 48; minute++) assert.match(await at(minute), /^not known: not reachable; 10 cores, 64 GB of memory, last reached 18:06$/)
     assert.equal(logs().length, 1, logs().join('\n'))
     assert.match(logs()[0], /^Build Box does not answer: orca [a-z]+ [a-z-]+ failed: Could not connect to the remote Orca runtime$/)
     off = false
-    assert.ok((await at(48)).startsWith('not known: only 1 reading so far; '), line())
+    assert.ok((await at(49)).startsWith('not known: only 1 reading so far; '), line())
     assert.deepEqual(logs().slice(1), ['Build Box answers again'])
-    for (let minute = 49; minute <= 56; minute++) await at(minute)
+    for (let minute = 50; minute <= 56; minute++) await at(minute)
     assert.ok(line().startsWith('room for 2 more; '), line())
     off = true
     await at(57)
@@ -973,9 +975,9 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   const stored = JSON.parse(JSON.stringify(host.data().storage))
   const usageOf = async (of: TestWorker) => (await readList(of)).snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
   const before = await usageOf(w)
-  assert.equal(before.readings.length, 13)
-  assert.deepEqual(before.readings.at(-1), { at: NOW + 20 * 60_000, load: 4, free: 0.5, workers: 2 })
-  const hour = { at: NOW, workers: 2, readings: 13, load: 4, used: 32 }
+  assert.equal(before.readings.length, 11)
+  assert.deepEqual(before.readings.at(-1), { at: NOW + 19 * 60_000, load: 4, free: 0.5, workers: 2 })
+  const hour = { at: NOW, workers: 2, readings: 11, load: 4, used: 32 }
   assert.deepEqual(before.hours, [hour])
   await w.deactivate()
 
@@ -985,7 +987,7 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   clock = NOW + 22 * 60_000
   await main.runDuePass()
   const after = await usageOf(again)
-  assert.deepEqual(after.readings.map((r) => r.load), [...Array.from({ length: 13 }, () => 4), 30])
+  assert.deepEqual(after.readings.map((r) => r.load), [...Array.from({ length: 11 }, () => 4), 30])
   // Five hours on, only the last 5 are there: 150 readings, in a few KB.
   await again.request('panel.seen', { visible: false })
   for (let minute = 23; minute <= 400; minute++) await pass(minute)

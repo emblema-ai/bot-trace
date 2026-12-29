@@ -1,5 +1,5 @@
 // What each server can still take, in numbers and in one word. Everything comes from its own measurements:
-//   What is free?          Its cores and its memory, minus the average use of the last 15 minutes, minus the
+//   What is free?          Its cores and its memory, minus the average use of the last 5 minutes, minus the
 //                          workers that this average does not have yet, as they have only just started.
 //   What does one take?    Learned from the last 7 days of this server (learn.ts).
 //   How is it usually?     The last 5 hours, to look at. They decide nothing.
@@ -17,9 +17,11 @@ const GB = 2 ** 30
 export const RULE = {
   /** A server is measured this often, also while the panel is closed. */
   readEvery: 2 * MINUTE,
-  /** The load jumps, so the mean of the readings of this long is compared, and only if there are enough. */
-  averageOver: 15 * MINUTE,
-  leastReadings: 5,
+  /** The load jumps, so the mean of the readings of this long is compared, and only if there are enough. It is
+   * counted back from the newest reading: from the time now it would be of three and of two readings in turn,
+   * and change without a new one. */
+  averageOver: 5 * MINUTE,
+  leastReadings: 2,
   /** After this long the newest reading says nothing of now. */
   tooOld: 6 * MINUTE,
   /** There is room until the average load is so many times the processor cores: with every process at its
@@ -32,7 +34,8 @@ export const RULE = {
   keepFor: 5 * HOUR,
   /** What is high for a server: this part of its readings is not above it. */
   high: 0.9,
-  /** A worker has just started for this long, the same as the average that may not have it yet. */
+  /** A worker is said to have just started for this long. That alone takes nothing off: what the average lacks
+   * of a worker, the readings that do not have it yet say. */
   newFor: 15 * MINUTE,
   /** A disk with less than this part free is worth a word. It decides nothing. */
   lowDisk: 0.1
@@ -71,7 +74,7 @@ export type Room = {
   startedLately: number | null
   /** Its processor cores and its memory in bytes. Null: never measured. */
   size: { cores: number; memory: number } | null
-  /** The mean of the last 15 minutes; `perCore` is it by the cores, the "1.4x" of the panel. Null where that
+  /** The mean of the last 5 minutes; `perCore` is it by the cores, the "1.4x" of the panel. Null where that
    * is not known. */
   load: { average: number; cores: number; perCore: number; readings: number } | null
   /** The same mean, in bytes. */
@@ -171,12 +174,13 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
   if (!reached) return unknown('not reachable', host.errors[0] ?? null)
   if (!usage || !last || !one) return unknown('not measured yet', host.usageError)
   if (now - last.at > RULE.tooOld) return unknown(`last measured ${span(now - last.at)} ago`, host.usageError)
-  const recent = readingsOf(usage, RULE.averageOver, now)
+  const recent = readingsOf(usage, RULE.averageOver, last.at)
   if (recent.length < RULE.leastReadings) return unknown(`only ${plural(recent.length, 'reading')} so far`)
 
-  // As many workers as the average does not have yet. What ended meanwhile is in it still, and is no room yet.
-  const counts = recent.flatMap((r) => (r.workers === null ? [] : [r.workers]))
-  const late = Math.max(0, counts.length > 0 ? here.length - mean(counts) : startedLately)
+  // As many workers as the average does not have yet, so that none counts in it and beside it. A reading that does
+  // not know its workers had those that were open by then. What ended meanwhile is in it still, and is no room yet.
+  const had = recent.map((r) => r.workers ?? here.filter((w) => w.opened === null || w.opened <= r.at).length)
+  const late = Math.max(0, here.length - mean(had))
   const free = mean(recent.map((r) => r.free))
   const processors = facts.processors && { busy: busyOf(recent) }
   const memory = { available: Math.round(free * usage.total), total: usage.total }
@@ -206,14 +210,15 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
 }
 
 /** How long until a server that answers has its first number, or null where that is not what it waits for. The
- * first readings follow each other every minute, later ones every two. */
+ * first readings follow each other every minute, those after a gap every two. */
 export function firstNumberIn(room: Room, host: Snapshot['hosts'][number] | undefined, now: number): number | null {
   if (room.word !== 'not known' || room.openWorkers === null || !host) return null
-  const last = host.usage?.readings.at(-1)
+  const readings = host.usage?.readings ?? []
+  const last = readings.at(-1)
   if (!last) return host.usageError ? null : RULE.leastReadings * MINUTE
-  const recent = readingsOf(host.usage, RULE.averageOver, now)
+  const recent = readingsOf(host.usage, RULE.averageOver, last.at)
   if (now - last.at > RULE.tooOld || recent.length >= RULE.leastReadings) return null
-  const every = recent.length > 1 ? Math.min(RULE.readEvery, last.at - recent[recent.length - 2].at) : MINUTE
+  const every = readings.length > recent.length ? RULE.readEvery : MINUTE
   return Math.max(MINUTE, last.at + (RULE.leastReadings - recent.length) * every - now)
 }
 

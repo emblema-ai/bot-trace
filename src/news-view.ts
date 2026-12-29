@@ -6,7 +6,7 @@ import { NEWS, VERSION, newsSince, type Entry } from './news'
 /** Where What's new is open. From the line after an update: with the versions after `since`. From the foot: with all. */
 export type OpenNews = { at: 'top'; since: string } | { at: 'foot' } | null
 
-const entries = (news: readonly Entry[]) => news.map((e) => `<h3>${esc(e.version)} <span>${esc(e.date)}</span></h3><ul>${e.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`).join('')
+const entries = (news: readonly Entry[]) => news.map((e) => `<h3>${esc(e.version)}${e.date === null ? '' : ` <span>${esc(e.date)}</span>`}</h3><ul>${e.lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`).join('')
 
 /** The last line of the header, so that the number of what needs the user stays over it. The entries are as high as
  * half of the panel at most and scroll by themselves. `known`: up to which version the user knows what is new. */
