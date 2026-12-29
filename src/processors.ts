@@ -1,7 +1,7 @@
 // What only this computer itself can tell, as Node has it of no other and Orca reports it of none: how busy its
 // processors really were, and when it was started.
-// How busy: the part of their time in which they did not idle, from the counters of each core that Node gives. The difference between two readings is the average of all the time between
-// them, so it misses no peak and costs nothing.
+// How busy: the part of their time in which they did not idle, from the counters of each core that Node gives. The
+// difference between two readings is the average of all the time between them, so it misses no peak and costs nothing.
 import { cpus, uptime } from 'node:os'
 
 /** Of each core, how long it worked and how long it idled since the computer started, in ms. */

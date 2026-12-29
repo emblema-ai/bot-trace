@@ -1,6 +1,7 @@
 // What each server can still take, in numbers and in one word. Everything comes from its own measurements:
 //   What is free?          Its cores and its memory, minus the average use of the last 5 minutes, minus the
-//                          workers that this average does not have yet, as they have only just started.
+//                          workers that this average does not have yet, as they have only just started. Of the
+//                          cores that is their real use where it is known, and else the load.
 //   What does one take?    Learned from the last 7 days of this server (learn.ts).
 //   How is it usually?     The last 5 hours, to look at. They decide nothing.
 // The rule and its words are here and nowhere else: now.txt, now.json and the Devices tab ask this file.
@@ -24,10 +25,13 @@ export const RULE = {
   leastReadings: 2,
   /** After this long the newest reading says nothing of now. */
   tooOld: 6 * MINUTE,
-  /** There is room until the average load is so many times the processor cores: with every process at its
-   * full speed, and if slower is all right. */
+  /** There is room until the work is so many times the processor cores: with every process at its full speed, and
+   * if slower is all right, when each gets about half of it. */
   fastLoad: 1,
   slowLoad: 2,
+  /** The work is what the processors really do, while that is known and less than this part of their time. They
+   * can't be more than busy, so from here on only the load says how much there is. */
+  realBelow: 0.85,
   /** And until this part of the memory is left. */
   leastMemory: 0.15,
   /** How long readings are kept, for how it usually is. */
@@ -81,9 +85,11 @@ export type Room = {
   load: { average: number; cores: number; perCore: number; readings: number } | null
   /** The same mean, in bytes. */
   memory: { available: number; total: number } | null
-  /** How busy the processors really were in the same minutes, as a part of their time. It decides nothing. `busy`
-   * null: not known. All of it null: Orca does not report it, so on every device but the one Bot Trace runs on. */
+  /** How busy the processors really were in the same minutes, as a part of their time. `busy` null: not known. All
+   * of it null: Orca does not report it, so on every device but the one Bot Trace runs on. */
   processors: { busy: number | null } | null
+  /** Which of these two the room goes by. Null where neither is known. */
+  decidedBy: 'load' | 'real use' | null
   /** The last 5 hours, or as many as there are: `load` by the cores, `memory` the part in use. */
   usual: { since: number; load: Usual | null; memory: Usual } | null
   /** When it was last measured, and when anything of it was last read. */
@@ -105,15 +111,17 @@ const { start, limits } = LEARN
 /** The rule in words, from its own numbers. The Devices tab shows numbers instead of the three words. */
 export const HOW_WORDS =
   `Room for so many more: what is free (the average of the last ${minutes(RULE.averageOver)}, less what workers take that started or were opened again since) divided by what one worker takes. ` +
-  `It counts until the load reaches ${RULE.fastLoad}x the processor cores, and until ${RULE.slowLoad}x if slower is all right; both end when ${percent(RULE.leastMemory)} of the memory is left.`
-/** What "busy" and "full" by the processors mean, and what they do not. */
+  `It counts until the work there reaches ${RULE.fastLoad}x the processor cores, and until ${RULE.slowLoad}x if slower is all right, when each process gets about half of its speed; both end when ${percent(RULE.leastMemory)} of the memory is left.`
+/** What "busy" and "full" by the load mean, and what they do not. */
 export const LOAD_WORDS = 'The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.'
-/** Why only one device says it. */
-export const PROCESSORS_WORDS = 'How busy the processors really are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. It decides nothing.'
+/** Which of the two is the work, and why only one device has the better one. */
+export const PROCESSORS_WORDS =
+  `The work is how busy the processors really are, while that is known and under ${percent(RULE.realBelow)}, and else the load. How busy they are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. ` +
+  'So the same device can look different from two computers.'
 export const UNKNOWN_WORDS =
-  `Not known: the device is not reachable, was last measured more than ${minutes(RULE.tooOld)} ago, has fewer than ${RULE.leastReadings} readings in those ${minutes(RULE.averageOver)}, or does not say its load.`
+  `Not known: the device is not reachable, was last measured more than ${minutes(RULE.tooOld)} ago, has fewer than ${RULE.leastReadings} readings in those ${minutes(RULE.averageOver)}, or does not say its load where that is needed.`
 /** All of it, for now.json. */
-export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${LOAD_WORDS} ${PROCESSORS_WORDS} ${UNKNOWN_WORDS}`
+export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${PROCESSORS_WORDS} ${LOAD_WORDS} ${UNKNOWN_WORDS}`
 /** Where the size of one worker comes from. */
 export const LEARN_WORDS =
   `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: "about" compares times with few and with many workers; ` +
@@ -163,6 +171,7 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     load: null,
     memory: null,
     processors: host?.local ? { busy: null } : null,
+    decidedBy: null,
     usual: usualOf(usage, now),
     readAt: last?.at ?? null,
     reachedAt: host ? Math.max(0, last?.at ?? 0, ...Object.values(host.readAt).map((t) => t ?? 0)) || null : null,
@@ -193,14 +202,18 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
   const byMemory = ((free - RULE.leastMemory) * usage.total) / one.memory.value - late
   const memoryFor = whole(byMemory)
   const loads = recent.flatMap((r) => (r.load === null ? [] : [r.load]))
-  if (loads.length < recent.length || !one.cores) return unknown('it does not say what its load is', null, { memory, memoryFor, processors })
+  const average = loads.length < recent.length ? null : mean(loads)
+  const load = average === null ? null : { average: round(average), cores: usage.cores, perCore: round(average / usage.cores), readings: loads.length }
+  const busy = processors?.busy ?? null
+  const real = busy !== null && busy < RULE.realBelow
+  /** In cores. */
+  const work = real ? busy * usage.cores : average
+  if (work === null || !one.cores) return unknown('it does not say what its load is', null, { memory, memoryFor, processors })
 
-  const average = mean(loads)
-  const load = { average: round(average), cores: usage.cores, perCore: round(average / usage.cores), readings: loads.length }
   const perWorker = one.cores.value
-  /** What is left of each until the load is so many times the cores, in workers: what ends first is first. */
+  /** What is left of each until the work is so many times the cores, in workers: what ends first is first. */
   const ends = (times: number) =>
-    ([['processors', (times * usage.cores - average) / perWorker - late], ['memory', byMemory], ...(mostWorkers === null ? [] : [['setting', mostWorkers - here.length]])] as [Limit, number][]).sort((a, b) => a[1] - b[1])
+    ([['processors', (times * usage.cores - work) / perWorker - late], ['memory', byMemory], ...(mostWorkers === null ? [] : [['setting', mostWorkers - here.length]])] as [Limit, number][]).sort((a, b) => a[1] - b[1])
   const [fast, slower] = [ends(RULE.fastLoad), ends(RULE.slowLoad)]
   const more: More = { fast: whole(fast[0][1]), slower: whole(slower[0][1]), fastLimit: fast[0][0], slowerLimit: slower[0][0] }
   /** The time since the start of the computer, while that alone can keep its processors busy. */
@@ -208,14 +221,14 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
   /** Why there is no more, with the number that says so. */
   const reasons = (all: typeof fast) => {
     const out = all.filter(([, left]) => whole(left) === 0)
-    const says: Record<Limit, string> = { processors: `processors, load ${timesWords(average / usage.cores)} its cores`, memory: `memory, ${percent(free)} free`, setting: settingWords(mostWorkers ?? 0) }
+    const says: Record<Limit, string> = { processors: `processors, ${real ? `${percent(busy)} busy` : `load ${timesWords(work / usage.cores)} its cores`}`, memory: `memory, ${percent(free)} free`, setting: settingWords(mostWorkers ?? 0) }
     // With the average alone there would be room.
     const early = out.every(([limit, left]) => limit !== 'setting' && whole(left + late) > 0)
     const restarted = up !== null && out.some(([limit]) => limit === 'processors') ? `; restarted ${span(up)} ago` : ''
     return out.map(([limit]) => says[limit]).join('; ') + restarted + (early ? `; and ${startedLately > 0 ? 'workers that just started or were opened again' : 'more open workers than this average has'}` : '')
   }
   const [word, why]: [RoomWord, string] = more.fast > 0 ? ['room', moreWords(more)] : more.slower > 0 ? ['busy', reasons(fast)] : ['full', reasons(slower)]
-  return { room: { ...facts, word, why, more, memoryFor, load, memory, processors }, left: slower[0][1] }
+  return { room: { ...facts, word, why, more, memoryFor, load, memory, processors, decidedBy: real ? 'real use' : 'load' }, left: slower[0][1] }
 }
 
 /** How long until a server that answers has its first number, or null where that is not what it waits for. The
@@ -302,16 +315,18 @@ export function wordWords({ word, why, more, memoryFor }: Pick<Room, 'word' | 'w
 
 /** One server in one line, for now.txt. */
 export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: number): string {
-  const { oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, processors, disk, readAt } = r
+  const { oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, processors, decidedBy, disk, readAt } = r
+  // Where only the load is known, the text above all of them says it.
+  const decides = (by: Room['decidedBy']) => (processors && decidedBy === by ? ' (this decides)' : '')
   // Why it cannot be reached, the block READ AT says.
   const away = openWorkers === null && r.reachedAt !== null
   const cores = size && plural(size.cores, 'core')
   const facts = [
     oneWorker && `one worker ${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? 'counts as' : 'takes'} ${takesWords(oneWorker)} (${learnedWords(oneWorker)}${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? '' : seenWords(oneWorker)})`,
     [
-      load ? `load ${timesWords(load.perCore)} its ${cores}` : cores,
+      load ? `load ${timesWords(load.perCore)} its ${cores}${decides('load')}` : cores,
       // Before there is an average at all, the first word says so.
-      processors && memory && (processors.busy === null ? 'how busy its processors are is not known' : `processors ${processorsWords(processors)}`),
+      processors && memory && (processors.busy === null ? 'how busy its processors are is not known' : `processors ${processorsWords(processors)}${decides('real use')}`),
       memory ? `memory ${memoryWords(memory)}` : size && `${gb(size.memory)} GB of memory`,
       openWorkers === null ? null : `${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}`,
       startedLately === null ? null : startedWords(startedLately),

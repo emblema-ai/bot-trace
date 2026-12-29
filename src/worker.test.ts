@@ -868,7 +868,7 @@ test('how busy the processors of this computer are is kept with its readings, ov
   for (let minute = 1; minute <= 2; minute++) await at(minute)
   assert.ok((await line(LOCAL_NAME)).includes(', how busy its processors are is not known, '), await line(LOCAL_NAME))
   for (let minute = 3; minute <= 9; minute++) await at(minute)
-  assert.ok((await line(LOCAL_NAME)).includes('; load 0.4x its 10 cores, processors 42% busy, memory 32 of 64 GB free, '), await line(LOCAL_NAME))
+  assert.ok((await line(LOCAL_NAME)).includes('; load 0.4x its 10 cores, processors 42% busy (this decides), memory 32 of 64 GB free, '), await line(LOCAL_NAME))
   assert.ok(!/processors \d|how busy/.test(await line(BOX)), await line(BOX))
   const box = (await snap()).hosts.find((h) => h.mac === BOX)!.usage!
   assert.ok(box.readings.length >= 5 && box.readings.every((r) => !('busy' in r)))
@@ -879,7 +879,7 @@ test('how busy the processors of this computer are is kept with its readings, ov
   asleep = 100_000
   for (let minute = 10; minute <= 11; minute++) await at(minute)
   assert.deepEqual((await here()).slice(before.length), [undefined])
-  assert.ok((await line(LOCAL_NAME)).includes(', processors 42% busy, '), await line(LOCAL_NAME))
+  assert.ok((await line(LOCAL_NAME)).includes(', processors 42% busy (this decides), '), await line(LOCAL_NAME))
   // Orca starts again: what was read is still there, and the first new reading has nothing to compare with.
   const held = await here()
   const stored = JSON.parse(JSON.stringify(host.data().storage))

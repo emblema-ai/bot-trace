@@ -112,7 +112,7 @@ test('a worker that was opened again a minute ago takes room like a new one, and
 test('how busy the processors were is the mean of the same 5 minutes, only of the computer that Bot Trace runs on', () => {
   const said = (h: Host) => {
     const r = room({ local: true, ...h })
-    return [r.processors, /, (?:processors [^,]*|how busy [^,]*)/.exec(roomLine(r, NOW))?.[0] ?? '']
+    return [r.processors, (/, (?:processors [^,]*|how busy [^,]*)/.exec(roomLine(r, NOW))?.[0] ?? '').replace(' (this decides)', '')]
   }
   const busy = (parts: (number | undefined)[], load = 11) => {
     const u = usage(steady(load, 2 * parts.length))
@@ -132,9 +132,52 @@ test('how busy the processors were is the mean of the same 5 minutes, only of th
   assert.deepEqual(said(windows), [{ busy: 0.6 }, ', processors 60% busy'])
   // Another device: Orca does not report it, so nothing is said, and nothing is guessed from the load.
   assert.deepEqual(said({ ...busy(Array(8).fill(undefined)), local: false }), [null, ''])
-  // It decides nothing: the same word, reason and numbers whatever it is.
-  const rule = (h: Host) => { const { processors, ...r } = room({ local: true, ...h }); return r }
-  for (const part of [undefined, 0, 0.5, 1]) assert.deepEqual(rule(busy(Array(8).fill(part), 14)), rule({ usage: usage(steady(14, 16)) }))
+})
+
+/** A device that Bot Trace runs on, unless `more` says otherwise, with this load and its processors so busy. */
+const own = (load: number, busy?: number, more: Host = {}, workers = 0, hours = LIGHT) => room({ local: true, usage: usage(steady(load, 20), 0.5, NOW, workers, hours, busy), ...more }, workers)
+
+test('on the device Bot Trace runs on the real use of the processors decides, on another one the load', () => {
+  // 20 minutes after a restart the load is 23 times the cores, and the processors are less than half busy.
+  const restarted = { restartedAt: NOW - 20 * MINUTE }
+  const here = own(228, 0.45, restarted)
+  assert.deepEqual([says(here), here.decidedBy, more(here)], ['room: room for 5 more, up to 11 more if slower is all right', 'real use', [5, 11, 'processors', 'memory']])
+  const there = room({ usage: usage(steady(228, 20), 0.5, NOW, 0, LIGHT) })
+  assert.deepEqual([says(there), there.decidedBy, more(there)], ['full: processors, load 22.8x its cores', 'load', [0, 0, 'processors', 'processors']])
+  // One number for both: free cores by what one worker takes, until 1 time and until 2 times the cores.
+  const plenty = { usage: { ...usage(steady(228, 20), 0.95, NOW, 0, LIGHT, 0.45), total: 640 * 2 ** 30 } }
+  assert.deepEqual(more(own(0, 0, plenty)), [5, 15, 'processors', 'processors'])
+  assert.deepEqual(more(room({ usage: { ...usage(steady(4.5, 20), 0.95, NOW, 0, LIGHT), total: 640 * 2 ** 30 } })), [5, 15, 'processors', 'processors'])
+  // What just started is not in this average either.
+  assert.equal(room({ local: true, usage: usage(steady(4, 20), 0.5, NOW, 0, LIGHT, 0.45) }, 2).more?.fast, 3)
+  // The reason says which one it was.
+  const busy = own(4, 0.84, restarted, 0, [])
+  assert.deepEqual([says(busy), busy.more?.fast, busy.more?.slower], ['busy: processors, 84% busy; restarted 20m ago', 0, 2])
+})
+
+test('from 85% on, and without a reading of it, the load decides as on every other device', () => {
+  const byLoad = (load: number) => says(room({ usage: usage(steady(load, 20), 0.5, NOW, 0, LIGHT) }))
+  for (const busy of [0.85, 0.95, 1, undefined]) {
+    for (const load of [8, 14, 26]) assert.deepEqual([says(own(load, busy)), own(load, busy).decidedBy], [byLoad(load), 'load'], `${busy} at ${load}`)
+  }
+  assert.equal(says(own(26, 0.95)), 'full: processors, load 2.6x its cores')
+  assert.equal(own(26, 0.84).decidedBy, 'real use')
+  // Its text says which one decides; that of another device leaves it to the lines above all of them.
+  const line = (r: Room) => /load [\d.]+x its \d+ cores.*?, (?=memory)/.exec(roomLine(r, NOW))?.[0]
+  assert.equal(line(own(26, 0.42)), 'load 2.6x its 10 cores, processors 42% busy (this decides), ')
+  assert.equal(line(own(26, 0.95)), 'load 2.6x its 10 cores (this decides), processors 95% busy, ')
+  assert.equal(line(own(26)), 'load 2.6x its 10 cores (this decides), how busy its processors are is not known, ')
+  assert.equal(line(room({ usage: usage(steady(26, 20)) })), 'load 2.6x its 10 cores, ')
+})
+
+test('without any load, as on Windows, the real use is enough until 85%, and of another device nothing is known', () => {
+  const blind = (busy?: number, more: Host = {}) => {
+    const u = usage(steady(0, 20), 0.5, NOW, 0, [], busy)
+    return room({ local: true, usage: { ...u, readings: u.readings.map((r) => ({ ...r, load: null })) }, ...more })
+  }
+  assert.deepEqual([says(blind(0.4)), blind(0.4).load, blind(0.4).oneWorker?.cores], ['room: room for 2 more', null, { value: 2, how: 'start' }])
+  assert.ok(roomLine(blind(0.4), NOW).includes('; 10 cores, processors 40% busy (this decides), memory 32 of 64 GB free, '))
+  for (const r of [blind(0.95), blind(), blind(undefined, { local: false })]) assert.deepEqual([says(r), r.decidedBy, r.memoryFor], ['not known: it does not say what its load is', null, 2])
 })
 
 test('what an older version stored stays valid: readings without the processors, and workers with one time only', () => {
@@ -308,7 +351,7 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
     oneWorker: { cores: { value: 1, how: 'compared' }, memory: { value: 2 * GB, how: 'compared' }, learnedFromHours: 72, workersSeen: { least: 0, most: 3 } },
     mostWorkers: null, openWorkers: 2, startedLately: 2, size: { cores: 10, memory: 64 * GB },
     load: { average: 15, cores: 10, perCore: 1.5, readings: 3 },
-    memory: { available: 32 * GB, total: 64 * GB }, processors: null,
+    memory: { available: 32 * GB, total: 64 * GB }, processors: null, decidedBy: 'load',
     usual: { since: `${day}15:20:00.000Z`, load: { middle: 0.4, high: 0.4 }, memory: { middle: 0.5, high: 0.5 } },
     readAt: `${day}16:00:00.000Z`, reachedAt: `${day}16:00:00.000Z`, disk: null, restartedAt: null
   })
@@ -318,7 +361,7 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
 })
 
 test('the rule in words has the numbers of the rule', () => {
-  for (const part of ['reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 2 readings', 'last 5 minutes', 'the work that runs or waits', 'processors are still partly idle', 'only for the device that Bot Trace runs on']) assert.ok(RULE_WORDS.includes(part), part)
+  for (const part of ['reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 2 readings', 'last 5 minutes', 'half of its speed', 'the work that runs or waits', 'processors are still partly idle', 'known and under 85%', 'only for the device that Bot Trace runs on', 'different from two computers']) assert.ok(RULE_WORDS.includes(part), part)
   for (const part of ['last 7 days', '2 cores and 8 GB', 'open for 2 hours', 'between 0.5 and 8 cores', 'between 1 and 16 GB']) assert.ok(LEARN_WORDS.includes(part), part)
   const line = roomLine(room({ usage: usage(steady(1, 20), 0.0999) }), NOW)
   assert.ok(line.includes('memory 6.4 of 64 GB free'), line)

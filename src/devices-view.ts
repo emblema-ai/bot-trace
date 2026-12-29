@@ -152,12 +152,17 @@ function workerChips(rows: readonly { bot: string | null; n: number }[], mac: st
 
 /** What the card leaves out, or nothing where there is no more to say. */
 function detailsOf(room: Room, snap: Snapshot, now: number): string {
-  const { mac, word, more, oneWorker, load, memory, processors, openWorkers, startedLately, disk, error } = room
+  const { mac, word, more, oneWorker, load, memory, processors, decidedBy, openWorkers, startedLately, disk, error } = room
   const fact = (name: string, value: string, note = '') => `<div><dt>${esc(name)}</dt><dd><b>${esc(value)}</b>${note ? ` <span>${esc(note)}</span>` : ''}</dd></div>`
   const learned = oneWorker && learnedWords(oneWorker)
+  // Where there are two of them, the one that decides comes first and says so.
+  const decides = (by: Room['decidedBy']) => (processors && decidedBy === by ? 'the room goes by this' : '')
+  const work = [
+    load ? fact(`Load, last ${RULE.averageOver / 60_000} minutes`, `${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`, decides('load')) : '',
+    processors && memory ? fact(`Processors, last ${RULE.averageOver / 60_000} minutes`, processorsWords(processors), decides('real use')) : ''
+  ]
   const facts = [
-    load ? fact(`Load, last ${RULE.averageOver / 60_000} minutes`, `${timesWords(load.perCore)} its ${plural(load.cores, 'core')}`) : '',
-    processors && memory ? fact(`Processors, last ${RULE.averageOver / 60_000} minutes`, processorsWords(processors)) : '',
+    ...(decidedBy === 'real use' ? work.reverse() : work),
     memory ? fact('Memory', memoryWords(memory)) : '',
     disk ? fact('Disk', diskWords(disk)) : '',
     oneWorker ? fact('One worker takes', takesWords(oneWorker), learned?.startsWith('start') ? 'still learning' : (learned ?? '')) : '',
@@ -248,7 +253,7 @@ function footer(snap: Snapshot, open: boolean, file?: string | null): string {
     `<div class="dev-links"><button class="link" data-action="fold"${attr('data-key', DEVICE_FOLDS.how)} aria-expanded="${open}"${open ? ' aria-controls="dev-how"' : ''}>How this is worked out</button>` +
     `<button class="link" data-action="copy"${attr('data-text', command)} title="Copy the command that gives your bot the same numbers as text">Copy for a bot</button><span class="meta" role="status"></span></div>` +
     (open
-      ? `<div class="dev-how" id="dev-how"><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${LOAD_WORDS} ${PROCESSORS_WORDS}`)}</p>` +
+      ? `<div class="dev-how" id="dev-how"><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${PROCESSORS_WORDS} ${LOAD_WORDS}`)}</p>` +
         `<p>${esc(`${LEARN_WORDS} The curve of up to ${RULE.keepFor / 3_600_000} hours is to look at: it decides nothing. The plugin's settings can set the most workers of a device.`)}</p>` +
         `<p>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</p><code>${esc(command)}</code></div>`
       : '')
@@ -314,7 +319,7 @@ export const DEVICES_CSS = `
 .dev-facts { display: grid; gap: 9px; margin: 0; }
 .dev-facts dt { color: var(--quiet); }
 .dev-facts dd { margin: 0; font-size: 13px; }
-.dev-facts dd span { font-size: 12px; color: var(--quiet); }
+.dev-facts dd span { display: block; font-size: 12px; color: var(--quiet); }
 .dev-who { display: flex; flex-wrap: wrap; gap: 6px; }
 .dev-who h3 { flex-basis: 100%; margin: 0; font-weight: 400; color: var(--quiet); }
 .dev-who .count-chip { font-size: 12px; padding: 3px 10px; }

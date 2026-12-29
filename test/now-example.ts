@@ -23,7 +23,7 @@ export function exampleSnapshot(): Snapshot {
     ...crowd({ bots: 0, pairs: 0 }),
     stuck: [],
     macs: ['Laptop', 'Build Box', 'Spare Box'],
-    hosts: [readOrca('Laptop', { local: true, usage: usage(steady(14, 20), 0.5, CROWD_NOW, 2, [], 0.42) }), readOrca('Build Box', { usage: usage(steady(17, 20), 0.21, CROWD_NOW, 6, learned(72, 1.8, 4.5, [2, 3, 5, 6])) }), readOrca('Spare Box', { usage: usage(steady(3, 20), 0.72, CROWD_NOW, 0, learned(120, 1.8, 3)) })],
+    hosts: [readOrca('Laptop', { local: true, usage: usage(steady(19, 20), 0.5, CROWD_NOW, 2, [], 0.82) }), readOrca('Build Box', { usage: usage(steady(17, 20), 0.21, CROWD_NOW, 6, learned(72, 1.8, 4.5, [2, 3, 5, 6])) }), readOrca('Spare Box', { usage: usage(steady(3, 20), 0.72, CROWD_NOW, 0, learned(120, 1.8, 3)) })],
     botHomes: Object.entries(HOME).map(([name, mac]) => ({ name, mac, id: null })),
     liveWorkers: [
       worker('Release Desk', '1a2b3c', 'working', 6, work('Build the installer for v2.5.0', 120), { items: [installer, item('Release Desk', 44, 'Renew the signing key', 90), item('Release Desk', 47, 'Send the beta to the testers', 300, 'waiting')] }),

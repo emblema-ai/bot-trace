@@ -74,7 +74,7 @@ test('the card has the device that should take the next worker, and the lines th
   const html = show(demo, demoViews().devices, { now: DEMO_NOW })
   assert.deepEqual(names(html), nowOf(demo).roomForNewWorker.servers.map((s) => s.server))
   assert.equal(card(html), 'Start the next worker on Spare Box +8 fit at full speed No workers there now Details')
-  assert.deepEqual(lines(html), ['Laptop processors, load 1.5x its cores +2 if slower', 'Build Box memory, 19% free full'])
+  assert.deepEqual(lines(html), ['Laptop processors, 81% busy +2 if slower', 'Build Box memory, 19% free full'])
   const many = show(five())
   assert.deepEqual(names(many), ['Build Box', 'Laptop', LONG, 'Spare Box', 'Attic Box'])
   assert.deepEqual(lines(many), ['Laptop processors, load 2.1x its cores; memory, 10% free disk nearly full full', `${LONG} cannot be measured not known`, 'Spare Box still measuring not known', 'Attic Box not reachable, last answer 22m ago not known'])
@@ -156,7 +156,8 @@ test('why a device is busy or full stands beside that, in the same words in the 
     [busy('Laptop'), 'processors, load 1.4x its cores'],
     [full('Laptop', { usage: usage(steady(2, 100), 0.18) }), 'memory, 18% free'],
     [free('Laptop', { mostWorkers: 0 }), 'the setting, at most 0 workers'],
-    [restarted, 'processors, load 2.4x its cores; restarted 10m ago']
+    [restarted, 'processors, load 2.4x its cores; restarted 10m ago'],
+    [{ ...restarted, usage: usage(steady(24, 100), 0.8, NOW, 0, [], 0.84) }, 'processors, 84% busy; restarted 10m ago']
   ]
   for (const [host, why] of reasons) {
     const snap = only([host, free('Spare Box', { usage: usage(steady(1, 100), 0.9) })])
@@ -164,7 +165,7 @@ test('why a device is busy or full stands beside that, in the same words in the 
     assert.ok(line.startsWith(`Laptop ${why} `), line)
     const html = show(snap, {}, { device: 'Laptop' })
     // The state first, then why, and what works there after both.
-    assert.match(card(html), new RegExp(`(0 full|\\+3 fit, but slower) ${why} (No|0 of at most 0) workers there now`))
+    assert.match(card(html), new RegExp(`(0 full|\\+\\d fit, but slower) ${why} (No|0 of at most 0) workers there now`))
     const text = nowText(nowOf(snap)).split('ROOM FOR A NEW WORKER')[1].split('\n').find((l) => l.startsWith('- Laptop: '))!
     const tips = [/data-device="Laptop" title="([^"]*)"/.exec(show(snap)), /class="spot-state" title="([^"]*)"/.exec(html)].map((m) => m?.[1])
     assert.ok(tips[0] && tips[0] === tips[1] && text.startsWith(`- Laptop: ${tips[0]}; `), `${tips} in ${text}`)
@@ -236,7 +237,7 @@ test('the details have the rest of the numbers and who works there, each once', 
   const html = show(five(), {}, { device: 'Laptop' })
   assert.equal(
     words(details(html)),
-    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free Disk 41 of 994 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
+    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores the room goes by this Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free Disk 41 of 994 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
   )
   assert.ok(card(html).includes('8 workers there now'))
   // A limit that somebody set stands with the workers, and how sure the estimate is with it.
@@ -252,16 +253,17 @@ test('the details have the rest of the numbers and who works there, each once', 
   assert.ok(!show(homes).includes('Docs Bot'))
 })
 
-test('how busy the processors are stands beside the load, of this computer alone, and why is said once where the numbers are explained', () => {
+test('how busy the processors are stands beside the load, of this computer alone; which one decides stands there, and why where the numbers are explained', () => {
   const here = (more: Partial<Host>) => words(details(show(only([readOrca('Laptop', { local: true, ...more })]))))
-  has(here({ usage: usage(steady(11, 40), 0.5, NOW, 0, [], 0.42) }), 'Load, last 5 minutes 1.1x its 10 cores Processors, last 5 minutes 42% busy Memory')
+  has(here({ usage: usage(steady(11, 40), 0.5, NOW, 0, [], 0.42) }), 'Processors, last 5 minutes 42% busy the room goes by this Load, last 5 minutes 1.1x its 10 cores Memory')
+  has(here({ usage: usage(steady(26, 40), 0.5, NOW, 0, [], 0.95) }), 'Load, last 5 minutes 2.6x its 10 cores the room goes by this Processors, last 5 minutes 95% busy Memory')
   // Not known is never 0%, and while nothing is known of the load either, one of them says so.
-  has(here({ usage: usage(steady(11, 40)) }), 'Processors, last 5 minutes not known')
+  has(here({ usage: usage(steady(11, 40)) }), 'Load, last 5 minutes 1.1x its 10 cores the room goes by this Processors, last 5 minutes not known')
   assert.ok(!here({ usage: usage([11], 0.5, NOW, 0, [], 0.42) }).includes('Processors'))
   // Another device has no such line, and none that looks like a gap.
-  assert.ok(!words(details(show(five(), {}, { device: 'Build Box' }))).includes('Processors'))
+  assert.ok(!/Processors|goes by/.test(words(details(show(five(), {}, { device: 'Build Box' })))))
   const html = words(show(five(), {}, { device: 'Build Box', ...open('how') }))
-  assert.equal(html.split('Orca does not report it for the others').length, 2)
+  assert.equal(html.split('Orca does not report it for the others. So the same device can look different from two computers.').length, 2)
   has(html, 'The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.')
   assert.ok(!words(show(five(), {}, { device: 'Build Box' })).includes('does not report'), 'only there')
 })

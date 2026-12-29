@@ -37,7 +37,7 @@ export const LEARN = {
 /** `compared`: from times with few and with many workers, so it is about this. `shared`: all that is in use
  * divided by the workers, as nothing could be compared, so it is at most this. `start`: not learned yet. */
 export type Learned = { value: number; how: 'compared' | 'shared' | 'start' }
-/** What one worker takes: `cores` of the processor (null where the load cannot be measured) and `memory` in
+/** What one worker takes: `cores` of the processor (null where nothing says how much they do) and `memory` in
  * bytes. `learnedFrom`: how long it was measured for that, in ms, and the numbers of workers seen meanwhile: of the
  * processors, and of the memory only where they cannot be measured. */
 export type Takes = { cores: Learned | null; memory: Learned; learnedFrom: number; seen: { least: number; most: number } | null }
@@ -143,7 +143,7 @@ export function takesOf(usage: Usage, every: number, now: number): Takes {
     })
   const { start, startPart, limits } = LEARN
   const inMemory = rows((h) => h.used * GB)
-  const ofCores = usage.readings.every((r) => r.load === null) ? null : rows(inUse)
+  const ofCores = usage.readings.every((r) => r.load === null && r.busy === undefined) ? null : rows(inUse)
   const counts = (ofCores ?? inMemory).map((r) => r.workers)
   return {
     cores: ofCores && learn(ofCores, Math.min(start.cores, startPart.cores * usage.cores), limits.cores),
