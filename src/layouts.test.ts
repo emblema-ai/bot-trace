@@ -36,7 +36,7 @@ test('every layout shows every bot, every line and You once, at any width', () =
       }
 })
 
-test('in every layout a bot keeps its server colour, its live marks, its badge and its ring, which in Working time is in its middle', () => {
+test('in every layout a bot keeps its server colour, its live marks and its badge; how it stands is an outer ring, or in the Circle in its middle', () => {
   for (const full of [false, true]) {
     const snap = crowd({ bots: 24, items: 12, pairs: 30, full })
     const g = graphOf(snap)
@@ -56,10 +56,12 @@ test('in every layout a bot keeps its server colour, its live marks, its badge a
         assert.ok(rings + dots <= 5 && rings + dots >= Math.min(3, n.live.length), where)
         for (const [kind, drawn] of [['chat', rings], ['worker', dots]] as const) assert.equal(drawn > 0, n.live.some((l) => l.kind === kind), `${kind}: ${where}`)
         assert.equal(/class="badge-count[^>]*>(\d+)</.exec(html)?.[1] ?? '0', String(n.needsYou), where)
-        const outer = name !== 'time'
+        const outer = name !== 'circle'
         assert.equal(html.includes('class="stuck-ring"'), outer && n.stuck > 0, where)
         assert.equal(html.includes('class="idle-ring"'), outer && n.idle && n.stuck === 0, where)
         assert.equal(html.includes('class="time-dot stuck"'), !outer && n.stuck > 0 && n.needsYou === 0, where)
+        assert.equal(html.includes('class="badge middle"'), !outer && n.idle, where)
+        assert.equal(html.includes('class="badge middle soft"'), !outer && n.needsYou > 0 && !n.idle, where)
       }
       assert.ok(marks.needsYou > 0 && marks.stuck.length > 0)
       assert.ok(marks.live.some((b) => b.chats > 0) && marks.live.some((b) => b.workers > 0))
@@ -131,7 +133,7 @@ test('names are escaped in every layout', () => {
 
 test('only the names of the menu are layouts', () => {
   assert.ok(NAMES.every(isLayout))
-  // "graph" is the one that 0.16.0 removed.
-  for (const other of ['', 'graph', 'Circle', 'spiral', 'toString', '__proto__', null, 1, ['circle']]) assert.equal(isLayout(other), false, String(other))
-  assert.deepEqual(NAMES, ['circle', 'time', 'lines', 'closer', 'timeline', 'threads', 'hubs'])
+  // 0.16.0 removed "graph", and 0.21.0 "time", as the Circle has the working time.
+  for (const other of ['', 'graph', 'time', 'Circle', 'spiral', 'toString', '__proto__', null, 1, ['circle']]) assert.equal(isLayout(other), false, String(other))
+  assert.deepEqual(NAMES, ['circle', 'lines', 'closer', 'timeline', 'threads', 'hubs'])
 })

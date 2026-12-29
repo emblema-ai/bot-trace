@@ -10,6 +10,17 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.21.0',
+    date: null,
+    lines: [
+      'The layouts "Circle" and "Working time" are one now, called "Circle". If you had picked "Working time", you see "Circle" after the update.',
+      'Every bot in it has one ring, which fills up with the time the bot worked in the period you picked. A full ring is the bot that worked most, and the busiest have their time beside their name.',
+      'The middle of a bot says how it stands. A number on full orange: the bot stands still until you answer, so start there. A number on soft orange: it needs you, but something of it still runs. A red dot with a white bar: a worker is stuck. The orange and red rings around a bot are gone from the Circle; the other layouts keep them.',
+      'The lines between bots are calmer. The number on a line shows when you point at the line or at one of its bots.',
+      'The counts over the graph have the marks of the layout you see. In the Circle, "idle" now also counts a bot that has a stuck worker, and so does the text for your bots.'
+    ]
+  },
+  {
     version: '0.20.0',
     date: '2026-12-29',
     lines: [

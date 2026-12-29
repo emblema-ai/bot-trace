@@ -2,7 +2,7 @@
 // swimlane, and the Stuck and Waiting on you lists. The panel script only puts this on the page.
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
-import { CROWD_NOW, crowd, liveRow } from '../test/crowd'
+import { CROWD_NOW, crowd, liveRow, workTimes } from '../test/crowd'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
 import { YOU, buildGraph, devicesOf, edgeId } from './graph'
 import { DEFAULT_LAYOUT, LAYOUTS, type LayoutName } from './layouts'
@@ -53,7 +53,7 @@ test('the panel opens on the graph, with filters, counts, the legend and what wa
   const html = view()
   assert.match(html, /<button role="tab" class="tab" data-tab="graph" aria-selected="true">Graph<\/button>/)
   assert.match(html, /data-tab="ball" aria-selected="false">Who has the ball</)
-  assert.ok(html.indexOf('class="bt-graph"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
+  assert.ok(html.indexOf('class="bt-graph circle"') > 0 && html.indexOf('class="bt-graph circle"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
   for (const filter of ['mac', 'bot', 'window']) assert.ok(html.includes(`data-filter="${filter}"`))
   assert.match(html, /<select data-filter="mac" aria-label="Server" title="Server"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
   // Needs you counts the items and stuck the bots, and both jump to their lists.
@@ -109,8 +109,8 @@ test('a picked bot that is idle says so; one with a live worker does not', () =>
 test('the legend is two short rows above the graph until it is opened', () => {
   const html = view()
   const line = key(html)
-  assert.ok(html.includes('class="bt-graph"'))
-  assert.ok(html.indexOf('data-legend') < html.indexOf('class="bt-graph"'), 'the legend comes before the graph')
+  assert.ok(html.includes('class="bt-graph circle"'))
+  assert.ok(html.indexOf('data-legend') < html.indexOf('class="bt-graph circle"'), 'the legend comes before the graph')
   // The rows have each Orca's colour with the bots that live on it and the workers that run on it, and
   // a bar of how each is split. Both of the fixtures' live workers run on Build Box: one Orca has no bar.
   const row = (name: string) => new RegExp(`<span class="dev-label">${name}</span>(.*?)(?=<span class="dev-label">|<span class="more">)`).exec(line)![1]
@@ -119,8 +119,11 @@ test('the legend is two short rows above the graph until it is opened', () => {
   assert.match(row('Bots'), /<span class="bar"[^>]* role="img" aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="mac-0" style="flex-grow:3"><\/i><i class="mac-1" style="flex-grow:8"><\/i><\/span>/)
   assert.ok(!row('Workers').includes('class="bar"'))
   assert.match(line, /<span class="more">Explain /)
-  // The graph's marks are on the chips, once each.
-  for (const mark of ['key-badge blank', 'key-ring idle', 'key-ring', 'key-live', 'key-live chat']) assert.equal(count(html.slice(0, html.indexOf('data-legend')), `<i class="${mark}"></i>`), 1, mark)
+  // The graph's marks are on the chips: full orange for needs you and for idle, soft orange for needs you too.
+  const over = html.slice(0, html.indexOf('data-legend'))
+  for (const [mark, times] of [['key-badge blank', 2], ['key-badge blank soft', 1], ['key-live', 1], ['key-live chat', 1]] as const) assert.equal(count(over, `<i class="${mark}"></i>`), times, mark)
+  assert.equal(count(over, '<svg class="key-stuck"'), 1)
+  assert.ok(!over.includes('key-ring'))
   assert.match(view({ explain: true }), /<details class="legend" data-legend open>/)
   // Opened, it explains every mark and every state.
   assert.match(html, /Handoffs and questions between two bots in the last 7 days\. Thicker means more, and an arrowhead points at each bot that got one/)
@@ -128,7 +131,9 @@ test('the legend is two short rows above the graph until it is opened', () => {
   assert.match(html, /<svg class="key-line medium"[^>]*>.{0,120}<\/svg><\/dt><dd>Medium: the last one is at most 6 hours old<\/dd>/)
   assert.match(html, /<svg class="key-line faint"[^>]*>.{0,120}<\/svg><\/dt><dd>Faint: older than that<\/dd>/)
   assert.match(html, /The server a bot lives on: teal is Laptop, blue is Build Box/)
-  assert.match(html, /<span class="key-ring idle"><\/span><\/dt><dd>Idle: it needs you and nothing of it is running/)
+  assert.match(html, /<span class="key-badge">3<\/span><\/dt><dd>Idle: so many items wait on you, and nothing of the bot runs until you answer\. Answer these bots first<\/dd>/)
+  assert.match(html, /<span class="key-badge soft">3<\/span><\/dt><dd>So many items wait on you, but something of the bot still runs, or its server was not fully read<\/dd>/)
+  assert.match(html, /<svg class="key-stuck"[^>]*>.{0,200}<\/svg><\/dt><dd>A worker of this bot is stuck, and the bot needs nothing from you\./)
   assert.match(html, /<span class="key-live"><\/span><\/dt><dd>One dot is one live worker\. Live means its session is open, not that it is busy<\/dd>/)
   assert.match(html, /<span class="key-live chat"><\/span><\/dt><dd>One small ring is one chat of the bot&#39;s own that works right now: its Home chat or another one\. A chat that is only open, or waits for an answer, has none<\/dd>/)
   assert.match(html, /The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work\./)
@@ -204,7 +209,7 @@ test('the server filter shows only with more than one Orca, and a server no long
 
 test('Who has the ball lists stuck workers, items and the traces by state', () => {
   const html = view({ tab: 'ball' })
-  assert.ok(!html.includes('class="bt-graph"'))
+  assert.ok(!html.includes('class="bt-graph'))
   assert.match(html, /<h2>Stuck <span class="n">2<\/span><\/h2>/)
   assert.match(html, /Hit its usage limit and stopped working: Weekly limit reached\. Resets Dec 13 at 5am\./)
   assert.match(html, /Who has the ball \(\d+\)/)
@@ -517,7 +522,7 @@ test('Open chat says beside its own button that it is opening, then a short line
 const menu = (html: string) => /<select data-filter="layout"[^>]*>(.*?)<\/select>/.exec(html)?.[1]
 
 test('Layout is the last choice of the filter row, on the Graph tab only, and Circle is the default', () => {
-  const ORDER = ['Circle', 'Working time', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
+  const ORDER = ['Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
   const names = [...menu(view())!.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)</g)].map((m) => ({ value: m[1], picked: m[2] !== undefined, label: m[3] }))
   assert.deepEqual(names.map((n) => n.label), ORDER)
   assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
@@ -545,9 +550,27 @@ test('who still has the removed layout "graph" stored sees Circle, picked in the
   assert.match(view(ui), /data-tab="graph" aria-selected="true">Graph<\/button>/)
 })
 
+test('who had picked "Working time", which is a part of the Circle now, sees the Circle, picked in the menu, and keeps all the rest', () => {
+  const ring = { talk: ['Release Desk', 'Docs Bot'], quiet: ['Test Bench'], at: FIXTURE_NOW }
+  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'time', ring, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true, deviceDetails: false, known: NEWS[1].version }
+  const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
+  assert.deepEqual(ui, { ...old, layout: 'circle' })
+  const snapshot: Snapshot = { ...fixtureList().snapshot!, workTimes: workTimes([['Release Desk', BOX, 30, 90]]) }
+  const html = view(ui, { answer: { ...fixtureList(), snapshot } })
+  assert.deepEqual([...menu(html)!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
+  assert.ok(!/callout danger|could not draw|Nothing to show/.test(html))
+  // The picture has every bot of that server, and its time.
+  const picture = /<svg [^>]*class="bt-graph circle focus"[^]*?<\/svg>/.exec(html)![0]
+  for (const b of snapshot.botHomes.filter((b) => b.mac === BOX)) assert.ok(picture.includes(`data-node="${b.name}"`), b.name)
+  assert.match(picture, /<tspan class="after"[^>]*>10h<\/tspan>/)
+  assert.match(html, /<option value="circle" selected>Circle<\/option>/)
+  // What the panel stores from then on is the Circle.
+  assert.equal(normalizeUi(JSON.parse(JSON.stringify(ui))).layout, 'circle')
+})
+
 test('the picked layout is remembered, and one it does not know falls back to Circle', () => {
   for (const layout of Object.keys(LAYOUTS)) assert.equal(normalizeUi(JSON.parse(JSON.stringify({ ...DEFAULT_UI, layout }))).layout, layout)
-  for (const layout of ['graph', 'spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'circle', String(layout))
+  for (const layout of ['graph', 'time', 'spiral', '', null, 3, 'toString', undefined]) assert.equal(normalizeUi({ layout }).layout, 'circle', String(layout))
   assert.equal(normalizeUi({ ring: { talk: 'x' } }).ring, null)
   const ring = { talk: ['Docs Bot'], quiet: ['Release Desk'], at: 5 }
   assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify({ ring }))).ring, ring)
@@ -555,8 +578,8 @@ test('the picked layout is remembered, and one it does not know falls back to Ci
 
 test('a layout changes the picture, its marks and what Explain says of it, and nothing else on the page', () => {
   const place = /<div class="legend-body">[^]*?<\/div><\/details>(<p class="graph-note">[^<]*<\/p>)?/
-  // Working time has no outer rings, so the badges over it show none: a red dot for stuck, and nothing for idle.
-  const marks = (html: string) => html.replace(/(<(?:span|button) class="chip m-(?:idle|stuck)[^>]*>)(?:<i class="key-ring(?: idle)?"><\/i>|<svg class="key-stuck".*?<\/svg>)?/g, '$1')
+  // The Circle has no outer rings, so the counts over it show none: the two oranges, and a red dot for stuck.
+  const marks = (html: string) => html.replace(/(<(?:span|button) class="chip m-(?:waiting|idle|stuck)[^>]*>)(?:<i class="key-(?:ring|badge)[^>]*><\/i>|<svg class="key-stuck".*?<\/svg>)+/g, '$1')
   const rest = (html: string) => marks(html.replace(/<svg [^>]*class="bt-graph[^]*?<\/svg>/, '').replace(/<select data-filter="layout"[^]*?<\/select>/, '').replace(place, ''))
   const svg = (html: string) => /<svg [^>]*class="bt-graph[^]*?<\/svg>/.exec(html)![0]
   const seen = new Set<string | undefined>()
@@ -569,12 +592,16 @@ test('a layout changes the picture, its marks and what Explain says of it, and n
   }
   // Every layout has a picture and an explanation of its own.
   assert.equal(seen.size, 2 * Object.keys(LAYOUTS).length)
-  // The badges over it have the marks of the picture. That of idle says its names in either case.
-  const badge = (layout: LayoutName, name: string) => new RegExp(`<(?:span|button) class="chip m-${name}[^>]*>(?:<[iu]|<svg|[^<]*<b)[^>]*>`).exec(view({ layout }))![0]
+  // The counts over it have the marks of the picture.
+  const chip = (layout: LayoutName, name: string) => new RegExp(`<(?:span|button) class="chip m-${name}[^>]*>((?:<i [^>]*></i>|<svg.*?</svg>)*)`).exec(view({ layout }))!
+  const [full, soft] = ['<i class="key-badge blank"></i>', '<i class="key-badge blank soft"></i>']
   for (const layout of Object.keys(LAYOUTS) as LayoutName[]) {
-    assert.equal(/class="key-ring idle"/.test(badge(layout, 'idle')), layout !== 'time', layout)
-    assert.match(badge(layout, 'idle'), /title="Idle until you answer: /)
-    assert.match(badge(layout, 'stuck'), layout === 'time' ? /data-jump="stuck".*<svg class="key-stuck"/ : /data-jump="stuck".*<i class="key-ring"/)
+    const circle = layout === 'circle'
+    assert.equal(chip(layout, 'waiting')[1], circle ? full + soft : full, layout)
+    assert.equal(chip(layout, 'idle')[1], circle ? full : '<i class="key-ring idle"></i>', layout)
+    assert.match(chip(layout, 'stuck')[1], circle ? /^<svg class="key-stuck"/ : /^<i class="key-ring"><\/i>$/, layout)
+    assert.match(chip(layout, 'idle')[0], /title="Idle until you answer: /)
+    assert.match(chip(layout, 'stuck')[0], /data-jump="stuck"/)
   }
 })
 
@@ -588,6 +615,8 @@ test('Explain has the marks of the layout that shows, and no others', () => {
     ['class="key-ring"', /class="stuck-ring"/],
     ['class="key-ring idle"', /class="idle-ring"/],
     ['class="key-stuck"', /class="time-dot stuck"/],
+    ['class="key-badge soft"', /class="badge middle soft"/],
+    ['class="key-time"', /class="time-rest"/],
     ['class="key-wait idle"', /class="wait-box"/],
     ['class="key-cell bright"', /<circle class="cell-dot"/],
     ['class="key-cell square"', /<rect class="cell-dot"/]

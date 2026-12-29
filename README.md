@@ -7,7 +7,7 @@ it has saved.
 ## What it tells you at a glance
 
 1. **The whole picture.** Every bot is on one graph with You, in a circle around you unless you pick
-   one of six other layouts, and lines show who hands work to whom. A bright line is what happens
+   one of five other layouts, and lines show who hands work to whom. A bright line is what happens
    now, or a question that still has no answer; a faint one is old. Point at a bot to see only its
    lines, and click a bot for its work, or a line for the messages behind it.
 2. **How your bots and their workers are spread over your devices.** A bot's colour is the device it
@@ -19,16 +19,17 @@ it has saved.
 4. **Which bots have work running.** Under a bot, each green dot is one of its workers, live now, and
    each small green ring is one of its own chats that works right now, such as its Home chat. Click
    **live** above the graph for [a list of them all](#the-list-of-what-is-live).
-5. **Which bots are idle because of you.** An orange ring: the bot needs you and nothing of it runs
-   until you answer. That is lost time, so answer these bots first.
-6. **Which bots worked most.** Pick **Working time** in the Layout menu: the ring around a bot fills up with
-   the time it and its workers worked. See [Working time](#working-time).
+5. **Which bots are idle because of you.** In the circle, the number is on full orange: the bot needs you and
+   nothing of it runs until you answer. That is lost time, so answer these bots first. A number on soft
+   orange needs you too, but something of the bot still runs.
+6. **Which bots worked most.** In the circle, the ring around a bot fills up with the time it and its
+   workers worked. See [The Circle](#the-circle).
 
 A green dot is a worker the bot started. Its session is open, which does not mean that it is busy. A
 small green ring is a chat in the bot's own folder, and it is there only while that chat works. A chat
 that is just open has none, and neither has one that waits for a permission or for your answer. A
-worker that is also in the list of chats counts once, as a worker. A bot with a stuck worker keeps its
-red ring.
+worker that is also in the list of chats counts once, as a worker. A bot can have green dots and a
+stuck worker at once.
 
 It also says **which workers are stuck, and why** (a permission prompt, a usage limit, an error, a
 worker that stopped without reporting, mail that did not arrive, or a worker that says it is
@@ -63,16 +64,17 @@ A sidebar panel, **Bot Trace**, with four tabs:
 
 - **Graph**: your bots and **You**, in a circle unless you pick another of the
   [layouts](#the-layouts). In the circle, two bots share one line for their handoffs and questions
-  in the period: thicker for more, with an arrowhead at each bot that got one. From two on, a number
-  counts them, both ways together. The line is bright while the last one is at most 1 hour old,
-  medium up to 6 hours and faint after that, for either period. A question without an answer keeps
-  its line bright. Dashed lines point at You for items in Needs you. Badges count those items, a red
-  ring marks a bot with a stuck worker, an orange ring an idle one. Under a bot, green dots are live
-  workers and small green rings its own chats at work.
+  in the period: thicker for more, with an arrowhead at each bot that got one. Point at a line, or at
+  one of its bots, and from two on a number counts them, both ways together. The line is bright while
+  the last one is at most 1 hour old, medium up to 6 hours and faint after that, for either period. A
+  question without an answer keeps its line bright. Dashed lines point at You for items in Needs you.
+  The ring around a bot is the time it worked, and its middle says how it stands: see
+  [The Circle](#the-circle). Under a bot, green dots are live workers and small green rings its own
+  chats at work.
   Point at a bot, or reach it with the keyboard, to see only its lines. Click a bot for its items,
   stuck and live workers, its own chats at work and its work, and double click it to open its chat;
   click a line for the messages between two bots, and who wrote to whom. The marks above the graph
-  count what is on it:
+  count what is on it, and look as they do in the layout you picked:
   **needs you** counts items, **idle** and **stuck** count bots, **live** counts workers and
   bots' own chats at work, and **moving** counts pieces of work. **live** opens
   [the list of what is live](#the-list-of-what-is-live), **needs you** and **stuck** take you to
@@ -102,13 +104,12 @@ everything again.
 
 ### The layouts
 
-The **Layout** menu on the Graph tab has seven. They show the same bots, items and mail, and Bot Trace
+The **Layout** menu on the Graph tab has six. They show the same bots, items and mail, and Bot Trace
 keeps the one you pick.
 
 | Layout | How it shows your bots |
 | --- | --- |
-| **Circle**, the default | In a ring around You: bots that write to each other most sit side by side, and those without mail at the bottom. |
-| **Working time** | The Circle again, with a ring around each bot that fills up with the time it worked. See [Working time](#working-time). |
+| **Circle**, the default | In a circle around You: bots that write to each other most sit side by side, and those without mail at the bottom. A ring around each fills up with the time it worked. See [The Circle](#the-circle). |
 | **Lines** | One row for each bot: on the left bows for the mail between them, on the right what each asks you. |
 | **Closer to you** | You are the bar, and the longer a bot waits for you, the closer it stands. |
 | **Timeline** | One row for each bot, with time from left to right: how long each item waits, and when each message went. |
@@ -119,39 +120,52 @@ In Lines, Timeline, Threads and Hubs the bots that need you are at the top, the 
 Circle a bot keeps its place while mail comes in, and in Closer to you its row; at most once a day
 the order is worked out again.
 
+The Circle says in the middle of a bot how it stands. The other five have an orange badge with the number of
+items that wait on you, a red ring round a bot with a stuck worker, and an orange ring round an idle one. A bot
+that is both has the red ring, and counts there as stuck only.
+
+**New in 0.21.0: Circle and Working time are one.** The layout **Working time** is gone from the menu, and the
+Circle shows what it did. If you had picked it, you see Circle now.
+
 **New in 0.16.0: one layout less.** The layout **Graph** is gone from the menu. If you had picked it,
 you see Circle now. The tab keeps its name.
 
-### Working time
+### The Circle
 
-**New in 0.18.0.** This layout has every bot where the Circle has it, a dot with a ring around it. The ring
-fills up, clockwise from the top, with the time the bot worked in the last 24 hours or 7 days: its own chats
-and all its workers together, on every server. **A full ring is the bot that worked most**, or one hour if
-none worked that long. The busiest, up to six, say their time beside their name, such as "5h 20m", from 10
-hours on in whole hours. Point at a bot, or click it, to see how much of it was its own chats and how much its
-workers; the details also say on which server. The mail steps back, and what needs you is as strong as in the
-Circle.
+Every bot is a dot with one ring around it.
 
-**The ring only says how long a bot worked**, and no bot has a second one around it. How a bot stands is in the
-middle of its ring:
+**The ring says how long the bot worked.** It fills up, clockwise from the top, with the time in the last 24 hours
+or 7 days: the bot's own chats and all its workers together, on every server. A full ring is the bot that worked
+most, or one hour if none worked that long. The busiest, up to six, say their time beside their name, such as
+"5h 20m", from 10 hours on in whole hours. Point at a bot, or click it, to see how much of it was its own chats
+and how much its workers; the details also say on which server.
 
-- **An orange number**: so many of its items wait on you.
+**The middle says how the bot stands:**
+
+- **A number on full orange**: so many of its items wait on you, and the bot is idle: nothing of it runs until you
+  answer. Start with these.
+- **A number on soft orange**, dark in a dark theme and pale in a light one: so many of its items wait on you, but
+  something of the bot still runs, or its server was not fully read.
 - **A red dot with a white bar**: a worker of it is stuck, and nothing of the bot waits on you. If something does,
-  you see the orange number, as that is what you can act on.
+  you see the number, as that is what you can act on. Point at the bot to read that a worker is stuck too.
 - **The colour of its server**: neither.
 
-Point at a bot to read all of it, also that a worker is stuck behind an orange number, or that the bot is idle until
-you answer. **idle** and **stuck** above the graph count these bots here too, and pointing at **idle** names them;
-one that is idle and has a stuck worker counts as stuck, as in the other layouts.
+**needs you**, **idle** and **stuck** above the graph have the same marks. **idle** counts each number on full
+orange, so also a bot that has a stuck worker too, and pointing at it names them all.
 
-One measure holds for all: half a ring is half the time of a full one. Under 3% is drawn as 3%, so that it can
-be seen. A bot that is faint as a whole did not work, or less than half a percent of a full ring. Two workers
-side by side for an hour are 2 hours, so a bot can have more than 24 hours in a day.
+One measure holds for all rings: half a ring is half the time of a full one. Under 3% is drawn as 3%, so that it
+can be seen. A bot with a faint dot did not work, or less than half a percent of a full ring. Two workers side by
+side for an hour are 2 hours, so a bot can have more than 24 hours in a day.
+
+### Working time
+
+**On a new install the rings are empty at first.** A line over the graph says that they fill up, and the first
+numbers come after a minute or two.
 
 Orca does not keep how long a bot worked, so Bot Trace adds it up itself. Each minute it looks at which chats
 work and since when, with commands it runs anyway. It reads no chat for this, and counts no tokens.
 
-- **It starts to count when 0.18.0 first runs.** Until the period is covered, a line over the picture says
+- **It starts to count when 0.18.0 first runs.** Until the period is covered, a line over the graph says
   since when. Nothing is guessed for the time before.
 - **What is work.** A chat that works, and a worker that waits for a command it started. At rest, or waiting for
   your answer or a permission, is no work.
@@ -160,7 +174,7 @@ work and since when, with commands it runs anyway. It reads no chat for this, an
   answers in a row can count for less than they were.
 - **When Bot Trace cannot look**, nothing counts: while Orca is closed, the computer sleeps or a server does not
   answer for more than 3 minutes. Bots on other servers may work on in that time. If that comes to more than
-  15 minutes, the line over the picture says how much is missing, and **Explain** says of which server.
+  15 minutes, the line over the graph says how much is missing, and **Explain** says of which server.
 - **Each chat counts once**, by its session: a worker with several items, one that two servers list, and all
   follow-ups in one session. A bot with a new name keeps its time.
 - **A worker whose bot is not known** counts for its bot as soon as that is known. Until then it is on no bot, and
@@ -558,6 +572,10 @@ they are `null`. A `note` says what they do not tell, and that commits of [relea
 **New in 0.20.0: when the device was restarted.** In `now.json`, each device in `roomForNewWorker` has `restartedAt`, which
 is `null` for every one but the device Bot Trace runs on. The reason in the text says it for half an hour.
 
+**Changed in 0.21.0: which bots are idle.** In `now.json`, `idle` now also has the idle bots that have a stuck worker
+too, and so has the line in the text. They are the bots that **idle** counts in the Circle while no server or bot is
+picked above it.
+
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
 bot** copies it:
@@ -805,7 +823,7 @@ The listing images in `media/` show the demo in `test/demo.ts`: the same made-up
 nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that
 has room. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
 the cover leaves out the lists below the graph. `live.png` has the list of what is live beside the
-graph, and `devices.png` the tab Devices twice: as it opens, with its details, and after a click on another device. `layouts.png` puts the graphs of the seven layouts beside each other, the Timeline over 24 hours
+graph, and `devices.png` the tab Devices twice: as it opens, with its details, and after a click on another device. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
 and the rest over 7 days. The picture of the Metrics tab shows the numbers and bots of
 `test/demo-metrics.ts`.
 

@@ -204,25 +204,34 @@ function named(names: string[], none: string, some: string): string {
 /** The items that wait on the user, and how many bots they are from, for the tooltip of their number. */
 const itemsFrom = (items: readonly NeedsYouItem[]) => `${plural(items.length, 'item')} from ${plural(new Set(items.map((i) => i.bot)).size, 'bot')} in Needs you. Go to the list`
 
-/** The dot of a bot with a stuck worker in Working time. */
+/** The dot of a bot with a stuck worker in the Circle. */
 const KEY_STUCK = `<svg class="key-stuck" width="12" height="12" aria-hidden="true">${stuckDot(6, 6, 6)}</svg>`
+
+/** The marks of what a layout says of a bot, for the counts over the graph: the Circle says it in the middle of a
+ * bot, the others with an outer ring and a badge. Two for needs you there: an idle bot, and one that still runs. */
+const chipMarks = (layout: LayoutName): Record<'needsYou' | 'idle' | 'stuck', string> =>
+  layout === 'circle'
+    ? { needsYou: '<i class="key-badge blank"></i><i class="key-badge blank soft"></i>', idle: '<i class="key-badge blank"></i>', stuck: KEY_STUCK }
+    : { needsYou: '<i class="key-badge blank"></i>', idle: '<i class="key-ring idle"></i>', stuck: '<i class="key-ring"></i>' }
 
 /**
  * The counts over the graph, which are its legend too: each chip has the mark it counts. Needs you
- * counts the items, as the number on You does: a bot can have many. Idle and stuck count the bots
- * that carry the ring; in Working time, where no bot has an outer ring, stuck has the red dot and idle
- * no mark. Live counts the small marks under the bots: a dot for each worker, a ring for each chat of a
+ * counts the items, as the number on You does: a bot can have many. Idle and stuck count the bots.
+ * Live counts the small marks under the bots: a dot for each worker, a ring for each chat of a
  * bot's own at work; it opens the list of them. Moving counts pieces of work, which have no mark.
  */
 function markChips(graph: Graph, moving: number, listed: boolean, layout: LayoutName): string {
   const m: Marks = graphMarks(graph)
+  const mark = chipMarks(layout)
+  // The full orange of an idle bot is there whether a worker of it is stuck or not; a red ring takes the place of the orange one.
+  const idle = layout === 'circle' ? m.idle : m.idle.filter((bot) => !m.stuck.includes(bot))
   const live = liveCount(m.live)
   const cls = (mark: string, n: number) => `class="chip m-${mark}${n === 0 ? ' zero' : ''}"`
   return (
     '<div class="chips marks">' +
-    `<button ${cls('waiting', m.needsYou)} data-jump="waiting"${attr('title', itemsFrom(graph.items))}><i class="key-badge blank"></i>${times('needs you', m.needsYou)}</button>` +
-    `<span ${cls('idle', m.idle.length)}${attr('title', named(m.idle, 'No bot is idle', 'Idle until you answer'))}>${layout === 'time' ? '' : '<i class="key-ring idle"></i>'}${times('idle', m.idle.length)}</span>` +
-    `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}>${layout === 'time' ? KEY_STUCK : '<i class="key-ring"></i>'}${times('stuck', m.stuck.length)}</button>` +
+    `<button ${cls('waiting', m.needsYou)} data-jump="waiting"${attr('title', itemsFrom(graph.items))}>${mark.needsYou}${times('needs you', m.needsYou)}</button>` +
+    `<span ${cls('idle', idle.length)}${attr('title', named(idle, 'No bot is idle', 'Idle until you answer'))}>${mark.idle}${times('idle', idle.length)}</span>` +
+    `<button ${cls('stuck', m.stuck.length)} data-jump="stuck"${attr('title', `${plural(graph.stuck.length, 'stuck worker')}. Go to the list`)}>${mark.stuck}${times('stuck', m.stuck.length)}</button>` +
     `<button ${cls('live', live.all)} data-action="live" aria-expanded="${listed}"${listed ? ' aria-controls="live-list"' : ''}${attr('title', `${named(m.live.map((b) => `${b.name} ×${b.workers + b.chats}`), 'No bot has a live worker or a chat at work', `${liveWords(live)}. In ${plural(m.live.length, 'bot')}`)}. ${listed ? 'Close' : 'Open'} the list`)}><i class="key-live"></i><i class="key-live chat"></i>${times('live', live.all)}${icon('down')}</button>` +
     `<span class="chip s-moving" title="Pieces of work with mail in the last 6 hours, neither stuck, waiting on you nor done">${times('moving', moving)}</span>` +
     '</div>'
@@ -231,8 +240,7 @@ function markChips(graph: Graph, moving: number, listed: boolean, layout: Layout
 
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
-  circle: 'Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the ring is put in a new order.',
-  time: 'The places are those of the Circle. The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server.',
+  circle: 'The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server. Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the bots are put in a new order.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
   timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
@@ -251,7 +259,7 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
     [mark('medium'), `Medium: ${one} is at most 6 hours old`],
     [mark('faint'), 'Faint: older than that']
   ]
-  const mailRows: [string, string][] = [[line('bright', true), `${mail}. Thicker means more, and an arrowhead points at each bot that got one`], ...levels(line)]
+  const mailRows = (more: string): [string, string][] => [[line('bright', true), `${mail}. Thicker means more, and an arrowhead points at each bot that got one${more}`], ...levels(line)]
   const toYou: [string, string] = [line('needs-you'), 'Items a bot put in Needs you']
   const asks: [string, string] = ['<span class="key-age">4h</span>', 'The item that waits on you longest, and for how long. +2 means two more items of this bot']
   switch (layout) {
@@ -271,19 +279,17 @@ function lineKey(period: string, layout: LayoutName): [string, string][] {
       return [[line('bright', true), `${mail}. Thicker means more. An arrowhead points at each bot that got one, and a dot is at a bot that only wrote`], ...levels(line), asks]
     case 'hubs':
       return [[cell('bright'), `${mail}, the one of the row and the one of the column. Bigger means more`], [cell('square'), 'The same with a bot that has no column. +2 means two more of them'], ...levels(cell), asks]
-    case 'time':
+    case 'lines':
+      return [...mailRows(''), asks]
+    case 'circle':
       return [
         [
           `<svg class="key-time" width="22" height="22" aria-hidden="true">${timeDot({ x: 11, y: 11, r: 10 }, 0.7)}</svg>`,
-          `How long a bot worked in ${period}. A full ring is the bot that worked most, or one hour if none worked that long. Faint as a whole: no work, or next to none. Its own chats and all its workers count together, on every server, so a bot can have more hours than the clock`
+          `How long a bot worked in ${period}. A full ring is the bot that worked most, or one hour if none worked that long. An empty ring: no work, or next to none; the bot is faint then, once another one worked for an hour. Its own chats and all its workers count together, on every server, so a bot can have more hours than the clock`
         ],
-        ...mailRows,
+        ...mailRows('. Point at one, or at a bot, to see how many'),
         toYou
       ]
-    case 'lines':
-      return [...mailRows, asks]
-    default:
-      return [...mailRows, toYou]
   }
 }
 
@@ -292,9 +298,12 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
   const macs = devices.filter((d) => d.index < HOST_COLORS)
   const unknown = devices.reduce((sum, d) => sum + (d.workers?.unknownBot ?? 0), 0)
   const [asks, stuck, idle]: [string, string][][] =
-    layout === 'time'
+    layout === 'circle'
       ? [
-          [['<span class="key-badge">3</span>', 'How many items wait on you. If nothing of the bot is running, it is idle until you answer: answer these bots first. Point at a bot, or at idle above the graph, to see which are']],
+          [
+            ['<span class="key-badge">3</span>', 'Idle: so many items wait on you, and nothing of the bot runs until you answer. Answer these bots first'],
+            ['<span class="key-badge soft">3</span>', 'So many items wait on you, but something of the bot still runs, or its server was not fully read']
+          ],
           [[KEY_STUCK, 'A worker of this bot is stuck, and the bot needs nothing from you. One that needs you too has its orange number; point at it to see that a worker is stuck']],
           []
         ]
@@ -729,7 +738,7 @@ function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone
   const svg = drawLayout(ui.layout, graph, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now), times: snap.workTimes && timeByBot(snap.workTimes, ui.window) })
   const devices = devicesOf(snap, graph, ui.bot)
   const pick = selectionPanel(graph, snap, devices, { ...ui, selection }, now)
-  const byTime = ui.layout === 'time'
+  const byTime = ui.layout === 'circle'
   const note = byTime ? timeNote(snap.workTimes, ui.window, now) : ''
   return (
     renderLegend(ui.explain, { devices, width: width - PADDING, period: PERIOD_LABEL[ui.window], layout: ui.layout, more: byTime ? timeWords(snap, ui.window) : '' }) +
@@ -914,7 +923,8 @@ export type { OpenState }
 export const PANEL_CSS = `
 :root { color-scheme: light dark; }
 body { margin: 0; font: 13px/1.45 var(--orca-font-sans, system-ui, sans-serif); color: var(--orca-foreground); background: var(--orca-background); }
-.bt { padding: 10px 12px 28px; --bt-amber: color-mix(in srgb, #d97706 78%, var(--orca-foreground)); --bt-red: color-mix(in srgb, #ef4444 78%, var(--orca-foreground)); --bt-green: color-mix(in srgb, #22c55e 80%, var(--orca-foreground)); --bt-line: color-mix(in srgb, var(--orca-foreground) 13%, transparent); --bt-raise: color-mix(in srgb, var(--orca-foreground) 4%, var(--orca-background)); }
+.bt { padding: 10px 12px 28px; --bt-amber: color-mix(in srgb, #d97706 78%, var(--orca-foreground)); --bt-red: color-mix(in srgb, #ef4444 78%, var(--orca-foreground)); --bt-green: color-mix(in srgb, #22c55e 80%, var(--orca-foreground)); --bt-line: color-mix(in srgb, var(--orca-foreground) 13%, transparent); --bt-raise: color-mix(in srgb, var(--orca-foreground) 4%, var(--orca-background)); --bt-soft: #4a3208; --bt-soft-ink: #fbbf24; }
+.light .bt { --bt-soft: #fce5bd; --bt-soft-ink: #7a4300; }
 .bt button:focus-visible, .bt select:focus-visible, .bt summary:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 1px; }
 .icon { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .icon.down { transition: transform .15s; }
@@ -1058,7 +1068,9 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .pick { border-top: 2px solid var(--orca-primary); padding-top: 8px; }
 .graph-wrap { overflow-x: auto; margin: 0 -12px; }
 .key-badge { display: inline-block; min-width: 14px; height: 14px; line-height: 14px; border-radius: 7px; background: #f59e0b; color: #1f1300; font-weight: 700; text-align: center; font-size: 10px; }
+.key-badge.soft { background: var(--bt-soft); color: var(--bt-soft-ink); }
 .key-badge.blank { min-width: 11px; width: 11px; height: 11px; border-radius: 50%; }
+.key-badge.blank.soft { margin: 0 1.5px; box-shadow: 0 0 0 1.5px var(--orca-background); }
 .key-ring { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 2px solid #ef4444; vertical-align: -1px; }
 .key-ring.idle { border-color: #f59e0b; }
 .key-stuck { display: inline-block; vertical-align: -2px; }
@@ -1088,6 +1100,8 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 .bt-graph .badge { fill: #f59e0b; stroke: var(--orca-background); stroke-width: 1.5; }
 .bt-graph .badge-count { fill: #1f1300; font-size: 10px; font-weight: 700; text-anchor: middle; pointer-events: none; }
 .bt-graph .badge.middle { stroke: none; }
+.bt-graph .badge.soft { fill: var(--bt-soft); }
+.bt-graph .badge-count.soft { fill: var(--bt-soft-ink); }
 .bt-graph .badge-count.middle { font-size: 8.5px; }
 .bt-graph .badge-count.long { font-size: 7.5px; }
 .bt-graph .live-dot { fill: #22c55e; }

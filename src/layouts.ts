@@ -1,6 +1,7 @@
 // The layouts of the Graph tab: their names, in the order of the menu, and how each is drawn. They
-// all show the same graph, with the same marks, and the same groups for the panel's clicks
-// (graph.ts); a layout says where everything goes and how the mail between two bots looks.
+// all show the same graph, with the same groups for the panel's clicks (graph.ts); a layout says where
+// everything goes and how the mail between two bots looks. The Circle also has the working time of each
+// bot, and says in its middle how it stands; the others say that with an outer ring and a badge.
 import { layoutCircle } from './circle'
 import { drawCloser } from './closer'
 import { graphSvg, type DrawOptions, type Graph } from './graph'
@@ -8,12 +9,11 @@ import { drawHubs } from './hubs'
 import { drawLines } from './lines'
 import type { Ring } from './ring'
 import { drawThreads } from './threads'
-import { drawTime, type BotTime } from './time'
+import type { BotTime } from './time'
 import { drawTimeline } from './timeline'
 
 export const LAYOUTS = {
   circle: 'Circle',
-  time: 'Working time',
   lines: 'Lines',
   closer: 'Closer to you',
   timeline: 'Timeline',
@@ -38,9 +38,7 @@ export type LayoutInput = DrawOptions & { width: number; length: number; timeZon
 export function drawLayout(name: LayoutName, g: Graph, input: LayoutInput): string {
   switch (name) {
     case 'circle':
-      return graphSvg(g, layoutCircle(g, input.width, input.ring()), input)
-    case 'time':
-      return drawTime(g, input)
+      return graphSvg(g, layoutCircle(g, input.width, input.ring(), input.times), input)
     case 'lines':
       return drawLines(g, input)
     case 'closer':
@@ -71,12 +69,12 @@ export const LAYOUT_CSS = `
 .bt-graph .pull .edge-line { stroke-dasharray: none; }
 .bt-graph.closer :is(.medium, .faint):not(.near, :focus-visible) { opacity: 0; pointer-events: none; }
 .bt-graph.closer :is(.medium, .faint):not(.near, :focus-visible) .edge-hit { pointer-events: none; }
-:where(.bt-graph.time) .edge.bright { opacity: .34; }
-:where(.bt-graph.time) .edge.medium { opacity: .2; }
-:where(.bt-graph.time) .edge.faint { opacity: .1; }
-:where(.bt-graph.time) .edge:where(:not(.near, :hover, :focus-visible)) .edge-count { display: none; }
-:where(.bt-graph.time) .node.quiet { opacity: 1; }
-.bt-graph.time :is(.some, .none):not(.asks, .selected) .node-label { fill: var(--orca-muted-foreground); }
+:where(.bt-graph.circle) .edge.bright { opacity: .55; }
+:where(.bt-graph.circle) .edge.medium { opacity: .26; }
+:where(.bt-graph.circle) .edge.faint { opacity: .12; }
+:where(.bt-graph.circle) .edge:where(:not(.near, :hover, :focus-visible)) .edge-count { display: none; }
+:where(.bt-graph.circle) .node.quiet { opacity: 1; }
+.bt-graph .less:not(.selected) .node-label { fill: var(--orca-muted-foreground); }
 .time-back { fill: var(--orca-background); stroke: var(--orca-background); stroke-width: 2; }
 .bt-graph .node.selected .time-back { stroke: #6366f1; }
 .bt-graph .node:focus-visible .time-back { stroke: var(--orca-ring); }

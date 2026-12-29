@@ -3,7 +3,7 @@ import { CROWD_NOW as NOW, crowd, type CrowdOptions } from '../test/crowd'
 import { layoutCircle } from './circle'
 import { YOU, buildGraph, graphSvg, markBoxes, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Placed } from './graph'
 import { newRing, type Ring } from './ring'
-import { layoutTime, type BotTime } from './time'
+import type { BotTime } from './time'
 
 const WIDTHS = [280, 300, 330, 420, 456, 560, 580, 640, 1000, 1400]
 const CROWDS: CrowdOptions[] = [
@@ -24,8 +24,7 @@ function pointsOf(d: string): { x: number; y: number }[] {
 
 const lineOf = (l: Layout, e: GraphEdge) => l.line(e, l.nodes.get(e.from)!, l.nodes.get(e.to)!, e.kind === 'mail' ? e.ways.map((w) => w.to) : [e.to], 9)
 
-/** How long the bots worked, in minutes by their place in the ring: the Working time layout writes some of it
- * beside their names. */
+/** How long the bots worked, in minutes by their place in the ring: some of it stands beside their names. */
 const WORKED: Record<string, (index: number) => number> = {
   'a normal day': (i) => [310, 95, 0, 1210, 18, 640, 0, 430][i % 8],
   // The longest words that a time can be, side by side.
@@ -34,7 +33,7 @@ const WORKED: Record<string, (index: number) => number> = {
 
 type Drawn = { g: Graph; layout: Layout; where: string; ring: Ring }
 let drawn: Drawn[] | null = null
-/** Every crowd at every width: as the Circle, and as Working time, with its words beside the names. */
+/** Every crowd at every width: with no time counted yet, and with the words of some beside their names. */
 function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => void): void {
   drawn ??= CROWDS.flatMap((options) => {
     const snap = crowd(options)
@@ -45,7 +44,7 @@ function each(check: (g: Graph, layout: Layout, where: string, ring: Ring) => vo
       new Map(order.map((name, i): [string, BotTime] => [name, { own: 0, workers: 0, servers: [], all: minutes(i) * 60_000 }]).filter(([, t]) => t.all > 0))
     return WIDTHS.flatMap((width) => {
       const where = `${options.bots} bots${options.full ? ', all marks,' : ''} at ${width}`
-      return [{ g, layout: layoutCircle(g, width, ring), where, ring }, ...Object.entries(WORKED).map(([what, minutes]) => ({ g, layout: layoutTime(g, width, ring, times(minutes)), where: `${what}: ${where}`, ring }))]
+      return [{ g, layout: layoutCircle(g, width, ring), where, ring }, ...Object.entries(WORKED).map(([what, minutes]) => ({ g, layout: layoutCircle(g, width, ring, times(minutes)), where: `${what}: ${where}`, ring }))]
     })
   })
   for (const { g, layout, where, ring } of drawn) check(g, layout, where, ring)
@@ -79,10 +78,10 @@ test('no label lies on another label, on a bot or on You, and all is inside the 
   })
 })
 
-/** How far a ring reaches past its radius: half of its line, and some air for the big ones. */
-const RIM: Record<string, number> = { 'stuck-ring': 1.5, 'idle-ring': 1.5, 'live-ring': 0.7 }
+/** How far the small ring of a chat at work reaches past its radius: half of its line. */
+const RIM: Record<string, number> = { 'live-ring': 0.7 }
 
-test('the dots, rings, badges and live marks of two bots never lie on each other', () => {
+test('the rings and live marks of two bots never lie on each other', () => {
   each((g, layout, where) => {
     const bots = [...graphSvg(g, layout).matchAll(/data-node="([^"]*)"[^]*?<\/g>/g)].map(([html, id]) => ({
       id,

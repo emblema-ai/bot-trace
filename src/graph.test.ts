@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { liveRow, readOrca, workItem } from '../test/crowd'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
 import { layoutCircle } from './circle'
+import { drawLayout } from './layouts'
 import {
   HOST_COLORS,
   YOU,
@@ -33,6 +34,9 @@ const ALL7: Filters = { mac: 'all', bot: 'all', window: '7d' }
 const snap = (): Snapshot => fixtureList().snapshot!
 /** The graph as the default layout draws it. */
 const layoutOf = (g: Graph, s: Snapshot, width = 456) => layoutCircle(g, width, newRing(s, g.now))
+/** And as a layout with outer rings does. */
+const inLines = (g: Graph, s: Snapshot) => drawLayout('lines', g, { width: 456, length: 24 * 60 * 60_000, timeZone: 'UTC', macs: s.macs, ring: () => newRing(s, g.now) })
+const times = (svg: string, cls: string) => svg.split(`class="${cls}"`).length - 1
 
 test('the graph has every bot and You; lines count handoffs and questions; items point at You', () => {
   const g = buildGraph(snap(), ALL7, FIXTURE_NOW)
@@ -119,18 +123,16 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
   return { snap: snapshot, now }
 }
 
-test('the SVG draws badges, red rings, live dots and lines that grow with the count', () => {
+test('the SVG draws badges, live dots and lines that grow with the count', () => {
   const { snap: s, now } = bigSnapshot()
   const g: Graph = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
   const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs, period: 'the last 24 hours' })
   assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'))
   assert.equal(svg.match(/data-node="/g)?.length, 21)
   assert.equal(svg.match(/data-edge="/g)?.length, g.edges.length)
-  // One red ring: Test Bench has a stuck worker.
-  assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
   assert.match(svg, /data-node="Test Bench"[^>]*aria-label="Test Bench: Build Box · 1 item in Needs you · 1 stuck worker/)
   // Badges: Release Desk 2, Test Bench 1, You 3.
-  assert.deepEqual([...svg.matchAll(/class="badge-count"[^>]*>(\d+)</g)].map((m) => m[1]).sort(), ['1', '2', '3'])
+  assert.deepEqual([...svg.matchAll(/class="badge-count[^>]*>(\d+)</g)].map((m) => m[1]).sort(), ['1', '2', '3'])
   // App Builder has 7 live workers: five dots and "+2".
   assert.equal(svg.match(/class="live-dot"/g)?.length, 5)
   assert.match(svg, /class="live-more"[^>]*>\+2</)
@@ -142,7 +144,7 @@ test('the SVG draws badges, red rings, live dots and lines that grow with the co
   assert.match(svg, /<title>Release Desk to You: 2 items in Needs you<\/title>/)
 })
 
-test('a bot that needs you with nothing running is idle: an amber ring, unless its ring is red', () => {
+test('a bot that needs you with nothing running is idle: its number is on full orange, and in the other layouts it has an amber ring, unless that is red', () => {
   const { snap: s, now } = bigSnapshot()
   const all = { mac: 'all', bot: 'all', window: '24h' } as const
   const idle = (snap: Snapshot) => buildGraph(snap, all, now).nodes.filter((n) => n.idle).map((n) => n.id)
@@ -150,21 +152,27 @@ test('a bot that needs you with nothing running is idle: an amber ring, unless i
     const g = buildGraph(snap, all, now)
     return graphSvg(g, layoutOf(g, snap), { macs: snap.macs })
   }
+  const full = (snap: Snapshot) => [times(draw(snap), 'badge middle'), times(draw(snap), 'badge middle soft')]
   assert.deepEqual(idle(s), ['Release Desk', 'Test Bench'])
   const svg = draw(s)
-  // Test Bench has a stuck worker, so its one ring stays red.
-  assert.equal(svg.match(/class="idle-ring"/g)?.length, 1)
-  assert.equal(svg.match(/class="stuck-ring"/g)?.length, 1)
+  assert.deepEqual(full(s), [2, 0])
+  assert.ok(!/(idle|stuck)-ring/.test(svg))
+  // Test Bench has a stuck worker, so where a bot has an outer ring, its one stays red.
+  const lines = inLines(buildGraph(s, all, now), s)
+  assert.deepEqual([times(lines, 'idle-ring'), times(lines, 'stuck-ring')], [1, 1])
   assert.match(svg, /data-node="Release Desk"[^>]*aria-label="Release Desk: [^"]*idle until you answer/)
   // A live worker, or a chat at work without one, means it is not idle.
   const worker = liveRow('Release Desk', 'Build Box')
   assert.deepEqual(idle({ ...s, liveWorkers: [...s.liveWorkers, worker] }), ['Test Bench'])
   assert.deepEqual(idle({ ...s, workingBots: ['Release Desk'] }), ['Test Bench'])
-  assert.ok(!draw({ ...s, workingBots: ['Release Desk'] }).includes('idle-ring'))
+  const works = { ...s, workingBots: ['Release Desk'] }
+  assert.deepEqual(full(works), [1, 1])
+  assert.ok(!inLines(buildGraph(works, all, now), works).includes('idle-ring'))
   assert.deepEqual(idle({ ...s, ownChats: [{ bot: 'Release Desk', mac: 'Build Box', title: 'Home', since: now }] }), ['Test Bench'])
   // A server that was not fully read may hide a chat at work: no bot on it is called idle.
   const host = readOrca('Build Box', { ok: false, errors: ['worktree ps failed'] }, now)
   assert.deepEqual(idle({ ...s, hosts: [host] }), [])
+  assert.deepEqual(full({ ...s, hosts: [host] }), [0, 2])
   assert.deepEqual(idle({ ...s, hosts: [{ ...host, ok: true, errors: [] }] }), ['Release Desk', 'Test Bench'])
 })
 
@@ -173,15 +181,15 @@ test('the marks are counted as they are drawn, and a stuck worker of an unknown 
   const all = { mac: 'all', bot: 'all', window: '24h' } as const
   const g = buildGraph(s, all, now)
   const marks = graphMarks(g)
-  const drawn = (cls: string) => graphSvg(g, layoutOf(g, s), { macs: s.macs }).split(`class="${cls}"`).length - 1
-  // Test Bench would be idle too, but its ring is red.
-  assert.deepEqual([marks.idle, marks.stuck], [['Release Desk'], ['Test Bench']])
-  assert.equal(marks.idle.length, drawn('idle-ring'))
-  assert.equal(marks.stuck.length, drawn('stuck-ring'))
+  const drawn = (cls: string) => times(graphSvg(g, layoutOf(g, s), { macs: s.macs }), cls)
+  // Test Bench is idle, and has a stuck worker.
+  assert.deepEqual([marks.idle, marks.stuck], [['Release Desk', 'Test Bench'], ['Test Bench']])
+  assert.equal(marks.idle.length, drawn('badge middle'))
+  assert.equal(marks.stuck.length, times(inLines(g, s), 'stuck-ring'))
   assert.equal(marks.needsYou, g.nodes[0].needsYou, 'the items, as on You, and not the bots that ask')
   assert.deepEqual(marks.live, [{ name: 'App Builder', workers: 7, chats: 0 }], 'its workers, not its five dots')
   assert.equal([...marks.macs.values()].reduce((a, b) => a + b, 0), g.nodes.length - 1)
-  // Two stuck workers of one bot are one bot; one of no known bot has no ring, and counts.
+  // Two stuck workers of one bot are one bot; one of no known bot has no mark, and counts.
   const [one] = s.stuck
   const more = [one, { ...one, lane: 'worker:b' }, { ...one, lane: 'worker:c', bot: null, laneLabel: 'Worker c' }]
   assert.deepEqual(graphMarks({ ...g, stuck: more }).stuck, ['Test Bench', 'Worker c'])
@@ -223,7 +231,7 @@ test('a selected bot stands out with its lines and their bots, a selected line w
   const layout = layoutOf(g, s)
   const node = graphSvg(g, layout, { selection: { kind: 'node', id: 'Release Desk' }, macs: s.macs })
   const near = (svg: string, attr: string) => [...svg.matchAll(new RegExp(`class="[^"]* near[^"]*" ${attr}="([^"]+)"`, 'g'))].map((m) => m[1]).sort()
-  assert.match(node, /class="bt-graph focus"/)
+  assert.match(node, /class="bt-graph circle focus"/)
   assert.match(node, /class="node mac-1 near selected" data-node="Release Desk"/)
   assert.deepEqual(near(node, 'data-node'), [YOU, 'Desk Keeper', 'Release Desk', 'Test Bench', 'Voice Builder'])
   assert.deepEqual(near(node, 'data-edge'), [edgeId('Desk Keeper', 'Release Desk'), edgeId('Release Desk', YOU), edgeId('Release Desk', 'Test Bench'), edgeId('Release Desk', 'Voice Builder')])

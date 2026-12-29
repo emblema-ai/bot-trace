@@ -34,7 +34,7 @@ export type Now = {
     })[]
   }
   needsYou: { bot: string; server: string; number: number; title: string; since: string; snoozedUntil: string | null }[]
-  /** The bots with the orange ring: nothing of theirs runs until the owner answers. */
+  /** The bots that need the owner and of which nothing runs until they get an answer, also with a stuck worker. */
   idle: string[]
   stuck: { bot: string | null; server: string; workspace: string | null; worker: string; kind: StuckKind; reason: string; since: string; limitLifts: string | null; promptShows: boolean }[]
   /** The panel's live number, and its parts: the green dots, so workers with an open session, and the

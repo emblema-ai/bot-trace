@@ -1,9 +1,15 @@
-// The Circle layout: the bots in a ring in the order of src/ring.ts, You in its centre. Lines
+// The Circle layout: the bots in a circle in the order of src/ring.ts, You in its centre. Lines
 // between bots bend round You; only the dashed ones of bots that need you reach it. In a narrow
-// panel the ring is higher than wide, so that it has room for every bot and its label.
-import { AFTER_GAP, MAX_DOTS, NODE_R, YOU, YOU_R, arrowhead, markBoxes, n1, outerRing, overlap, placeNumbers, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Line, type Placed } from './graph'
+// panel the circle is higher than wide, so that it has room for every bot and its label.
+//
+// Each bot has one ring of its own, which fills up with the time it worked in the picked period (time.ts).
+// The busiest say their time beside their name; the names of the rest step back (LAYOUT_CSS). The ring says
+// nothing else: how a bot stands is in the middle, as the number of items that need you, on full orange while
+// the bot is idle, or as a red dot for a stuck worker.
+import { AFTER_GAP, MAX_DOTS, NODE_R, YOU, YOU_R, arrowhead, markBoxes, n1, overlap, placeNumbers, type Box, type Graph, type GraphEdge, type GraphNode, type Layout, type Line, type Placed } from './graph'
 import { textWidth, twoLines } from './parts'
 import { inRing, type Ring } from './ring'
+import { FULL_FROM, badgeIn, hours, partOf, partsOf, shortHours, timeDot, type BotTime } from './time'
 
 const LABEL_FONT = 12
 /** From the middle of a label to its edge, by its lines. */
@@ -14,9 +20,9 @@ const FAR = 12
 const NEAR = 30
 /** Free room round You that no line between bots enters, past the badge of the thickest one. */
 const FREE = 8
-const THICKNESS = 0.8
-/** From one bot to the next, beside their dots: room for the live dots of the one and the badge and
- * the ring of the other, when they stand one above the other. */
+const THICKNESS = 0.5
+/** From one bot to the next, beside their rings: room for the live dots of the one, and some air, when
+ * they stand one above the other. */
 const BETWEEN = 17
 /** From the middle of one bot to the next where there is the least room. */
 const CLOSE = 36
@@ -24,6 +30,9 @@ const CLOSE = 36
 const LEAST_LABEL = 74
 /** The smallest ring, by radius, so that there is room between You and the bots. */
 const SMALLEST = 104
+/** The time is said of this many bots at most, and of none with less than this part of the longest. */
+const SAID = 6
+const SAID_FROM = 0.1
 
 /** A point of the ring, from its centre: `nx`,`ny` is the way straight out of the ring there. */
 type Point = { x: number; y: number; nx: number; ny: number }
@@ -79,8 +88,9 @@ function shapeFor(names: readonly string[], width: number): Shape & { r: number 
 /** The largest bots, by radius, that stand clear of each other one above the other, marks and all. */
 const sizeFor = (step: number) => (step - 15) / 2
 
-/** A bot in the ring, from its centre. `after`: what stands after its name, and shorter words for the same. */
-type Spot = Point & { node: GraphNode; part: number; after?: readonly string[]; lean?: number; dots?: number }
+/** A bot in the ring, from its centre. `middle`: the radius of its badge. `after`: the time that stands after its
+ * name, and shorter words for the same; most have none. */
+type Spot = Point & { node: GraphNode; part: number; middle: number; after?: readonly string[]; lean?: number; dots?: number }
 
 /** The room a bot's dot and marks take, and its row of live dots no more than it is high. */
 const roomOf = (s: Spot, r: number): Box[] => {
@@ -100,11 +110,7 @@ function leanRows(spots: readonly Spot[], r: number, youR: number): void {
     for (const s of spots) {
       if (s.node.live.length < 3) continue
       const near = spots.filter((o) => o !== s && Math.abs(o.y - s.y) < 80 && Math.abs(o.x - s.x) < 100)
-      const round = [
-        { x: 0, y: 0, r: youR + 1 },
-        ...near.map((o) => ({ x: o.x, y: o.y, r: r + (o.node.stuck > 0 || o.node.idle ? 5.5 : 1) })),
-        ...near.filter((o) => o.node.needsYou > 0).map((o) => ({ x: o.x + r * 0.72, y: o.y - r * 0.72, r: 9 }))
-      ]
+      const round = [{ x: 0, y: 0, r: youR + 1 }, ...near.map((o) => ({ x: o.x, y: o.y, r: r + 1 }))]
       const rows = near.filter((o) => o.node.live.length > 0).map((o) => rowOf(o))
       /** How deep the row lies in what is near it. */
       const depth = (lean: number) => {
@@ -158,11 +164,13 @@ function placeLabels(spots: readonly Spot[], r: number, width: number, cx: numbe
   for (const right of [true, false]) {
     const side = spots.filter((s) => s.x >= -0.01 === right)
     const boxes = new Map(side.map((s) => [s, roomOf(s, r)]))
+    /** Where the first label under the middle begins: the first one over it ends there. */
+    let middle = Infinity
     for (const down of [true, false]) {
       const way = down ? 1 : -1
       const row = side.filter((s) => s.y >= 0 === down).sort((a, b) => way * (a.y - b.y))
       /** How far out the labels before this one reach. */
-      let edge = -Infinity
+      let edge = down ? -Infinity : -middle
       row.forEach((s, i) => {
         const inner = [...row.slice(0, i + 1), ...side.filter((o) => o.y >= 0 !== down)].flatMap((o) => boxes.get(o) ?? [])
         const outer = row.slice(i + 1).flatMap((o) => boxes.get(o) ?? [])
@@ -193,6 +201,7 @@ function placeLabels(spots: readonly Spot[], r: number, width: number, cx: numbe
           }
         edge = way * label.y + label.half
         placed.set(s, label.box)
+        if (down && i === 0) middle = label.box.top
         const to = (o: Spot) => Math.hypot(o.x - x, o.y - label.y)
         const moved = Math.abs(label.y - natural) > FAR && spots.some((o) => o !== s && to(o) < to(s) + NEAR)
         const from = { x: s.x + s.nx * (r + 6), y: s.y + s.ny * (r + 6) }
@@ -217,10 +226,24 @@ function placeLabels(spots: readonly Spot[], r: number, width: number, cx: numbe
   return out
 }
 
-/** `after`: what stands after the name of a bot, by its id, and shorter words for the same; most have none. */
-export function layoutCircle(g: Graph, width: number, ring: Ring, after?: ReadonlyMap<string, readonly string[]>): Layout {
+/** `times`: how long each bot worked in the period; none while nothing is counted yet. */
+export function layoutCircle(g: Graph, width: number, ring: Ring, times?: ReadonlyMap<string | null, BotTime> | null): Layout {
   const w = Math.max(280, Math.round(width))
   const bots = inRing(g.nodes.filter((n) => n.kind === 'bot'), ring)
+  const timeOf = (id: string) => times?.get(id)?.all ?? 0
+  const busiest = bots.map((n) => n.id).filter((id) => timeOf(id) > 0).sort((a, b) => timeOf(b) - timeOf(a))
+  const longest = busiest.length > 0 ? timeOf(busiest[0]) : 0
+  const said = new Set(busiest.slice(0, SAID).filter((id) => timeOf(id) >= SAID_FROM * longest))
+  /** Until somebody worked for a full ring, an empty one says nothing of a bot: nobody steps back. */
+  const tells = longest >= FULL_FROM
+  const classOf = ({ id, needsYou }: GraphNode) =>
+    !tells ? '' : [said.has(id) || needsYou > 0 ? '' : 'less', partOf(timeOf(id), longest) > 0 ? '' : 'none'].filter(Boolean).join(' ')
+  const noteOf = (id: string) => {
+    const time = times?.get(id)
+    return time ? `worked ${hours(time.all)}: ${partsOf(time)}` : times ? 'no work counted' : ''
+  }
+  // What the user can act on goes first: a bot that needs them has its number, stuck or not.
+  const stuck = new Set(bots.filter((n) => n.stuck > 0 && n.needsYou === 0).map((n) => n.id))
   const mailing = new Set(ring.talk)
   const talking = bots.filter((n) => mailing.has(n.id)).length
   const { rx, ry, r } = shapeFor(bots.map((n) => n.label), w)
@@ -232,7 +255,7 @@ export function layoutCircle(g: Graph, width: number, ring: Ring, after?: Readon
   const first = (Math.max(1, talking || bots.length) - 1) / 2
   const spots = bots.map((node, i): Spot => {
     const part = (i - first) / bots.length
-    return { node, part, after: after?.get(node.id), ...at(part) }
+    return { node, part, middle: badgeIn(r), after: said.has(node.id) ? shortHours(timeOf(node.id)) : undefined, ...at(part) }
   })
   leanRows(spots, r, youR)
   const labels = placeLabels(spots, r, w, cx)
@@ -246,7 +269,22 @@ export function layoutCircle(g: Graph, width: number, ring: Ring, after?: Readon
   const shift = (d: string | null) => d && d.replace(/([-\d.]+),([-\d.]+)/g, (_, x: string, y: string) => `${n1(Number(x) + cx)},${n1(Number(y) + cy)}`)
   for (const s of spots) {
     const l = labels.get(s.node.id)
-    if (l) nodes.set(s.node.id, { id: s.node.id, x: cx + s.x, y: cy + s.y, r, lean: s.lean, dots: s.dots, side: l.side, lines: l.lines, after: l.after, label: { ...l.label, x: cx + l.label.x, y: cy + l.label.y, leader: shift(l.label.leader) } })
+    if (!l) continue
+    nodes.set(s.node.id, {
+      id: s.node.id,
+      x: cx + s.x,
+      y: cy + s.y,
+      r,
+      middle: s.middle,
+      lean: s.lean,
+      dots: s.dots,
+      as: classOf(s.node),
+      note: noteOf(s.node.id),
+      side: l.side,
+      lines: l.lines,
+      after: l.after,
+      label: { ...l.label, x: cx + l.label.x, y: cy + l.label.y, leader: shift(l.label.leader) }
+    })
   }
   if (g.nodes.some((n) => n.id === YOU)) nodes.set(YOU, { id: YOU, x: cx, y: cy, r: youR, side: 'center', lines: ['You'] })
 
@@ -265,8 +303,7 @@ export function layoutCircle(g: Graph, width: number, ring: Ring, after?: Readon
   /** How far from a bot's middle a line ends that comes from the direction `uy`: beside its marks. */
   const gapOf = (p: Placed, uy: number) => {
     const node = spotOf.get(p.id)?.node
-    if (!node) return p.r + 3
-    return p.r + (outerRing(node, p) ? 7 : 3) + (node.live.length > 0 && uy > 0.5 ? 7 : 0)
+    return p.r + 3 + (node && node.live.length > 0 && uy > 0.5 ? 7 : 0)
   }
 
   function line(e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number): Line {
@@ -299,7 +336,8 @@ export function layoutCircle(g: Graph, width: number, ring: Ring, after?: Readon
     const [s, t] = [end(a, 0), end(b, 1)]
     return { d: between(curve, s.t, Math.max(s.t, t.t), cx, cy), tips: [...s.tip, ...t.tip], mx: n1(cx + number.x), my: n1(cy + number.y + 6.5) }
   }
-  return { width: w, height: Math.ceil(cy + Math.max(...bottoms) + 10), cx, cy, nodes, thickness: THICKNESS, line }
+  const dot = (p: Placed) => timeDot(p, partOf(timeOf(p.id), longest), stuck.has(p.id))
+  return { width: w, height: Math.ceil(cy + Math.max(...bottoms) + 10), cx, cy, nodes, thickness: THICKNESS, dot, line }
 }
 
 /** A quadratic curve from `a` to `b` with the control point x,y; all from the centre of the ring. */

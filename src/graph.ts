@@ -222,9 +222,9 @@ export function liveCount(live: Marks['live']): { all: number; workers: number; 
 export const liveWords = (n: ReturnType<typeof liveCount>) => `${n.all} live${n.all > 0 ? `: ${plural(n.workers, 'worker')}, ${plural(n.chats, 'bot chat')}` : ''}`
 
 /**
- * What the marks on the graph add up to, so the counts always agree with the picture. A bot with a
- * stuck worker has the red ring only. A stuck worker of an unknown bot has no ring at all, and
- * counts by itself: the count is never zero while the list of stuck workers is not empty.
+ * What the marks on the graph add up to, so the counts always agree with the picture. A bot can be
+ * idle and have a stuck worker too. A stuck worker of an unknown bot has no mark at all, and counts
+ * by itself: the count is never zero while the list of stuck workers is not empty.
  */
 export function graphMarks(g: Graph): Marks {
   const bots = g.nodes.filter((n) => n.kind === 'bot')
@@ -233,7 +233,7 @@ export function graphMarks(g: Graph): Marks {
   for (const n of bots) if (n.mac) macs.set(n.mac, (macs.get(n.mac) ?? 0) + 1)
   return {
     needsYou: g.items.length,
-    idle: names((n) => n.idle && n.stuck === 0),
+    idle: names((n) => n.idle),
     stuck: [...new Set(g.stuck.map((s) => s.bot ?? s.laneLabel))],
     live: bots.filter((n) => n.live.length > 0).map((n) => ({ name: n.label, workers: liveOf(n, 'worker'), chats: liveOf(n, 'chat') })),
     macs
@@ -259,8 +259,8 @@ export type Placed = {
   /** A class of the layout's own for this bot, and what its tooltip says besides. */
   as?: string
   note?: string
-  /** The radius of its badge where that is in the middle of the bot, as its layout draws one with room there. The
-   * middle then says all there is to say of how the bot stands, so it has no outer ring. */
+  /** The radius of the badge of a bot whose middle says how it stands, as in the Circle: it has no outer ring then,
+   * and its badge is in the middle, on full orange only while the bot is idle. */
   middle?: number
   /** Where the label of a bot is: its near end (or, for `center`, its middle) and its middle line. */
   label?: { x: number; y: number; width: number; height: number; leader: string | null }
@@ -270,12 +270,10 @@ export type Placed = {
 export type Line = { d: string; tips: string[]; mx: number; my: number }
 
 /**
- * Where a layout puts the bots, and how it draws a line between two of them; `heads` are the bots
- * that get an arrowhead. Everything else is the same in all layouts: see graphSvg.
+ * Where the Circle puts the bots, how it draws one, and a line between two of them; `heads` are the
+ * bots that get an arrowhead.
  */
 export type Layout = {
-  /** The class of the drawing, for styles of its own. */
-  name?: string
   width: number
   height: number
   cx: number
@@ -283,8 +281,7 @@ export type Layout = {
   nodes: Map<string, Placed>
   /** How thick the lines are drawn: 1 is as `strokeFor` says. */
   thickness: number
-  /** How it draws a bot, if not as one dot in the colour of its server. Outer rings and marks stay as they are. */
-  dot?: (p: Placed) => string
+  dot: (p: Placed) => string
   line: (e: GraphEdge, a: Placed, b: Placed, heads: readonly string[], size: number) => Line
 }
 
@@ -374,9 +371,9 @@ export function penFor(g: Graph, opts: DrawOptions): Pen {
 }
 
 /** The `<svg>` round a drawing, of the layout `name`. While something stands out it has the class `focus`. */
-export function svgOf(pen: Pen, width: number, height: number, inner: string, name = ''): string {
+export function svgOf(pen: Pen, width: number, height: number, inner: string, name: string): string {
   return (
-    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph${name && ` ${name}`}${pen.near ? ' focus' : ''}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Bots and the mail between them">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" class="bt-graph ${name}${pen.near ? ' focus' : ''}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="group" aria-label="Bots and the mail between them">` +
     `${inner}</svg>`
   )
 }
@@ -427,13 +424,13 @@ export function nodeGroup(pen: Pen, n: GraphNode, inner: string, { as = '', note
 type Dot = Pick<Placed, 'x' | 'y' | 'r' | 'lean' | 'dots' | 'middle'>
 
 /** The outer ring of a bot: a red one for a stuck worker, an orange one for idle, or none. */
-export const outerRing = (n: GraphNode, p: Pick<Placed, 'middle'>) => (p.middle ? '' : n.stuck > 0 ? 'stuck-ring' : n.idle ? 'idle-ring' : '')
+const outerRing = (n: GraphNode) => (n.stuck > 0 ? 'stuck-ring' : n.idle ? 'idle-ring' : '')
 
-/** A bot's dot in its server's colour, or its `own` drawing, inside its outer ring. */
-export function nodeDot(n: GraphNode, p: Dot, own?: string): string {
+/** A bot's dot in its server's colour, inside its outer ring. */
+export function nodeDot(n: GraphNode, p: Dot): string {
   const at = `cx="${n1(p.x)}" cy="${n1(p.y)}"`
-  const ring = outerRing(n, p)
-  return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + (own ?? `<circle class="node-dot" ${at} r="${p.r}"/>`)
+  const ring = outerRing(n)
+  return (ring ? `<circle class="${ring}" ${at} r="${p.r + 4}"/>` : '') + `<circle class="node-dot" ${at} r="${p.r}"/>`
 }
 
 /** How many of what is live show as a mark each; the rest is a number. */
@@ -461,7 +458,8 @@ export function nodeMarks(n: GraphNode, p: Dot): string {
   }
   if (n.needsYou > 0 && p.middle) {
     const at = [n1(p.x), n1(p.y)]
-    parts.push(`<circle class="badge middle" cx="${at[0]}" cy="${at[1]}" r="${p.middle}"/><text class="badge-count middle${n.needsYou > 9 ? ' long' : ''}" x="${at[0]}" y="${at[1]}" dy="${n.needsYou > 9 ? 2.7 : 3}">${n.needsYou}</text>`)
+    const soft = n.idle ? '' : ' soft'
+    parts.push(`<circle class="badge middle${soft}" cx="${at[0]}" cy="${at[1]}" r="${p.middle}"/><text class="badge-count middle${soft}${n.needsYou > 9 ? ' long' : ''}" x="${at[0]}" y="${at[1]}" dy="${n.needsYou > 9 ? 2.7 : 3}">${n.needsYou}</text>`)
   } else if (n.needsYou > 0) {
     const bx = n1(p.x + p.r * 0.72)
     const by = n1(p.y - p.r * 0.72)
@@ -475,7 +473,7 @@ export const overlap = (a: Box, b: Box) => a.left < b.right && b.left < a.right 
 
 /** The room a bot's dot, ring and marks take, for what must not lie on them. */
 export function markBoxes(n: GraphNode, p: Dot): Box[] {
-  const r = p.r + (outerRing(n, p) ? 5.5 : 1)
+  const r = p.r + (!p.middle && outerRing(n) ? 5.5 : 1)
   const boxes = [{ left: p.x - r, top: p.y - r, right: p.x + r, bottom: p.y + r }]
   if (n.needsYou > 0 && !p.middle) boxes.push({ left: p.x + p.r * 0.72 - 9, top: p.y - p.r * 0.72 - 9, right: p.x + p.r * 0.72 + 9, bottom: p.y })
   if (n.live.length > 0) {
@@ -543,7 +541,7 @@ export function lineGroup(pen: Pen, e: GraphEdge, geo: Line, stroke: number): st
 }
 
 /**
- * The graph as one `<svg>` element, for the layouts with a dot for each bot and lines between them.
+ * The Circle as one `<svg>` element: a dot for each bot, and lines between them.
  * Colours and levels come from the panel's CSS classes, which use Orca's theme variables.
  */
 export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): string {
@@ -564,8 +562,8 @@ export function graphSvg(g: Graph, layout: Layout, opts: DrawOptions = {}): stri
     if (n.kind === 'you') return nodeGroup(pen, n, `${nodeDot(n, p)}<text class="you-label" x="${n1(p.x)}" y="${n1(p.y)}" dy="4">You</text>${nodeMarks(n, p)}`)
     if (!p.label) return ''
     const label = nodeLabel(p, p.label)
-    return nodeGroup(pen, n, label.hit + nodeDot(n, p, layout.dot?.(p)) + label.text + nodeMarks(n, p), p)
+    return nodeGroup(pen, n, label.hit + layout.dot(p) + label.text + nodeMarks(n, p), p)
   })
   // The nodes lie over the lines.
-  return svgOf(pen, layout.width, layout.height, `<g class="edges">${edges.join('')}</g><g class="nodes">${nodes.join('')}</g>`, layout.name)
+  return svgOf(pen, layout.width, layout.height, `<g class="edges">${edges.join('')}</g><g class="nodes">${nodes.join('')}</g>`, 'circle')
 }

@@ -1,22 +1,34 @@
-// The Working time layout: the ring of a bot is its working time, all else is as in the Circle, and what is quiet
-// is quiet. That no two bots, names or marks lie on each other at any width circle.test.ts checks for both.
+// The rings of the Circle, which say how long each bot worked, and the middle of each, which says how the bot stands.
+// That no two bots, names or marks lie on each other at any width circle.test.ts checks.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, liveRow, workTimes } from '../test/crowd'
 import { layoutCircle } from './circle'
-import { YOU, buildGraph, graphSvg, type Graph } from './graph'
+import { YOU, buildGraph, graphMarks, graphSvg, strokeFor, type Graph } from './graph'
+import { LAYOUTS, type LayoutName } from './layouts'
 import { HOUR, WINDOWS, type Window } from './model'
+import { textWidth } from './parts'
 import { newRing } from './ring'
 import { normalizeSnapshot, type Snapshot } from './snapshot'
-import { countedSince, hours, layoutTime, notRead, partOf, timeByBot, timeDot, timeNote } from './time'
+import { countedSince, hours, notRead, partOf, timeByBot, timeDot, timeNote } from './time'
 import { DEFAULT_UI, PANEL_CSS, renderApp, type UiState } from './view'
 import type { WorkTimes } from './worktime'
 
 const MINUTE = 60_000
 const graphOf = (snap: Snapshot): Graph => buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, NOW)
-const layoutOf = (snap: Snapshot, width: number, period: Window = '24h') => layoutTime(graphOf(snap), width, newRing(snap, NOW), snap.workTimes && timeByBot(snap.workTimes, period))
+const layoutOf = (snap: Snapshot, width: number, period: Window = '24h') => layoutCircle(graphOf(snap), width, newRing(snap, NOW), snap.workTimes && timeByBot(snap.workTimes, period))
 const view = (snap: Snapshot, ui: Partial<UiState> = {}, width = 580) =>
-  renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, layout: 'time', ...ui }, now: NOW, width, timeZone: 'UTC' })
+  renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, ...ui }, now: NOW, width, timeZone: 'UTC' })
 const said = (html: string) => [...html.matchAll(/class="after"[^>]*>([^<]*)</g)].map((m) => m[1])
+/** What is drawn for one bot, or for You. */
+const groupOf = (html: string, bot: string) => new RegExp(`<g class="([^"]*)" data-node="${bot}"([^]*?)</g>`).exec(html)!
+/** The number over the graph beside a word, and the marks before it. */
+const chip = (html: string, word: string) => {
+  const [, marks, count] = new RegExp(`class="chip m-${word}[^>]*>(.*?)[a-z ]+ <b><u>×</u>(\\d+)</b>`).exec(html)!
+  return { marks, count: Number(count) }
+}
+/** The drawing and what is under it, without the marks of Explain. */
+const pictureOf = (html: string) => html.slice(html.indexOf('<svg xmlns'))
+const OTHERS = (Object.keys(LAYOUTS) as LayoutName[]).filter((l) => l !== 'circle')
 const label = (html: string, bot: string) => new RegExp(`data-node="${bot}"[^>]*aria-label="([^"]*)"`).exec(html)![1]
 
 test('the time is in hours and minutes, never in days', () => {
@@ -46,16 +58,16 @@ function ringsOf(svg: string): Map<string, { part: number; dot: number; middle: 
 
 const drawn = (snap: Snapshot, width = 580, period: Window = '24h') => ringsOf(graphSvg(graphOf(snap), layoutOf(snap, width, period), { macs: snap.macs }))
 
-test('every bot has the size and the place that the Circle gives it, however much it worked', () => {
+test('a bot has the same size and place however much it worked, also while nothing is counted', () => {
   for (const options of [{ bots: 12, items: 4, pairs: 12 }, { bots: 24, items: 6, pairs: 30, full: true }, { bots: 40, items: 12, pairs: 60 }])
     for (const width of [300, 580, 1000]) {
       const snap = crowd({ ...options, worked: (i) => [6000, 300, 150, 0, 37.5, 1][i % 6] })
-      const [circle, layout] = [layoutCircle(graphOf(snap), width, newRing(snap, NOW)), layoutOf(snap, width)]
-      assert.deepEqual([...layout.nodes.keys()], [...circle.nodes.keys()])
+      const [none, layout] = [layoutOf({ ...snap, workTimes: null }, width), layoutOf(snap, width)]
+      assert.deepEqual([...layout.nodes.keys()], [...none.nodes.keys()])
       for (const [id, p] of layout.nodes) {
-        const there = circle.nodes.get(id)!
+        const there = none.nodes.get(id)!
         assert.deepEqual([p.r, p.x, p.lean, p.dots], [there.r, there.x, there.lean, there.dots], `${id} at ${width}`)
-        assert.ok(Math.abs(p.y - layout.cy - (there.y - circle.cy)) < 0.01, `${id} at ${width}`)
+        assert.ok(Math.abs(p.y - layout.cy - (there.y - none.cy)) < 0.01, `${id} at ${width}`)
       }
     }
 })
@@ -88,7 +100,7 @@ test('what counts can be seen, what does not leaves no trace, and soon after the
   assert.ok([...drawn({ ...crowd({ bots: 5 }), workTimes: null }).values()].every((r) => r.part === 0), 'nothing is counted yet')
 })
 
-test('the dot, the gap and the ring keep their proportions, and the ring ends where the dot of the Circle does', () => {
+test('the dot, the gap and the ring keep their proportions, and the ring ends at the edge of the bot', () => {
   const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 0.011, `${a}, not ${b}`)
   const [first] = ringsOf(`<g class="node mac-0" data-node="Docs Bot" x>${timeDot({ x: 50, y: 40, r: 10.5 }, 0.3)}</g>`).values()
   near(first.dot, 10.5 - 5.6)
@@ -127,26 +139,29 @@ test('a bot has one ring, for its time; how it stands is in the middle, and in w
   snap.stuck = names.filter((_, i) => mixes[i].stuck).map((bot) => ({ ...stuckOne, bot, lane: `worker:${bot}`, mac: macOf(bot) }))
   snap.liveWorkers = names.filter((_, i) => mixes[i].live).map((bot, i) => liveRow(bot, macOf(bot), { dispatch: `ctx_${i}` }))
   snap.ownChats = []
-  const [time, circle] = [view(snap), view(snap, { layout: 'circle' })]
+  const [circle, lines] = [view(snap), view(snap, { layout: 'lines' })]
   const outer = new Set<string>()
   names.forEach((bot, i) => {
     const { worked, items, stuck, live } = mixes[i]
-    const inner = new RegExp(`data-node="${bot}"[^]*?</g>`).exec(time)![0]
+    const [, , inner] = groupOf(circle, bot)
     const where = `${bot}: ${JSON.stringify(mixes[i])}`
     assert.ok(!/(stuck|idle)-ring/.test(inner), where)
     outer.add(/class="time-back"[^>]* r="([\d.]+)"/.exec(inner)![1])
     assert.equal(inner.includes('class="time-ring"'), worked > 0, where)
-    assert.equal(/class="badge middle"/.test(inner), items > 0, where)
+    // Full orange stands still until the user answers; soft orange needs the user, but something of it still runs. A
+    // stuck worker changes neither.
+    assert.equal(/class="badge middle"[^>]*><text class="badge-count middle"/.test(inner), items > 0 && live === 0, where)
+    assert.equal(/class="badge middle soft"[^>]*><text class="badge-count middle soft"/.test(inner), items > 0 && live === 1, where)
     // Red only where nothing waits on the user: the number is what they can act on.
     assert.equal(/class="time-dot stuck"[^>]*><path class="time-bar"/.test(inner), stuck > 0 && items === 0, where)
-    // The words are those of the Circle, and say both.
-    const words = label(time, bot)
-    assert.equal(words.replace(/ · (worked|no work) .*/, ''), label(circle, bot), where)
+    // The words are those of the other layouts, and say both.
+    const words = label(circle, bot)
+    assert.equal(words.replace(/ · (worked|no work) .*/, ''), label(lines, bot), where)
     assert.ok(words.includes(` · ${stuck === 1 ? '1 stuck worker' : '0 stuck workers'} · `), words)
     assert.equal(words.includes('idle until you answer'), items > 0 && live === 0, words)
     assert.ok(inner.includes(`<title>${words}</title>`), where)
     // A dashed line begins as near to every bot: nothing keeps the room of a ring that is not there.
-    const from = new RegExp(`data-edge="[^"]*" data-from="${bot}" data-to="${YOU}"[^]*?class="edge-line" d="M([-\\d.]+),([-\\d.]+)`).exec(time)
+    const from = new RegExp(`data-edge="[^"]*" data-from="${bot}" data-to="${YOU}"[^]*?class="edge-line" d="M([-\\d.]+),([-\\d.]+)`).exec(circle)
     assert.equal(from !== null, items > 0, where)
     if (!from) return
     const [, x, y, r] = /class="time-back" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/.exec(inner)!.map(Number)
@@ -154,7 +169,61 @@ test('a bot has one ring, for its time; how it stands is in the middle, and in w
     assert.ok(Math.abs(gap - 3) < 0.2 || (live === 1 && Math.abs(gap - 10) < 0.2), `${gap}, ${where}`)
   })
   assert.equal(outer.size, 1, 'all are of one size')
-  assert.ok(/stuck-ring/.test(circle) && /idle-ring/.test(circle), 'the Circle keeps its outer rings')
+  // The counts over the graph have the marks of the picture, and count what it shows: the bots on full orange, also
+  // those with a stuck worker, and every bot with one.
+  assert.deepEqual([chip(circle, 'idle').count, chip(circle, 'stuck').count, chip(circle, 'waiting').count], [4, 8, 24])
+  assert.equal(chip(circle, 'idle').count, circle.split('class="badge middle"').length - 1)
+  assert.equal(graphMarks(graphOf(snap)).idle.length, 4)
+  // In the others a red ring takes the place of the orange one, so the count is that of the orange rings.
+  for (const layout of OTHERS) {
+    const html = view(snap, { layout })
+    assert.deepEqual([chip(html, 'idle').count, html.split('class="idle-ring"').length - 1], [2, 2], layout)
+    assert.deepEqual([chip(html, 'stuck').count, html.split('class="stuck-ring"').length - 1], [8, 8], layout)
+  }
+})
+
+test('while nothing is counted yet the rings are empty, no bot looks as if it had stopped, and one short line says why', () => {
+  const base = crowd({ bots: 12, items: 5, pairs: 6 })
+  const quiet = (html: string) => [...html.matchAll(/<g class="(node mac-[^"]*)"/g)].filter(([, cls]) => /\b(less|none)\b/.test(cls)).length
+  const line = (html: string) => /<p class="graph-note">([^<]*)<\/p><div class="graph-wrap">/.exec(html)?.[1]
+  const fresh = view(base)
+  assert.equal(base.workTimes, null)
+  assert.equal(line(fresh), 'The rings fill up with the time each bot works. First numbers in a minute or two.')
+  assert.ok(line(fresh)!.length < 90)
+  assert.equal(pictureOf(fresh).split('class="time-rest"').length - 1, 12)
+  assert.ok(!/class="time-ring"|worked|no work counted/.test(pictureOf(fresh)))
+  assert.deepEqual([quiet(fresh), said(fresh)], [0, []])
+  // The first minutes: a little of a ring, and still nobody steps back, as an empty ring says nothing of a day yet.
+  const early = (minutes: number) => view({ ...base, workTimes: workTimes([['Docs Bot', 'Build Box', 0, minutes]], { since: NOW - 70 * MINUTE }) })
+  assert.equal(line(early(4)), 'The rings show the time each bot worked. Counted since 14:50 UTC')
+  assert.deepEqual([quiet(early(4)), said(early(4)), quiet(early(59))], [0, ['4m'], 0])
+  assert.equal(pictureOf(early(4)).split('class="time-ring"').length - 1, 1)
+  // From an hour on a full ring is there to compare with. A bot that needs the user keeps the strength of its name.
+  const later = view({ ...base, workTimes: workTimes([['Docs Bot', 'Build Box', 0, 60]]) })
+  assert.equal(quiet(later), 11)
+  for (const { id, needsYou } of graphOf(base).nodes.slice(1)) assert.equal(/\bless\b/.test(groupOf(later, id)[1]), id !== 'Docs Bot' && needsYou === 0, id)
+  // It is counted and nobody worked, as on a day off: nobody steps back either.
+  assert.equal(quiet(view({ ...base, workTimes: workTimes([]) })), 0)
+})
+
+test('a single bot: alone with You, with every state it can have', () => {
+  const base = { ...crowd({ bots: 1, items: 2, pairs: 0 }), liveWorkers: [], ownChats: [], stuck: [] }
+  const { stuck: [stuckOne] } = crowd({ bots: 8, pairs: 0 })
+  const stuck = [{ ...stuckOne, bot: 'Release Desk' }]
+  const worked = workTimes([['Release Desk', 'Build Box', 5, 90]])
+  // The badge lies over the dot.
+  const middle = (snap: Snapshot) => [...groupOf(view(snap, {}, 300), 'Release Desk')[2].matchAll(/class="(badge middle(?: soft)?|time-dot(?: stuck)?)"/g)].at(-1)![1]
+  assert.equal(middle(base), 'badge middle')
+  assert.equal(middle({ ...base, liveWorkers: [liveRow('Release Desk', 'Build Box')] }), 'badge middle soft')
+  assert.equal(middle({ ...base, stuck }), 'badge middle')
+  assert.equal(middle({ ...base, items: [], stuck }), 'time-dot stuck')
+  assert.equal(middle({ ...base, items: [] }), 'time-dot')
+  for (const workTimes of [null, worked]) {
+    const html = view({ ...base, workTimes }, {}, 300)
+    assert.equal(pictureOf(html).includes('<circle class="time-ring"'), workTimes !== null, 'it worked most, so its ring is full')
+    assert.deepEqual(said(html), workTimes ? ['1h 35m'] : [])
+    assert.ok(!/\b(less|none)\b/.test(groupOf(html, 'Release Desk')[1]))
+  }
 })
 
 test('the dot of a stuck bot is as large as the others and never faint, with a bar inside it that is no matter of colour', () => {
@@ -177,10 +246,10 @@ test('the busiest six say their time beside the name, as long as it is worth it'
   assert.deepEqual(said(view(crowd({ bots: 5, worked: (i) => [600, 61, 59, 5, 0][i] }))).sort(), ['10h', '1h 1m'])
   assert.deepEqual(said(view(crowd({ bots: 5, worked: () => 0 }))), [])
   // Where a narrow panel has no room for the minutes they are a part of the hour, which is rare.
-  const narrow = view(crowd({ bots: 16, full: true, worked: () => 326 }), {}, 280)
-  assert.deepEqual([...new Set(said(narrow))].sort(), ['5.4h', '5h 26m'])
+  const narrow = (bots: number) => said(view(crowd({ bots, worked: () => 326 }), {}, 280))
+  assert.deepEqual([...new Set(narrow(16)), ...new Set(narrow(2))], ['5h 26m', '5.4h'])
   // The other layouts say none.
-  for (const layout of ['circle', 'lines', 'timeline'] as const) assert.deepEqual(said(view(crowd({ bots: 5, worked: () => 60 }), { layout })), [])
+  for (const layout of OTHERS) assert.deepEqual(said(view(crowd({ bots: 5, worked: () => 60 }), { layout })), [])
 })
 
 test('pointing at a bot, and its details, say how much was its own chats and how much its workers, and on which server', () => {
@@ -194,7 +263,7 @@ test('pointing at a bot, and its details, say how much was its own chats and how
   assert.equal(details('Test Bench', { window: '7d' }), '<b>Worked 2h 45m</b> in the last 7 days: 2h 45m by its workers. All on Build Box.')
   assert.equal(details('Infra Keeper'), '<b>No work counted</b> in the last 24 hours.')
   // The details are the same in every layout.
-  assert.equal(details('Release Desk', { layout: 'circle' }), details('Release Desk'))
+  for (const layout of OTHERS) assert.equal(details('Release Desk', { layout }), details('Release Desk'), layout)
   // Explain says once what a full ring is.
   assert.equal(page.match(/full ring/g)?.length, 1)
   assert.match(page, /A full ring is the bot that worked most, or one hour if none worked that long\./)
@@ -206,60 +275,103 @@ test('a short line says since when it is counted, until the period is covered', 
   const base = crowd({ bots: 6, worked: () => 30 })
   const since = (ago: number, notRead: WorkTimes['notRead'] = []): Snapshot => ({ ...base, workTimes: { ...base.workTimes!, since: NOW - ago, notRead } })
   const note = (snap: Snapshot, window: Window = '24h') => /<p class="graph-note">([^<]*)<\/p>/.exec(view(snap, { window }))?.[1]
-  assert.equal(note(since(2 * HOUR)), 'Counted since 14:00 UTC')
-  assert.equal(note(since(23 * HOUR)), 'Counted since 12-13 17:00 UTC')
+  assert.equal(note(since(2 * HOUR)), 'The rings show the time each bot worked. Counted since 14:00 UTC')
+  assert.equal(note(since(23 * HOUR)), 'The rings show the time each bot worked. Counted since 12-13 17:00 UTC')
   assert.equal(note(since(WINDOWS['24h'])), undefined)
-  assert.equal(note(since(30 * HOUR), '7d'), 'Counted since 12-13 10:00 UTC')
+  assert.equal(note(since(30 * HOUR), '7d'), 'The rings show the time each bot worked. Counted since 12-13 10:00 UTC')
   assert.equal(note(since(WINDOWS['7d']), '7d'), undefined)
-  assert.equal(note({ ...base, workTimes: null }), 'Working time is not counted yet: the first numbers come in a minute or two.')
   // It is in the details too, and in no other layout over the picture.
-  assert.match(view(since(2 * HOUR), { selection: { kind: 'node', id: 'Docs Bot' }, layout: 'circle' }), /All on Build Box\. Counted since 14:00 UTC\.</)
-  assert.ok(!view(since(2 * HOUR), { layout: 'circle' }).includes('graph-note'))
+  assert.match(view(since(2 * HOUR), { selection: { kind: 'node', id: 'Docs Bot' }, layout: 'lines' }), /All on Build Box\. Counted since 14:00 UTC\.</)
+  for (const layout of OTHERS) assert.ok(!view(since(2 * HOUR), { layout }).includes('graph-note'), layout)
   // A long time without a reading is said too, and Explain says of which server.
   const gap = since(WINDOWS['7d'], [{ server: 'Laptop', in: { '24h': 8 * HOUR, '7d': 50 * HOUR } }, { server: 'Build Box', in: { '24h': 5 * MINUTE, '7d': 20 * MINUTE } }])
-  assert.equal(note(gap), '8h not counted, see Explain')
+  assert.equal(note(gap), '8h of working time not counted, see Explain')
+  assert.equal(note(since(2 * HOUR, [{ server: 'Laptop', in: { '24h': HOUR, '7d': HOUR } }])), 'The rings show the time each bot worked. Counted since 14:00 UTC · 1h of working time not counted, see Explain')
   assert.match(view(gap, { explain: true }), /did not answer: Laptop 8h\./)
   assert.match(view(gap, { explain: true, window: '7d' }), /did not answer: Laptop 50h, Build Box 20m\./)
   const times = gap.workTimes!
-  assert.deepEqual([countedSince(times, '24h', NOW), notRead(times, '24h').length, timeNote(null, '24h', NOW).slice(0, 12)], [null, 1, 'Working time'])
+  assert.deepEqual([countedSince(times, '24h', NOW), notRead(times, '24h').length, timeNote({ ...times, notRead: [] }, '24h', NOW)], [null, 1, ''])
 })
 
-test('what needs you is drawn as in the Circle, and nothing in the styles of this layout touches it', () => {
+test('the lines between bots are calm, and their numbers show when one points; what needs you stays as strong as anywhere', () => {
   const snap = crowd({ bots: 24, items: 12, pairs: 30, worked: (i) => i * 20 })
-  const marks = (html: string, cls: string) => [...html.matchAll(new RegExp(`<(circle|text) class="${cls}[ "]`, 'g'))].length
-  const [time, circle] = [view(snap), view(snap, { layout: 'circle' })]
-  for (const cls of ['badge', 'badge-count', 'live-dot', 'live-ring']) assert.equal(marks(time, cls), marks(circle, cls), cls)
-  const dashed = (html: string) => [...html.matchAll(/<g class="(edge needs-you[^"]*)"[^>]*>[^]*?stroke-width="([\d.]+)"/g)].map((m) => [m[1], m[2]])
-  assert.deepEqual(dashed(time), dashed(circle))
-  const own = PANEL_CSS.split('\n').filter((l) => l.includes('.bt-graph.time)') || l.includes('.bt-graph.time '))
-  assert.ok(own.length > 5)
-  for (const rule of own) assert.ok(!/badge|idle|needs-you|\.you\b/.test(rule), rule)
-  // A bot with something in Needs you keeps its name as strong as the busy ones.
-  for (const [, cls] of time.matchAll(/<g class="(node mac-[^"]*)"/g)) assert.equal(/\b(busy|some|none)\b/.test(cls), true, cls)
-  assert.equal([...time.matchAll(/<g class="node mac-[^"]* asks"/g)].length, new Set(snap.items.map((i) => i.bot)).size)
+  const own = PANEL_CSS.split('\n').filter((l) => l.includes('.bt-graph.circle'))
+  assert.deepEqual(own.filter((l) => l.includes('.edge.')), [['bright', '.55'], ['medium', '.26'], ['faint', '.12']].map(([level, much]) => `:where(.bt-graph.circle) .edge.${level} { opacity: ${much}; }`))
+  assert.ok(own.includes(':where(.bt-graph.circle) .edge:where(:not(.near, :hover, :focus-visible)) .edge-count { display: none; }'))
+  for (const rule of own) assert.ok(!/badge|needs-you|\.you\b/.test(rule), rule)
+  const g = graphOf(snap)
+  const html = view(snap)
+  const drawn = new Map([...html.matchAll(/<g class="edge [^"]*" data-edge="([^"]*)"[^]*?stroke-width="([\d.]+)"/g)].map((m) => [m[1], Number(m[2])]))
+  // Half as thick as `strokeFor` says, and the dashed ones to You 1.4 px, whatever they count.
+  for (const e of g.edges) assert.ok(Math.abs(drawn.get(e.id)! - (e.kind === 'mail' ? strokeFor(e.count) / 2 : 1.4)) < 0.051, e.id)
+  assert.ok(g.edges.some((e) => e.kind === 'needs-you') && g.edges.some((e) => e.count > 5))
+  assert.match(html, /<text class="edge-count"[^>]*>\d+<\/text>/, 'the number is there for who points')
+  // A bot with something in Needs you keeps its name as strong as the busy ones, and the marks are all there.
+  for (const n of g.nodes.slice(1)) {
+    const [, cls, inner] = groupOf(html, n.id)
+    assert.ok(n.needsYou === 0 || !/\bless\b/.test(cls), n.id)
+    assert.equal(/class="badge-count[^>]*>(\d+)</.exec(inner)?.[1], n.needsYou > 0 ? String(n.needsYou) : undefined, n.id)
+  }
 })
 
-test('the badge of a bot stands in the middle of its ring with a clear gap all around; that of You stays where it is', () => {
+test('the two oranges read well on a dark and on a light theme, and stay apart for who sees red and green badly', () => {
+  const pair = (rule: RegExp) => rule.exec(PANEL_CSS)!.slice(1)
+  const [full] = pair(/\.bt-graph \.badge \{ fill: (#\w+);/)
+  const [ink] = pair(/\.bt-graph \.badge-count \{ fill: (#\w+);/)
+  const linear = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  const light = (hex: string) => linear(hex).reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+  const contrast = (a: string, b: string) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+  const themes = [pair(/\.bt \{[^}]*--bt-soft: (#\w+); --bt-soft-ink: (#\w+);/), pair(/\.light \.bt \{ --bt-soft: (#\w+); --bt-soft-ink: (#\w+); \}/)]
+  assert.deepEqual(themes[0], ['#4a3208', '#fbbf24'])
+  assert.ok(contrast(ink, full) > 7)
+  // By how light they are alone, which every eye sees: that of #fff on the full orange is 2.1, so 1.7 is most of what a light theme has.
+  for (const [soft, softInk] of themes) assert.ok(contrast(softInk, soft) > 6 && contrast(soft, full) > 1.7, `${soft}: ${contrast(softInk, soft)}, ${contrast(soft, full)}`)
+})
+
+test('the badge of a bot stands in the middle of its ring with a clear gap all around, and holds its number; that of You stays where it is', () => {
   for (const [bots, width] of [[6, 1000], [24, 420], [40, 300]]) {
     const snap = crowd({ bots, items: bots * 2, pairs: bots, worked: (i) => i * 20 })
-    // One bot with more than nine.
-    snap.items.push(...Array.from({ length: 12 }, (_, i) => ({ ...snap.items[0], key: `more ${i}`, number: 900 + i })))
-    let [seen, long] = [0, 0]
+    // One bot with more than nine, and one with more than ninety-nine.
+    const other = snap.items.find((i) => i.bot !== snap.items[0].bot)!
+    for (const [of, more] of [[snap.items[0], 12], [other, 104]] as const) snap.items.push(...Array.from({ length: more }, (_, i) => ({ ...of, key: `${of.bot} ${i}`, number: 900 + i })))
+    const digits = new Set<number>()
+    let seen = 0
     for (const [html, id] of view(snap, {}, width).matchAll(/data-node="([^"]*)"[^]*?<\/g>/g)) {
       const badge = /<circle class="badge([^"]*)" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)"/.exec(html)
       if (!badge) continue
-      assert.equal(badge[1], id === YOU ? '' : ' middle', id)
+      assert.equal(badge[1].replace(' soft', ''), id === YOU ? '' : ' middle', id)
       if (id === YOU) continue
       const rest = /class="time-rest" cx="([-\d.]+)" cy="([-\d.]+)" r="([\d.]+)" stroke-width="([\d.]+)"/.exec(html)!
-      const between = Number(rest[3]) - Number(rest[4]) / 2 - Number(badge[4]) - Math.hypot(Number(badge[2]) - Number(rest[1]), Number(badge[3]) - Number(rest[2]))
+      const inside = Number(rest[3]) - Number(rest[4]) / 2
+      const between = inside - Number(badge[4]) - Math.hypot(Number(badge[2]) - Number(rest[1]), Number(badge[3]) - Number(rest[2]))
       // Not much less than the gap round the dot of the others: half of the ring's own width at least.
       assert.ok(between > Number(rest[4]) / 2 && between < Number(rest[4]), `${id}: ${between} between badge and ring, ${bots} bots at ${width}`)
-      const count = /class="badge-count middle( long)?"[^>]*>(\d+)</.exec(html)!
+      const count = /class="badge-count middle(?: soft)?( long)?"[^>]*>(\d+)</.exec(html)!
       assert.equal(count[1] !== undefined, Number(count[2]) > 9, id)
+      // Up to two digits stay on the badge; three reach into the gap, and not over the ring. A bold digit is 0.656 of its size wide.
+      const size = Number(new RegExp(`\\.badge-count\\.${count[1] ? 'long' : 'middle'} \\{ font-size: ([\\d.]+)px`).exec(PANEL_CSS)![1])
+      const half = (count[2].length * size * 0.656) / 2
+      assert.ok(half < (count[2].length < 3 ? Number(badge[4]) : inside + 0.1), `${count[2]} in ${badge[4]}: ${half}, ${bots} bots at ${width}`)
+      digits.add(count[2].length)
       seen++
-      if (count[1]) long++
     }
-    assert.ok(seen > 3 && long > 0, `${seen}, ${long}`)
+    assert.ok(seen > 3 && digits.has(2) && digits.has(3), `${seen}, ${[...digits]}`)
+  }
+})
+
+test('in a narrow panel a long name gives way, and its time never does', () => {
+  // The five with the longest names worked most, each with a time of six characters.
+  const long = ['Performance And Load Coach', 'Migration Planner For Old Data', 'Internationalization', 'Accessibility Reviewer', 'Translation Checker']
+  const base = crowd({ bots: 40, items: 9, pairs: 30 })
+  const snap = { ...base, workTimes: workTimes(long.map((name, i) => [name, 'Build Box', 0, 599 - i])) }
+  for (const width of [280, 300, 340, 420]) {
+    const layout = layoutOf(snap, width)
+    long.forEach((name, i) => {
+      const { after, lines, label } = layout.nodes.get(name)!
+      assert.ok(after!.text === `9h ${59 - i}m` || /^(9\.9|10)h$/.test(after!.text), `${name} at ${width}: ${after!.text}`)
+      assert.ok(lines.length <= 2 && lines.every((l) => textWidth(l, 12) <= label!.width + 0.5), `${name} at ${width}: ${lines.join(' / ')}`)
+      assert.ok(textWidth(after!.text, 12) <= label!.width, `${name} at ${width}`)
+    })
   }
 })
 
