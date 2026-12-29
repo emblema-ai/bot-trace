@@ -5,7 +5,7 @@ import { assert, test } from 'orca/testing'
 import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage } from '../test/crowd'
 import { DEMO_NOW, demoList, demoViews } from '../test/demo'
 import { DEVICES_CSS, DEVICE_FOLDS, nowCommand } from './devices-view'
-import { nowOf } from './now'
+import { nowOf, nowText } from './now'
 import { RULE } from './room'
 import { ALL, type Snapshot } from './snapshot'
 import { DEFAULT_UI, TABS, normalizeUi, renderApp, showingBot, type UiState, type ViewInput } from './view'
@@ -73,11 +73,11 @@ test('the card has the device that should take the next worker, and the lines th
   const demo = demoList().snapshot!
   const html = show(demo, demoViews().devices, { now: DEMO_NOW })
   assert.deepEqual(names(html), nowOf(demo).roomForNewWorker.servers.map((s) => s.server))
-  assert.equal(card(html), 'Start the next worker on Spare Box No workers there now +8 fit at full speed Details')
-  assert.deepEqual(lines(html), ['Laptop +2 if slower', 'Build Box memory is the limit full'])
+  assert.equal(card(html), 'Start the next worker on Spare Box +8 fit at full speed No workers there now Details')
+  assert.deepEqual(lines(html), ['Laptop processors, load 1.5x its cores +2 if slower', 'Build Box memory, 19% free full'])
   const many = show(five())
   assert.deepEqual(names(many), ['Build Box', 'Laptop', LONG, 'Spare Box', 'Attic Box'])
-  assert.deepEqual(lines(many), ['Laptop memory is the limit disk nearly full full', `${LONG} cannot be measured not known`, 'Spare Box still measuring not known', 'Attic Box not reachable, last answer 22m ago not known'])
+  assert.deepEqual(lines(many), ['Laptop processors, load 2.1x its cores; memory, 10% free disk nearly full full', `${LONG} cannot be measured not known`, 'Spare Box still measuring not known', 'Attic Box not reachable, last answer 22m ago not known'])
 })
 
 test('the line above the name says why this one is in the card, and claims nothing of a device nobody can tell of', () => {
@@ -89,18 +89,18 @@ test('the line above the name says why this one is in the card, and claims nothi
   assert.equal(lead(full('Laptop'), away('Spare Box', 9)), 'No device is known to have room. Closest to it:')
   assert.equal(lead(full('Laptop')), 'No room for another worker on')
   assert.equal(lead(away('Laptop', 9), away('Spare Box', 9)), 'No device is known to have room')
-  assert.match(card(show(only([full('Laptop')]))), /Laptop No workers there now 0 full Details$/)
+  assert.match(card(show(only([full('Laptop')]))), /Laptop 0 full processors, load 2\.4x its cores No workers there now Details$/)
   // One more is one worker, and two digits are as good as one.
   assert.match(card(show(only([readOrca('Laptop', { usage: usage(steady(7, 100), 0.8) })]))), /\+1 fits at full speed/)
   assert.match(card(show(only([free('Laptop', { usage: usage(steady(0.1, 100), 0.9, NOW, 0, learned(100, 0.5, 1)) })]))), /\+19 fit at full speed/)
 })
 
 test('while nothing is known yet, the card says that it is still measuring and about when the first number comes', () => {
-  assert.equal(card(show(only([young('Laptop', 1)]))), 'Still measuring Laptop No workers there now First number in about 1 minute ? not known Details')
-  assert.ok(card(show(only([readOrca('Laptop', { usage: null })]))).includes('in about 2 minutes ?'))
+  assert.equal(card(show(only([young('Laptop', 1)]))), 'Still measuring Laptop ? not known First number in about 1 minute No workers there now Details')
+  assert.ok(card(show(only([readOrca('Laptop', { usage: null })]))).includes('in about 2 minutes No'))
   // Two readings are enough. After a gap the next one comes in 2 minutes, and until then the old ones say nothing.
   assert.ok(card(show(only([young('Laptop', 2)]))).startsWith('Start the next worker on Laptop'))
-  assert.ok(card(show(only([young('Laptop', 3, 6 * MINUTE)]))).includes('in about 2 minutes ?'))
+  assert.ok(card(show(only([young('Laptop', 3, 6 * MINUTE)]))).includes('in about 2 minutes No'))
   // It is in the card also where another one, that nobody can tell of, comes before it by its name.
   const html = show(only([readOrca('Attic Box', { usage: null, usageError: 'unknown command' }), young('Laptop', 1)]))
   assert.deepEqual(names(html), ['Laptop', 'Attic Box'])
@@ -110,14 +110,13 @@ test('while nothing is known yet, the card says that it is still measuring and a
   // One that is only looked at says all of it in one line, and it takes nobody's place who is known.
   const beside = only([busy('Laptop'), young('Attic Box', 1)])
   assert.ok(card(show(beside)).includes('Laptop'))
-  assert.equal(card(show(beside, {}, { device: 'Attic Box' })), 'You are looking at Attic Box No workers there now Still measuring, first number in about 1 minute ? not known Details')
+  assert.equal(card(show(beside, {}, { device: 'Attic Box' })), 'You are looking at Attic Box ? not known Still measuring, first number in about 1 minute No workers there now Details')
 })
 
 test('what is wrong is seen without a click, in the card and in the small line', () => {
   const disk = { free: 41e9, total: 994e9 }
   const wrong: [Host, string, string][] = [
     [free('Laptop', { disk }), 'Disk nearly full, only 4% free (41 of 994 GB)', 'disk nearly full'],
-    [free('Laptop', { usage: usage(steady(2, 100), 0.18) }), 'Memory is the limit', 'memory is the limit'],
     [away('Laptop', 22), 'Not reachable, last answer 22m ago', 'not reachable, last answer 22m ago'],
     [readOrca('Laptop', { reached: false, usage: null, readAt: { mail: null, items: null, workers: null, sessions: null, chats: null } }), 'Not reachable, no answer yet', 'not reachable, no answer yet'],
     [readOrca('Laptop', { usage: usage(steady(2, 100), 0.8, NOW - 22 * MINUTE) }), 'Last measured 22m ago', 'last measured 22m ago'],
@@ -128,22 +127,43 @@ test('what is wrong is seen without a click, in the card and in the small line',
     has(card(picked), inCard)
     const [line] = lines(show(only([host, free('Spare Box', { usage: usage(steady(1, 100), 0.9) })])))
     has(line, inLine)
-    assert.match(between(picked, 'class="spot-note"', '</p>'), /class="icon warn"/)
+    assert.match(between(picked, `class="spot-${host.disk ? 'note' : 'why'}"`, '</p>'), /class="icon warn"/)
   }
-  // Where memory ends the number that is shown, and not a later one.
-  const later = free('Laptop', { usage: usage(steady(2, 100), 0.8) })
-  assert.equal(nowOf(only([later])).roomForNewWorker.servers[0].more!.slowerLimit, 'memory')
-  assert.ok(!card(show(only([later]))).includes('Memory is the limit'))
   // Nothing wrong, nothing said: also not that it was measured just now.
   assert.ok(!show(only([free('Laptop'), busy('Spare Box')])).includes('class="icon warn"'))
   assert.ok(!/measured (now|\d)|just measured/.test(words(show(five()))))
 })
 
+test('why a device is busy or full stands beside that, in the same words in the card, in its small line and in the text for a bot', () => {
+  const restarted = full('Laptop', { local: true, restartedAt: NOW - 10 * MINUTE })
+  const reasons: [Host, string][] = [
+    [busy('Laptop'), 'processors, load 1.4x its cores'],
+    [full('Laptop', { usage: usage(steady(2, 100), 0.18) }), 'memory, 18% free'],
+    [free('Laptop', { mostWorkers: 0 }), 'the setting, at most 0 workers'],
+    [restarted, 'processors, load 2.4x its cores; restarted 10m ago']
+  ]
+  for (const [host, why] of reasons) {
+    const snap = only([host, free('Spare Box', { usage: usage(steady(1, 100), 0.9) })])
+    const [line] = lines(show(snap))
+    assert.ok(line.startsWith(`Laptop ${why} `), line)
+    const html = show(snap, {}, { device: 'Laptop' })
+    // The state first, then why, and what works there after both.
+    assert.match(card(html), new RegExp(`(0 full|\\+3 fit, but slower) ${why} (No|0 of at most 0) workers there now`))
+    const text = nowText(nowOf(snap)).split('ROOM FOR A NEW WORKER')[1].split('\n').find((l) => l.startsWith('- Laptop: '))!
+    const tips = [/data-device="Laptop" title="([^"]*)"/.exec(show(snap)), /class="spot-state" title="([^"]*)"/.exec(html)].map((m) => m?.[1])
+    assert.ok(tips[0] && tips[0] === tips[1] && text.startsWith(`- Laptop: ${tips[0]}; `), `${tips} in ${text}`)
+  }
+  // Where there is room, nothing has to be explained. What ends it, the tooltip says.
+  const html = show(only([free('Spare Box', { local: true, restartedAt: NOW - 10 * MINUTE })]))
+  assert.equal(card(html), 'Start the next worker on Spare Box +4 fit at full speed No workers there now Details')
+  has(html, 'class="spot-state" title="room for 4 more, up to 5 more if slower is all right; limit: processors, then memory"')
+})
+
 test('a click on a small line puts that device into the card; the one for the next worker stays marked', () => {
   const snap = only([busy('Laptop'), free('Spare Box'), full('Build Box')])
   const html = show(snap, {}, { device: 'Build Box' })
-  assert.equal(card(html), 'You are looking at Build Box No workers there now 0 full Details')
-  assert.deepEqual(lines(html), ['Spare Box next worker +4 at full speed', 'Laptop +3 if slower'])
+  assert.equal(card(html), 'You are looking at Build Box 0 full processors, load 2.4x its cores No workers there now Details')
+  assert.deepEqual(lines(html), ['Spare Box next worker +4 at full speed', 'Laptop processors, load 1.4x its cores +3 if slower'])
   assert.ok(!show(snap).includes('next worker<'), 'the card says it itself')
   // One that is gone, or that is the first anyway, leaves the first one there.
   for (const device of ['Attic Box', 'Spare Box', null]) assert.ok(card(show(snap, {}, { device })).startsWith('Start the next worker on Spare Box'))
@@ -189,7 +209,7 @@ test('the details are open at first; who closes them finds them closed the next 
 
 test('a device with nothing more to say has no details and no button for them, and the first minutes no curve', () => {
   const html = show(only([readOrca('Laptop', { usage: null })]))
-  assert.equal(card(html), 'Still measuring Laptop No workers there now First number in about 2 minutes ? not known')
+  assert.equal(card(html), 'Still measuring Laptop ? not known First number in about 2 minutes No workers there now')
   assert.ok(!html.includes('spot-details') && !html.includes('device-details'))
   // A few readings do not tell how it usually is.
   assert.equal(words(details(show(only([young('Laptop', 4)])))), 'Load, last 5 minutes 0.4x its 10 cores Memory 32 of 64 GB free One worker takes 2 cores and 8 GB still learning')
@@ -255,7 +275,7 @@ test('a server that stopped answering shows since when and what ran there, and n
   const snap = only([away('Cellar Box', 4), busy('Laptop')], { notReached: [{ mac: 'Cellar Box', bot: 'Docs Bot', workers: 2 }, { mac: 'Cellar Box', bot: null, workers: 1 }] })
   assert.deepEqual(names(show(snap)), ['Laptop', 'Cellar Box'], 'the one that is only busy comes first')
   const html = show(snap, {}, { device: 'Cellar Box' })
-  assert.equal(card(html), 'You are looking at Cellar Box Not reachable, last answer 4m ago ? not known Details')
+  assert.equal(card(html), 'You are looking at Cellar Box ? not known Not reachable, last answer 4m ago Details')
   const text = words(details(html))
   has(text, 'Worked there at the last answer Docs Bot 2 bot not known 1 Could not connect')
   for (const part of ['One worker', 'its 10 cores', 'GB', 'learn']) assert.ok(!text.includes(part), part)
@@ -265,7 +285,7 @@ test('a server that stopped answering shows since when and what ran there, and n
 test('a device without load numbers shows its memory and what it has room for', () => {
   const { readings, ...rest } = usage(steady(0, 100), 0.6, NOW, 0, learned(90, 1, 3))
   const html = show(only([readOrca('Attic Box', { usage: { ...rest, readings: readings.map((r) => ({ ...r, load: null })) } })]))
-  has(card(html), 'Attic Box No workers there now It does not say its load; its memory has room for 9 more ? not known')
+  has(card(html), 'Attic Box ? not known It does not say its load; its memory has room for 9 more No workers there now')
   assert.equal(words(details(html)), 'Memory 38 of 64 GB free One worker takes about 3 GB learned from 4 days')
 })
 

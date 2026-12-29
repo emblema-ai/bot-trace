@@ -232,8 +232,13 @@ the most first, and at the end those that are full, not known or not reachable. 
 in the card. The one for the next worker then says **next worker** in the list, and a click on it brings it
 back. With more than seven devices, a button opens the rest and says how many of them are full or not reachable.
 
-**What is wrong shows without a click**, in the card and in the small line: the disk is nearly full, memory is
-the limit, or the device is not reachable, with the time of its last answer.
+**Why a device is busy or full stands beside that**, in the card and in the small line: its processors, its memory,
+your [setting](#settings) for the most workers, or that it was restarted in the last half hour, which keeps its
+processors busy by itself. Bot Trace knows of a restart only on the device it runs on. The same words are in the
+text for a bot. Point at the number, or at a small line, to see what ends the room where there is some.
+
+**What is wrong shows without a click** too: the disk is nearly full, or the device is not reachable, with the
+time of its last answer.
 
 **The details** under the card have the rest: the load over the time it was measured, up to 5 hours, with what it
 usually is and what is high; the load of the last 5 minutes, and [how busy the processors
@@ -470,7 +475,7 @@ what a server can still take depends on them, and the first pass that comes 2 mi
 measures every computer again. Since when a worker is open is asked for once for each new one, and kept over
 a restart. One measuring takes the computer about 50 ms of one processor core, as
 Orca lists its processes for it. How busy the processors of the computer it runs on are, Bot Trace reads from
-their counters at the same time, without a command.
+their counters at the same time, and when it was started from the system, without a command.
 
 The Metrics tab is on none of these timers. Its history is read when you open the tab and the
 numbers are over 10 minutes old, every 10 minutes while it stays open, and on Refresh there. It shows
@@ -534,6 +539,9 @@ the last 7 days, since when they are counted, and how long a server was not read
 their commits if you [count them](#pull-requests-and-commits), for the last 24 hours and 7 days and the same time before.
 They are counted while the Metrics tab is open, so they have their own time, `countedAt`, and after a day without the tab
 they are `null`. A `note` says what they do not tell, and that commits of [releases and syncs](#pull-requests-and-commits) are left out. The text has none of this, and the rest is as it was.
+
+**New in 0.20.0: when the device was restarted.** In `now.json`, each device in `roomForNewWorker` has `restartedAt`, which
+is `null` for every one but the device Bot Trace runs on. The reason in the text says it for half an hour.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a

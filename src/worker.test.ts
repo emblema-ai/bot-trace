@@ -58,8 +58,9 @@ type Fake = {
   /** The worker each one goes on from. All of them began at 12:00 on the day before, unless `startedAt` says when. */
   followUps?: Record<string, string>
   startedAt?: Record<string, string>
-  /** What the counters of this computer's processors say now. */
+  /** What the counters of this computer's processors say now, and when it was started. */
   cores?: () => Cores | null
+  restartedAt?: () => number | null
 }
 
 function withChat(w: Record<string, unknown>, atWork: Fake['atWork']): Record<string, unknown> {
@@ -127,7 +128,7 @@ async function start(calls: Call[], fail?: Fail, host = mockHost(), fake: Fake =
     if (fake.openFails) throw new Error(fake.openFails)
     fake.urls?.push(url)
   }
-  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores, gh: () => fake.gh ?? null })
+  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores, restartedAt: fake.restartedAt, gh: () => fake.gh ?? null })
   worker = await mountWorker(main, { host })
   return worker
 }
@@ -888,6 +889,29 @@ test('how busy the processors of this computer are is kept with its readings, ov
   assert.deepEqual(await here(), [...held, undefined])
   await at(15)
   assert.deepEqual((await here()).at(-1), 0.42)
+})
+
+test('that this computer was restarted is known of no other, and the clock beside its counter makes no other start of it', async () => {
+  let started: number | null = NOW - 9 * 60_000
+  const w = await start([], undefined, undefined, { load: () => 26, restartedAt: () => started })
+  const at = async (minute: number) => {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+    return (await readList(w)).snapshot!
+  }
+  const first = (await readList(w)).snapshot!
+  assert.deepEqual(first.hosts.map((h) => [h.mac, h.restartedAt]), [[LOCAL_NAME, NOW - 9 * 60_000], [BOX, null]])
+  await w.request('panel.seen', { visible: false })
+  started += 400
+  const text = nowText(nowOf(await at(1)))
+  assert.ok(roomIn(text, LOCAL_NAME).startsWith('full: processors, load 2.6x its cores; restarted 10m ago; room for no more; '), text)
+  assert.ok(roomIn(text, BOX).startsWith('full: processors, load 2.6x its cores; room for no more; '), text)
+  assert.equal((await at(2)).hosts[0].restartedAt, NOW - 9 * 60_000)
+  // It is started again.
+  started = NOW + 150_000
+  assert.equal((await at(3)).hosts[0].restartedAt, NOW + 150_000)
+  started = null
+  assert.equal((await at(4)).hosts[0].restartedAt, null)
 })
 
 test('a server that stops answering is logged once, and once when it answers again; until then it is not reachable, and nothing old is said of it', async () => {

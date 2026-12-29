@@ -6,12 +6,15 @@
 import { HOUR, type Hour, type Usage } from './model'
 
 const GB = 2 ** 30
+const MINUTE = 60_000
 const DAY = 24 * HOUR
 
 export const LEARN = {
   /** The summary of an hour is kept this long, and after each half-life it counts half as much. */
   keepFor: 7 * DAY,
   halfLife: 2 * DAY,
+  /** A computer that has just been started is busy with itself for so long. */
+  settling: 30 * MINUTE,
   /** Until a worker was open for so long in all, the start value counts. */
   leastTime: 2 * HOUR,
   /** Two numbers of workers are compared if each was there for so long, and one is so many times the other:

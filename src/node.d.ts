@@ -35,6 +35,7 @@ declare module 'node:fs' {
 declare module 'node:os' {
   export function cpus(): { times: { user: number; nice: number; sys: number; idle: number; irq: number } }[]
   export function tmpdir(): string
+  export function uptime(): number
 }
 
 declare module 'node:path' {

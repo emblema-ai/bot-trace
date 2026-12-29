@@ -43,6 +43,8 @@ export type HostData = {
   usageError?: string | null
   mostWorkers?: number | null
   disk?: Disk | null
+  /** When the computer was started, where that is known: only of the one that Bot Trace runs on. */
+  restartedAt?: number | null
   /** When a worker was first in the list of those with an open session, by dispatch: only of those that
    * were not in the read shortly before. */
   firstSeen?: ReadonlyMap<string, number>
@@ -325,7 +327,7 @@ export type Model = {
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
-  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; mostWorkers: number | null; disk: Disk | null; starts: [string, Start][] }[]
+  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; mostWorkers: number | null; disk: Disk | null; restartedAt: number | null; starts: [string, Start][] }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1361,6 +1363,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       usageError: h.usageError ?? null,
       mostWorkers: h.mostWorkers ?? null,
       disk: h.disk ?? null,
+      restartedAt: h.restartedAt ?? null,
       starts: [...(h.starts ?? [])]
     }))
   }

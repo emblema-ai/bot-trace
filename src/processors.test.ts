@@ -1,7 +1,7 @@
-// How busy the processors were between two readings, from counters that are made up, and what they are on this
-// computer.
+// How busy the processors were between two readings and when the computer was started, from counters that are made up,
+// and what they are on this computer.
 import { assert, test } from 'orca/testing'
-import { busyBetween, coresNow, type Cores, type Counted } from './processors'
+import { busyBetween, coresNow, startedAt, type Cores, type Counted } from './processors'
 
 const MINUTE = 60_000
 const MOST = 6 * MINUTE
@@ -49,6 +49,12 @@ test('all that is not idle is work, and where Node tells nothing there is nothin
   assert.deepEqual(coresNow(() => [core(1000, 200, 30, 9, 4), core(0, 0, 0, 5, 0)]), [{ worked: 1234, idle: 9 }, { worked: 0, idle: 5 }])
   assert.equal(coresNow(() => []), null)
   assert.equal(coresNow(() => { throw new Error('not here') }), null)
+})
+
+test('when it was started: not known where Node cannot tell', () => {
+  assert.equal(startedAt(10 * MINUTE, () => 90.25), 10 * MINUTE - 90_250)
+  assert.equal(startedAt(10 * MINUTE, () => 0), null)
+  assert.equal(startedAt(10 * MINUTE, () => { throw new Error('not here') }), null)
 })
 
 test('the counters of this computer are whole and go on', () => {

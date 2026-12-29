@@ -1,8 +1,8 @@
-// How busy the processors of this computer really were: the part of their time in which they did not idle, from the
-// counters of each core that Node gives. The difference between two readings is the average of all the time between
-// them, so it misses no peak and costs nothing. Node has it only of the computer it runs on, and Orca reports it of
-// no other.
-import { cpus } from 'node:os'
+// What only this computer itself can tell, as Node has it of no other and Orca reports it of none: how busy its
+// processors really were, and when it was started.
+// How busy: the part of their time in which they did not idle, from the counters of each core that Node gives. The difference between two readings is the average of all the time between
+// them, so it misses no peak and costs nothing.
+import { cpus, uptime } from 'node:os'
 
 /** Of each core, how long it worked and how long it idled since the computer started, in ms. */
 export type Cores = readonly { worked: number; idle: number }[]
@@ -17,6 +17,16 @@ export function coresNow(read: typeof cpus = cpus): Cores | null {
   try {
     const cores = read().map(({ times: t }) => ({ worked: t.user + t.nice + t.sys + t.irq, idle: t.idle }))
     return cores.length > 0 ? cores : null
+  } catch {
+    return null
+  }
+}
+
+/** When this computer was started, the time it slept since then included. Null where Node cannot tell. */
+export function startedAt(now: number, read: typeof uptime = uptime): number | null {
+  try {
+    const seconds = read()
+    return seconds > 0 ? now - Math.round(seconds * 1000) : null
   } catch {
     return null
   }

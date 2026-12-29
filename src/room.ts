@@ -54,7 +54,8 @@ type Usual = { middle: number; high: number }
 export type Room = {
   mac: string
   word: RoomWord
-  /** What the word comes from: "room for 2 more", "processors, load 1.4x its cores", "not reachable". */
+  /** What the word comes from: "room for 2 more", "processors, load 1.4x its cores; restarted 20m ago", "not
+   * reachable". The tab, its tooltips and the text for a bot all have it from here. */
   why: string
   /** Why it could not be read or measured, as the `orca` CLI put it, where that is why nothing is known. */
   error: string | null
@@ -89,6 +90,8 @@ export type Room = {
   reachedAt: number | null
   /** Only where it is known and low. */
   disk: Disk | null
+  /** When it was started, only where that is known. */
+  restartedAt: number | null
 }
 
 const percent = (part: number) => `${Math.round(part * 100)}%`
@@ -161,7 +164,8 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     usual: usualOf(usage, now),
     readAt: last?.at ?? null,
     reachedAt: host ? Math.max(0, last?.at ?? 0, ...Object.values(host.readAt).map((t) => t ?? 0)) || null : null,
-    disk: host?.disk && host.disk.free < RULE.lowDisk * host.disk.total ? host.disk : null
+    disk: host?.disk && host.disk.free < RULE.lowDisk * host.disk.total ? host.disk : null,
+    restartedAt: host?.restartedAt ?? null
   }
   /** That it has as many as it may have is known without any measuring. */
   const none: More = { fast: 0, slower: 0, fastLimit: 'setting', slowerLimit: 'setting' }
@@ -197,13 +201,16 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     ([['processors', (times * usage.cores - average) / perWorker - late], ['memory', byMemory], ...(mostWorkers === null ? [] : [['setting', mostWorkers - here.length]])] as [Limit, number][]).sort((a, b) => a[1] - b[1])
   const [fast, slower] = [ends(RULE.fastLoad), ends(RULE.slowLoad)]
   const more: More = { fast: whole(fast[0][1]), slower: whole(slower[0][1]), fastLimit: fast[0][0], slowerLimit: slower[0][0] }
+  /** The time since the start of the computer, while that alone can keep its processors busy. */
+  const up = facts.restartedAt === null || now - facts.restartedAt >= LEARN.settling ? null : now - facts.restartedAt
   /** Why there is no more, with the number that says so. */
   const reasons = (all: typeof fast) => {
     const out = all.filter(([, left]) => whole(left) === 0)
     const says: Record<Limit, string> = { processors: `processors, load ${timesWords(average / usage.cores)} its cores`, memory: `memory, ${percent(free)} free`, setting: settingWords(mostWorkers ?? 0) }
     // With the average alone there would be room.
     const early = out.every(([limit, left]) => limit !== 'setting' && whole(left + late) > 0)
-    return out.map(([limit]) => says[limit]).join('; ') + (early ? `; and ${startedLately > 0 ? 'workers that just started or were opened again' : 'more open workers than this average has'}` : '')
+    const restarted = up !== null && out.some(([limit]) => limit === 'processors') ? `; restarted ${span(up)} ago` : ''
+    return out.map(([limit]) => says[limit]).join('; ') + restarted + (early ? `; and ${startedLately > 0 ? 'workers that just started or were opened again' : 'more open workers than this average has'}` : '')
   }
   const [word, why]: [RoomWord, string] = more.fast > 0 ? ['room', moreWords(more)] : more.slower > 0 ? ['busy', reasons(fast)] : ['full', reasons(slower)]
   return { room: { ...facts, word, why, more, memoryFor, load, memory, processors }, left: slower[0][1] }
@@ -283,14 +290,19 @@ export const processorsWords = ({ busy }: NonNullable<Room['processors']>): stri
 /** A disk is sold in thousands. */
 export const diskWords = (d: Disk): string => `only ${percent(d.free / d.total)} free (${Math.round(d.free / 1e9)} of ${Math.round(d.total / 1e9)} GB)`
 
+/** The word with its reason, and what ends the number: "full: memory, 10% free; room for no more". */
+export function wordWords({ word, why, more, memoryFor }: Pick<Room, 'word' | 'why' | 'more' | 'memoryFor'>, error = ''): string {
+  const ends = more ? (word === 'room' ? limitWords(more) : moreWords(more)) : memoryFor === null ? '' : memoryForWords(memoryFor)
+  return `${word === 'room' ? '' : `${word}: `}${why}${error}${ends && `; ${ends}`}`
+}
+
 /** One server in one line, for now.txt. */
-export function roomLine(r: Omit<Room, 'mac' | 'usual'>, now: number): string {
-  const { word, more, memoryFor, oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, processors, disk, readAt } = r
+export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: number): string {
+  const { oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, processors, disk, readAt } = r
   // Why it cannot be reached, the block READ AT says.
   const away = openWorkers === null && r.reachedAt !== null
   const cores = size && plural(size.cores, 'core')
   const facts = [
-    more ? (word === 'room' ? limitWords(more) : moreWords(more)) : memoryFor === null ? null : memoryForWords(memoryFor),
     oneWorker && `one worker ${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? 'counts as' : 'takes'} ${takesWords(oneWorker)} (${learnedWords(oneWorker)}${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? '' : seenWords(oneWorker)})`,
     [
       load ? `load ${timesWords(load.perCore)} its ${cores}` : cores,
@@ -306,5 +318,5 @@ export function roomLine(r: Omit<Room, 'mac' | 'usual'>, now: number): string {
       .join(', ')
   ].filter(Boolean)
   const error = r.error === null || openWorkers === null ? '' : ` ("${r.error.replace(/"/g, "'")}")`
-  return [`${word === 'room' ? '' : `${word}: `}${r.why}${error}`, ...facts].join('; ')
+  return [wordWords(r, error), ...facts].join('; ')
 }

@@ -44,7 +44,7 @@ export const learned = (hours: number, cores: number, gb: number, workers: reado
 export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)
 
 /** An Orca that was read just now, unless `more` says otherwise. */
-export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, mostWorkers: null, disk: null, starts: [], ...more })
+export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, mostWorkers: null, disk: null, restartedAt: null, starts: [], ...more })
 
 /** Working times as they are counted, by minutes: a bot (null: not known), a server, its own chats and its workers in the
  * last 24 hours, and how many times that in 7 days. Counted for 30 days, unless `since` says otherwise. */

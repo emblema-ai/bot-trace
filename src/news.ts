@@ -13,7 +13,8 @@ export const NEWS: readonly Entry[] = [
     version: '0.20.0',
     date: null,
     lines: [
-      'In the Devices tab, the room for the next worker goes by the last 5 minutes instead of 15. A device that has become free shows it sooner, and so does one that has become busy.'
+      'In the Devices tab, the room for the next worker goes by the last 5 minutes instead of 15. A device that has become free shows it sooner, and so does one that has become busy.',
+      'Why a device is busy or full stands beside its number: the processors, the memory, your setting, or that it was restarted a moment ago.'
     ]
   },
   {

@@ -196,6 +196,18 @@ test('not known: not reachable, measured too long ago, too few readings, or no l
   assert.deepEqual([other.mac, says(other)], ['Attic Box', 'not known: Bot Trace does not read it'])
 })
 
+test('a device that was restarted in the last half hour says so where its processors are the reason, and nowhere else', () => {
+  const ago = (minutes: number | null, load = 26, free = 0.5) => says(room({ ...at(load, free), restartedAt: minutes === null ? null : NOW - minutes * MINUTE }))
+  assert.equal(ago(10), 'full: processors, load 2.6x its cores; restarted 10m ago')
+  assert.equal(ago(10, 14), 'busy: processors, load 1.4x its cores; restarted 10m ago')
+  assert.equal(ago(29), 'full: processors, load 2.6x its cores; restarted 29m ago')
+  for (const minutes of [30, 40, null]) assert.equal(ago(minutes), 'full: processors, load 2.6x its cores', String(minutes))
+  assert.equal(ago(10, 26, 0.1), 'full: processors, load 2.6x its cores; memory, 10% free; restarted 10m ago')
+  // Its memory does not come back with time, and where there is room nothing has to be explained.
+  assert.equal(ago(10, 4, 0.1), 'full: memory, 10% free')
+  assert.equal(ago(10, 4), 'room: room for 2 more')
+})
+
 test('the limit of the settings holds whatever the estimate says, and never makes more room', () => {
   assert.deepEqual(more(room({ ...at(4, 0.5, 2, LIGHT), mostWorkers: 5 }, 2)), [3, 3, 'setting', 'setting'])
   assert.deepEqual(more(room({ ...at(4, 0.5, 2, LIGHT), mostWorkers: 50 }, 2)), [6, 11, 'processors', 'memory'])
@@ -284,7 +296,7 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
     load: { average: 15, cores: 10, perCore: 1.5, readings: 3 },
     memory: { available: 32 * GB, total: 64 * GB }, processors: null,
     usual: { since: `${day}15:20:00.000Z`, load: { middle: 0.4, high: 0.4 }, memory: { middle: 0.5, high: 0.5 } },
-    readAt: `${day}16:00:00.000Z`, reachedAt: `${day}16:00:00.000Z`, disk: null
+    readAt: `${day}16:00:00.000Z`, reachedAt: `${day}16:00:00.000Z`, disk: null, restartedAt: null
   })
   assert.deepEqual([attic.word, attic.more, attic.oneWorker, attic.load, attic.usual, attic.readAt], ['not known', null, null, null, null, null])
   assert.equal(now.roomForNewWorker.rule, `${RULE_WORDS} ${LEARN_WORDS}`)

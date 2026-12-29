@@ -24,12 +24,13 @@ export type Now = {
   roomForNewWorker: {
     note: string
     rule: string
-    servers: (Omit<Room, 'mac' | 'usual' | 'oneWorker' | 'readAt' | 'reachedAt'> & {
+    servers: (Omit<Room, 'mac' | 'usual' | 'oneWorker' | 'readAt' | 'reachedAt' | 'restartedAt'> & {
       server: string
       oneWorker: (Omit<NonNullable<Room['oneWorker']>, 'learnedFrom' | 'seen'> & { learnedFromHours: number; workersSeen: { least: number; most: number } | null }) | null
       usual: (Omit<NonNullable<Room['usual']>, 'since'> & { since: string }) | null
       readAt: string | null
       reachedAt: string | null
+      restartedAt: string | null
     })[]
   }
   needsYou: { bot: string; server: string; number: number; title: string; since: string; snoozedUntil: string | null }[]
@@ -184,7 +185,8 @@ export function nowOf(snap: Snapshot, counted: Counted = { items: null, merged: 
         oneWorker: one && { cores: one.cores, memory: one.memory, learnedFromHours: Math.round((one.learnedFrom / HOUR) * 10) / 10, workersSeen: one.seen },
         usual: r.usual && { ...r.usual, since: iso(r.usual.since) },
         readAt: isoOrNull(r.readAt),
-        reachedAt: isoOrNull(r.reachedAt)
+        reachedAt: isoOrNull(r.reachedAt),
+        restartedAt: isoOrNull(r.restartedAt)
       }))
     },
     needsYou: [...week.items]

@@ -57,7 +57,7 @@ import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostDa
 import { nowOf } from './now'
 import { NOW_TEXT, ownFolder, writeNow } from './now-file'
 import { packer } from './pieces'
-import { busyBetween, coresNow, type Cores, type Counted } from './processors'
+import { busyBetween, coresNow, startedAt, type Cores, type Counted } from './processors'
 import { RULE, workersOn } from './room'
 import { hoursOf } from './learn'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
@@ -171,8 +171,9 @@ type Options = {
   userData?: string
   /** Replaces the look at this computer's own disk. Without it a replaced `runner` has none. */
   disk?: () => Disk | null
-  /** The same for its processors. */
+  /** The same for its processors, and for when it was started. */
   cores?: () => Cores | null
+  restartedAt?: () => number | null
 }
 
 let options: Options = {}
@@ -221,6 +222,9 @@ export default function activate(orca: OrcaWorkerApi): void {
   const cores = options.cores ?? (options.runner === undefined ? coresNow : () => null)
   /** What the processors said at the last reading of this computer. */
   let coresThen: Counted | null = null
+  const started = options.restartedAt ?? (options.runner === undefined ? () => startedAt(now()) : () => null)
+  /** When this computer was started. The clock and its counter differ by moments: that is no other start. */
+  let restartedAt: number | null = null
   const stats = { since: now(), calls: {} as Record<string, number>, passes: {} as Record<string, number> }
   const counting = (run: Runner | null): Runner | null =>
     run &&
@@ -444,6 +448,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       local.mac = data.some((d) => !d.local && d.mac === name) ? THIS_ORCA : name
       here = local.mac
       local.disk = disk()
+      const since = started()
+      if (since === null || restartedAt === null || Math.abs(since - restartedAt) > 60_000) restartedAt = since
+      local.restartedAt = restartedAt
     }
     data.forEach((d, i) => (d.mostWorkers = mostSet(mostWorkers, [d.mac, reading[i].mac, reading[i].environment])))
     logErrors(data, at, plan.directory)

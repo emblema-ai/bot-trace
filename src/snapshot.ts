@@ -362,6 +362,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         usageError: textOrNull(h.usageError),
         mostWorkers: numOrNull(h.mostWorkers),
         disk: diskOf(h.disk),
+        restartedAt: numOrNull(h.restartedAt),
         starts: startsOf(h.starts)
       }))
   }
