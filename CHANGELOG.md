@@ -1,6 +1,6 @@
 # What's new in Bot Trace
 
-## 0.21.0
+## 0.21.0 (2026-12-29)
 
 - The layouts "Circle" and "Working time" are one now, called "Circle". If you had picked "Working time", you see "Circle" after the update.
 - Every bot in it has one ring, which fills up with the time the bot worked in the period you picked. A full ring is the bot that worked most, and the busiest have their time beside their name.
