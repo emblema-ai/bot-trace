@@ -25,6 +25,8 @@ it has saved.
    orange needs you too, but something of the bot still runs.
 6. **Which bots worked most.** In the circle, the ring around a bot fills up with the time it and its
    workers worked. See [The Circle](#the-circle).
+7. **Which workers stood still, and whom they waited for.** The tab [Timeline](#the-timeline) has each worker on a line from
+   its start to its end.
 
 A green dot is a worker the bot started. Its session is open, which does not mean that it is busy. A
 small green ring is a chat in the bot's own folder, and it is there only while that chat works. A chat
@@ -60,7 +62,7 @@ Trace asks GitHub how many of your pull requests were merged and how many commit
 
 ## What you see
 
-A sidebar panel, **Bot Trace**, with four tabs:
+A sidebar panel, **Bot Trace**, with five tabs:
 
 - **Graph**: your bots and **You**, in a circle unless you pick another of the
   [layouts](#the-layouts). In the circle, two bots share one line for their handoffs and questions
@@ -83,6 +85,8 @@ A sidebar panel, **Bot Trace**, with four tabs:
   in the layout you picked.
   Under the graph are the stuck workers and the items waiting on you, until you pick a bot or a line: then its
   details are there, with its pieces of work and the state of each (Stuck, Waiting on you, Moving, Done, Quiet).
+- **Timeline**: what each worker did in the last hours, on lines from left to right, by bot and by item, and on top how
+  long they stood still and whom they waited for. See [The timeline](#the-timeline).
 - **Metrics**: how many items wait for you and how long your answers take, what got done, who gets asked, and
   what stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
   of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
@@ -248,6 +252,57 @@ What to keep in mind:
 - **The filters.** The list and the live number follow both. The row **Workers** always has every
   server, whatever server you pick, so that none looks free that is not; if you pick a bot, it counts
   that bot's workers only.
+
+### The timeline
+
+**New in 0.25.0.** The tab **Timeline** answers why work takes as long as it does. Each worker is a line from when it began to
+when it ended, under its item, and the items are under their bot. What stood still the longest is on top. A bar has three
+shades:
+
+- **At work**, the full one: its chat writes, thinks or runs something short.
+- **A command runs**, the middle one: it waits for a command of its own in the background, or the tool it uses was started 3
+  minutes ago or more and nothing has changed since. Orca does not say when a tool has ended, so in the first 3 minutes the
+  two look the same. A command that only waits for something else looks like any other.
+- **Stands still**, the pale one with an edge, or orange when it waits for you: its chat is at rest. In the bar stands
+  whom it waits for, if there is room.
+
+**On top is the sum of what shows**: how much of the time each state took, and for how much of the commands the checks of the
+worker's own pull request ran. Then whom they waited for while they stood still, the longest first:
+
+| Reason | When |
+| --- | --- |
+| You | A prompt in its chat waits for an answer, or its item is in Needs you. |
+| Its bot | It asked a question or for help, it wrote to its bot last, its bot has not read that yet, it stopped on an error, or it stopped without a report. |
+| Perhaps nobody | It only sent its bot a status message that answers none. Orca wakes no bot for that. |
+| The limit of its account | With the time it lifts, if Orca says it. |
+| A message it has not begun with | It came 2 minutes ago or more, and the chat still rests. |
+| Not known | Nothing in Orca's data says it. |
+
+**This says who has the next move, and not why that takes long.** What was true meanwhile stands beside it as a fact: how
+long the bot rested too or was at work, and whether another worker of the item was at work. Whether a bot has read a message is
+known only from the Orca the bot lives on; if that does not say it, the reason is that the worker wrote last.
+
+Click a reason to see only the workers that waited for it, and a bar for its longest waits and commands with their times. The
+filters pick the server, the bot and the period: 3, 8 or 24 hours, or 3 days. **Only workers that stood still for over 1
+hour** leaves out the rest. A green diamond is a merged pull request and a red cross a worker that failed. The small
+picture beside a bot shows how many of its workers were open, and in the full shade how many of them were at work. Follow-ups
+in the same chat are on one line, and a worker with several items stands once, with the first it was seen with.
+
+**Orca keeps none of this, so Bot Trace writes it down**, once a minute, from what it reads anyway. So:
+
+- It begins with this version. For what ran before, only the start and the end are known, as a dashed frame. Bot Trace
+  looks them up once, in the list of work of each bot.
+- When a state began is as exact as Orca says it. When a worker ended is exact if it sent a report. The rest is exact to
+  about a minute, and what takes less than a minute can be missed.
+- While Orca is closed, the computer sleeps or a server does not answer, nothing is written down. The tab says for how long. A
+  worker that rested all that time still counts, as its chat says since when it does.
+- Workers that are done while their chat is still open do not count, and the tab says how many those are.
+
+**What it keeps**, for 3 days, in Bot Trace's own storage on your computer: when each round of a worker began and ended, its
+title, its bot, its server, the number and title of its item, what it did from when to when, and whom it waited for. Of a command it
+never keeps the command itself, nor how it begins, as that can hold a password or a key. It keeps the name the worker gave
+it, such as "Run every test", only if that is a plain sentence of words and numbers, and else the kind of tool, such as
+Bash. No message and no prompt is kept.
 
 ### The devices
 
@@ -533,7 +588,9 @@ memory that was available and the number of workers, open and at work, and for t
 the processors were, under 11 KB for each; and for each hour of the last
 7 days the same as averages, mostly under 55 KB. For [Working time](#working-time) it stores how many seconds the own
 chats and the workers of each bot worked, by server and hour, for the last 7 days: about 90 KB for 40 busy bots, and
-200 KB if all of them worked every hour on two servers. For the Metrics tab it stores
+200 KB if all of them worked every hour on two servers. For [the timeline](#the-timeline) it
+stores what each worker did in the last 3 days, mostly under 100 KB and at most about 0.5 MB: if that is too little, the oldest go
+first, and the tab says so. For the Metrics tab it stores
 14 days of rows: which bot asked which, when, and when the first reply came; when items waited on you
 and when workers were stuck; and the titles, numbers and states of items. If a server could not be
 read, it stores the reason the `orca` CLI gave. It never stores message bodies, or the texts in an
@@ -550,7 +607,7 @@ time they are from.
 Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
 of bots, servers and workspaces, the titles of items, pieces of work, workers' tasks and bots' own
 chats at work, pull request links, the subjects of questions without an answer, the short reasons of stuck
-workers, how long each bot worked, how many items each got done, the numbers of GitHub if you count them, how busy
+workers, whom the workers that stand still wait for, how long each bot worked, how many items each got done, the numbers of GitHub if you count them, how busy
 each server is, and when it was read. Only your own
 user can read them; on Windows, whoever may read Orca's data folder can. An update or turning Bot Trace off leaves them; removing it deletes them, with
 everything else it stores.
@@ -580,8 +637,9 @@ changes. A server that cannot be reached shows a warning; the others still show.
 
 The worktrees have the chats and what each does. They are read on every pass, as many a chat works for
 a few minutes only: so **live** is at most about a minute behind for them. It is one quick command for
-each Orca. The [working time](#working-time) is added up from the same reads, once a minute, and runs no command of
-its own.
+each Orca. The [working time](#working-time) and [the timeline](#the-timeline) come from the same reads, once a minute, and run no command of
+their own. Only once, a minute or so after the first start with 0.25.0, Bot Trace reads the list of work of every bot, for when the
+last workers began.
 
 However much mail there is, the panel gets it: Orca takes at most 1 MB and 10,000 objects in one answer, so a long list
 goes in pieces. Over 8 MB, about 13,000 pieces of work and as many messages between bots in 7 days, the panel shows
@@ -685,6 +743,10 @@ first two were `processors`. Where only the load is known, the text says "at mos
 "busy" or "full". In `now.json` that is `atMost` in `busyWithOneMore`, and `maybe` for the server, and `noRealUse` says why
 the real use is not known. `processors` is now there for each server that tells it, and no longer for one only.
 
+**New in 0.25.0: who stands still.** The text has a short new part with the five workers that stand still the longest and whom each
+waits for. In `now.json`, `standingStill` has all of them: `reason` is one word, `words` says it, and `botChats` says what the
+bot's own chats do meanwhile. It says who has the next move, and never why that takes long.
+
 **New in 0.24.1: a busy device with Windows.** It has no load, so from 85% real use on the text says "over 100% busy with one
 more (real use); full: processors, 92% busy". In `now.json` its `busyWithOneMore` is `null`, `word` is `full` and `decidedBy`
 is `real use`.
@@ -704,7 +766,7 @@ powershell.exe -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]:
 ```
 
 The command only reads, asks Orca nothing and needs no other program. The path stays the same with
-every version. The text takes about 7 to 11 KB for 30 bots:
+every version. The text takes about 7 to 12 KB for 30 bots:
 
 - when it was made, and when each server was read. One that could not be read is named, and a count
   that misses it says so;
@@ -714,10 +776,11 @@ every version. The text takes about 7 to 11 KB for 30 bots:
 - the bots' own chats that work now, and since when, and the live workers of each bot with the title of
   their task, their items and how long they are open;
 - how many workers run on each server and what they do, and the items in progress without an open worker;
+- the five workers that stand still the longest, and whom each waits for;
 - how long each bot worked in the last 24 hours, the most first;
 - who holds the work that moves, and the questions between bots without an answer.
 
-These are five parts of it, with made-up bots:
+These are six parts of it, with made-up bots:
 
 ```text
 ROOM FOR A NEW WORKER, the least busy server first
@@ -737,6 +800,10 @@ The bot with the most workers is first; of one bot, those at work, then the newe
 Workers by the server they run on: Laptop 2 (2 working); Build Box 6 (3 working, 1 waiting, 2 at rest); Spare Box 0
 TITLES NOT READ, so missing or old: Test Bench ("no answer in time")
 Not counted: work that Orca lists as working, but without an open session (Docs Bot 1)
+
+STANDING STILL: 2 workers, the longest first: who has the next move, not why that takes long
+- 3h 10m: Release Desk, "Compare the two price pages": it wrote to its bot last. Its bot is at work
+- 1h 40m: Docs Bot, "Rename the first guide": it only sent its bot a note, which wakes no bot, so perhaps nobody goes on. Its bot is at rest
 
 WORKING TIME in the last 24 hours, own chats and all workers added up
 Release Desk 11h 22m (own chats 1h 14m); Docs Bot 3h 48m (own chats 41m); Test Bench 58m; Idea Box 12m (own chats only). now.json has 7 days too.
@@ -914,7 +981,7 @@ approve it. An update that asks for no more access keeps your approval. One that
 
 ```sh
 orca plugin types . --json     # writes the typings to .orca/types (git-ignored)
-orca plugin test . --json      # model, CLI, worker, graph, quiet bots, working time, live list, devices, store, Orca's limits, metrics, GitHub, analyze, picture for a bot, panel view, what's new and report tests
+orca plugin test . --json      # model, CLI, worker, graph, quiet bots, working time, timeline, live list, devices, store, Orca's limits, metrics, GitHub, analyze, picture for a bot, panel view, what's new and report tests
 orca plugin check . --json     # validates the plugin and runs its worker on a stand-in host
 npx tsc -p .                   # type-check
 ```
@@ -924,7 +991,9 @@ with eight bots, and this Orca, which Build Box calls "Laptop", with three. `tes
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
 tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
 9000 messages and 800 items. `test/much-mail.ts` makes up five Orcas with over 5,000 pieces of work, and the
-tests measure every answer to the panel as Orca does (`test/orca-limits.ts`). `test/page.ts` is a page just large enough for
+tests measure every answer to the panel as Orca does (`test/orca-limits.ts`). `test/workers.ts` makes up one worker with its
+chat, mail and item, for the rules of the timeline, and `test/demo-timeline.ts` a day with every reason to wait and three long
+days with many workers. `test/page.ts` is a page just large enough for
 the panel's own script, so the tests can click, press keys and redraw. `test/fixtures/report.ts` makes up the mail and items for the metrics,
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
 pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
