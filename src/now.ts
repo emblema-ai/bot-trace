@@ -145,7 +145,7 @@ const DONE_NOTE = `Counted when the Metrics tab of Bot Trace was open last, up t
 
 const stillOf = (workers: readonly WorkerNow[]): Now['standingStill'] =>
   workers
-    .flatMap((w) => (w.what !== null && standsStill(w.what) ? [{ ...w, what: w.what as keyof typeof WHY }] : []))
+    .flatMap((w) => (w.what !== null && standsStill(w.what) ? [{ ...w, what: w.what }] : []))
     .sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
     .map((w) => ({
       bot: w.bot === null ? null : say(w.bot),

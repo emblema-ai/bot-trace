@@ -3,7 +3,7 @@
 import { assert, test } from 'orca/testing'
 import { BOX, LAPTOP, MINUTE, down, home, item, link, listOf, mail, min, orca, place, reading, up, worker, type Row } from '../test/workers'
 import type { HostData, WorkLists } from './model'
-import { WHATS, WHY, safeWords, standsStill, waitsForBot, waitsForYou, workersNow, type WorkerNow } from './waits'
+import { GROUPS, WHATS, WHY, safeWords, standsStill, waitsForBot, waitsForYou, workersNow, type WorkerNow } from './waits'
 
 const NOW = min(0)
 /** The worker `ctx_a` of the Docs Bot on Build Box. */
@@ -179,11 +179,14 @@ test('every reason has its words, says who has the next move and never why it ta
   const still = WHATS.filter(standsStill)
   assert.deepEqual(Object.keys(WHY).sort(), [...still].sort())
   for (const w of still) {
-    const { label, short, says } = WHY[w as keyof typeof WHY]
+    const { group, label, short, says } = WHY[w]
     assert.ok(label && short && says && !/[.]$/.test(says) && short.length <= 9, w)
-    assert.equal(waitsForYou(w), label.startsWith('You: '), w)
-    assert.ok(!waitsForBot(w) || /^(Its bot|Perhaps nobody): /.test(label), w)
+    assert.equal(waitsForYou(w), group === 'you', w)
+    // A note wakes no bot, so its worker perhaps waits for nobody.
+    assert.equal(waitsForBot(w) && w !== 'note', group === 'bot', w)
   }
+  assert.equal(new Set(still.map((w) => WHY[w].label)).size, still.length)
+  assert.deepEqual(new Set(still.map((w) => WHY[w].group)), new Set(Object.keys(GROUPS)), 'five lines on top, and none that is always empty')
   // They are stored by their place, so the first ones stay where they are.
   assert.deepEqual(WHATS.slice(0, 13), ['work', 'command', 'prompt', 'item', 'limit', 'asked', 'wrote', 'unread', 'note', 'stopped', 'error', 'undelivered', 'unknown'])
 })

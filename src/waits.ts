@@ -27,24 +27,29 @@ import { ENDED, parseHandle, parseTime, type HostData, type Model, type Msg, typ
 export const WHATS = ['work', 'command', 'prompt', 'item', 'limit', 'asked', 'wrote', 'unread', 'note', 'stopped', 'error', 'undelivered', 'unknown'] as const
 export type What = (typeof WHATS)[number]
 
-export const standsStill = (what: What): boolean => what !== 'work' && what !== 'command'
+export const standsStill = (what: What): what is Why => what !== 'work' && what !== 'command'
 export const waitsForYou = (what: What): boolean => what === 'prompt' || what === 'item'
-/** Its bot has the next move. */
+/** Its bot could go on with it. That of a note is not woken by it, so what that bot does stands beside it too. */
 export const waitsForBot = (what: What): boolean => ['asked', 'wrote', 'unread', 'note', 'stopped', 'error'].includes(what)
 
-/** Who has the next move, in the words of the list on the tab, of a bar, and of a sentence. */
-export const WHY: Record<Exclude<What, 'work' | 'command'>, { label: string; short: string; says: string }> = {
-  prompt: { label: 'You: a prompt to answer', short: 'you', says: 'a prompt in its chat waits for an answer' },
-  item: { label: 'You: its item is in Needs you', short: 'you', says: 'its item is in Needs you' },
-  limit: { label: 'The limit of its account', short: 'the limit', says: 'its account has reached its limit' },
-  asked: { label: 'Its bot: a question without an answer', short: 'its bot', says: 'it asked its bot, without an answer yet' },
-  wrote: { label: 'Its bot: the worker wrote to it last', short: 'its bot', says: 'it wrote to its bot last' },
-  unread: { label: "Its bot: has not read the worker's message", short: 'its bot', says: 'its bot has not read its message yet' },
-  note: { label: 'Perhaps nobody: it only sent a note', short: 'a note', says: 'it only sent its bot a note, which wakes no bot, so perhaps nobody goes on' },
-  stopped: { label: 'Its bot: it stopped without a report', short: 'its bot', says: 'it stopped without a report to its bot' },
-  error: { label: 'Its bot: it stopped on an error', short: 'its bot', says: 'it stopped on an error' },
-  undelivered: { label: 'A message it has not begun with', short: 'a message', says: 'a message for it is there, but it has not begun with it' },
-  unknown: { label: 'Not known', short: 'not known', says: 'why is not known' }
+/** Whom a worker waits for: the lines on top of the tab. */
+export const GROUPS = { bot: 'Its bot', you: 'You', nobody: 'Perhaps nobody', limit: 'A limit', unknown: 'Not known' } as const
+export type Group = keyof typeof GROUPS
+export type Why = Exclude<What, 'work' | 'command'>
+
+/** Each reason by whom it waits for, and in the words inside that line, of a bar, and of a sentence. */
+export const WHY: Record<Why, { group: Group; label: string; short: string; says: string }> = {
+  prompt: { group: 'you', label: 'A prompt in the chat to answer', short: 'you', says: 'a prompt in its chat waits for an answer' },
+  item: { group: 'you', label: 'The item is in Needs you', short: 'you', says: 'its item is in Needs you' },
+  limit: { group: 'limit', label: 'The account has reached its limit', short: 'the limit', says: 'its account has reached its limit' },
+  asked: { group: 'bot', label: 'A question without an answer', short: 'its bot', says: 'it asked its bot, without an answer yet' },
+  wrote: { group: 'bot', label: 'The worker wrote to it last', short: 'its bot', says: 'it wrote to its bot last' },
+  unread: { group: 'bot', label: "It has not read the worker's message", short: 'its bot', says: 'its bot has not read its message yet' },
+  note: { group: 'nobody', label: 'The worker only sent a note', short: 'a note', says: 'it only sent its bot a note, which wakes no bot, so perhaps nobody goes on' },
+  stopped: { group: 'bot', label: 'The worker stopped without a report', short: 'its bot', says: 'it stopped without a report to its bot' },
+  error: { group: 'bot', label: 'The worker stopped on an error', short: 'its bot', says: 'it stopped on an error' },
+  undelivered: { group: 'nobody', label: 'A message the worker has not begun with', short: 'a message', says: 'a message for it is there, but it has not begun with it' },
+  unknown: { group: 'unknown', label: "Nothing in Orca's data says it", short: 'not known', says: 'why is not known' }
 }
 
 /** So long nothing may change before a tool that was started counts as a command that runs. */

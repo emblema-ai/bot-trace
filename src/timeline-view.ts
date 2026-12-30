@@ -9,7 +9,7 @@ import { attr, chatButton, esc, foldButton, icon, openButton, plural, textWidth,
 import { ALL } from './snapshot'
 import { hours } from './time'
 import { TIMELINE_HOURS, type Span, type TimelineData } from './timeline'
-import { WHY, standsStill, waitsForBot, waitsForYou, type What } from './waits'
+import { GROUPS, WHY, standsStill, waitsForBot, waitsForYou, type Group, type What, type Why } from './waits'
 
 export type TimelineHours = (typeof TIMELINE_HOURS)[number]
 export const isTimelineHours = (v: unknown): v is TimelineHours => TIMELINE_HOURS.some((h) => h === v)
@@ -35,7 +35,8 @@ export type TimelineInput = {
   folds: ReadonlySet<string>
 }
 
-export const TIMELINE_FOLDS = { explain: 'timeline explain', bot: (bot: string | null) => `timeline shut ${bot ?? ''}`, rows: (bot: string | null) => `timeline rows ${bot ?? ''}` }
+/** What is open or shut; `why`: the reasons in a line on top. */
+export const TIMELINE_FOLDS = { explain: 'timeline explain', why: (group: Group) => `timeline why ${group}`, bot: (bot: string | null) => `timeline shut ${bot ?? ''}`, rows: (bot: string | null) => `timeline rows ${bot ?? ''}` }
 /** Of a bot, before one asks for the rest. */
 const ROWS = 8
 /** Of a picked worker. */
@@ -68,44 +69,57 @@ const pc = (x: number) => `${Math.round((x / UNITS) * 100_000) / 1000}%`
 // ---------------------------------------------------------------------------------------------
 // The sums on top
 
+/** In as few lines as it takes, as one comes for the bars below it. */
 function sumsHtml(s: Sums): string {
+  const checks = percent(s.checks, s.command)
   const parts = [
-    { cls: 'work', ms: s.work, text: 'at work: writes, thinks or runs something short', more: '' },
-    { cls: 'command', ms: s.command, text: 'a command runs, 3 minutes or more', more: percent(s.checks, s.command) > 0 ? ` (${percent(s.checks, s.command)}% of it while the checks of its pull request ran)` : '' },
-    { cls: 'still', ms: s.still, text: 'stands still', more: '' }
+    { cls: 'work', ms: s.work, text: 'at work', says: 'Its chat writes, thinks or runs something short' },
+    { cls: 'command', ms: s.command, text: `a command runs${checks > 0 ? ` (${checks}% of it during checks)` : ''}`, says: `For 3 minutes or more${checks > 0 ? `. In ${checks}% of that time the checks of the worker's pull request ran` : ''}` },
+    { cls: 'still', ms: s.still, text: 'stands still', says: 'Its chat is at rest' }
   ]
   return (
-    `<section class="tl-sum"><p>Recorded in this time: <b>${esc(hours(s.all))}</b> of open workers, all added up.</p>` +
+    `<section class="tl-sum"><p>Recorded: <b>${esc(hours(s.all))}</b> of open workers, added up</p>` +
     `<div class="tl-split" aria-hidden="true">${parts.filter((p) => p.ms > 0).map((p) => `<i class="tl-k ${p.cls}" style="flex:${Math.max(1, Math.round((1000 * p.ms) / s.all))}"></i>`).join('')}</div>` +
-    `<div class="tl-key">${parts.map((p) => `<span><i class="tl-k ${p.cls}"></i><b>${percent(p.ms, s.all)}%</b> ${esc(p.text + p.more)}</span>`).join('')}</div></section>`
+    `<div class="tl-key">${parts.map((p) => `<span${attr('title', p.says)}><i class="tl-k ${p.cls}"></i><b>${percent(p.ms, s.all)}%</b> ${p.text}</span>`).join('')}</div></section>`
   )
 }
 
-/** What was true while its bot had the next move: facts beside it, and no reasons. */
-function besideWords({ all, seen, rest, work, peer, checks }: Sums['beside']): string {
-  if (all === 0 || seen <= 0) return ''
+/** What was true while they waited for their bot: facts beside it, and no reasons. The most of it, for the line, and all. */
+function besideWords({ seen, rest, work, peer, checks }: Sums['beside']): { short: string; all: string } {
+  const part = (ms: number) => percent(ms, seen)
+  if (seen <= 0) return { short: '', all: '' }
   const facts = [
-    `in ${percent(rest, seen)}% of it the bot was at rest too`,
-    ...(percent(work, seen) > 0 ? [`in ${percent(work, seen)}% the bot was at work`] : []),
-    ...(percent(seen - rest - work, seen) > 0 ? [`in ${percent(seen - rest - work, seen)}% what the bot did is not known`] : []),
-    ...(percent(peer, seen) > 0 ? [`in ${percent(peer, seen)}% another worker of the item was at work`] : []),
-    ...(percent(checks, seen) > 0 ? [`in ${percent(checks, seen)}% the checks of its pull request ran`] : [])
+    ...(part(rest) > 0 ? [`its bot rested too for ${part(rest)}% of it`] : []),
+    ...(part(work) > 0 ? [`its bot was at work for ${part(work)}%`] : []),
+    ...(part(seen - rest - work) > 0 ? [`what its bot did is not known for ${part(seen - rest - work)}%`] : []),
+    ...(part(peer) > 0 ? [`another worker of the item was at work for ${part(peer)}%`] : []),
+    ...(part(checks) > 0 ? [`the checks of its pull request ran for ${part(checks)}%`] : [])
   ]
-  return `Its bot had the next move for ${hours(all)}. Meanwhile: ${facts.join(', ')}.`
+  const short = part(Math.max(rest, work)) === 0 ? '' : rest >= work ? `the bot rested too for ${part(rest)}% of it` : `the bot was at work for ${part(work)}% of it`
+  return { short, all: `Meanwhile: ${facts.join(', ')}.` }
 }
 
-function reasonsHtml(s: Sums, picked: What | null): string {
+/** One line for each of those they waited for, five at most. The reasons are inside: a click on one shows only its workers. */
+function reasonsHtml(s: Sums, picked: What | null, folds: ReadonlySet<string>): string {
   if (s.still === 0) return '<p class="muted">No worker stood still.</p>'
-  const most = s.why[0].ms
-  const rows = s.why.map(
-    ({ what, ms }) =>
-      `<li><button data-action="timeline-why"${attr('data-why', what)} aria-pressed="${what === picked}" title="Show only the workers that waited for this">` +
-      `<span>${esc(WHY[what as keyof typeof WHY].label)}</span><b>${esc(hours(ms))}</b><i aria-hidden="true"><i${waitsForYou(what) ? ' class="you"' : ''} style="width:${Math.max(1, percent(ms, most))}%"></i></i></button></li>`
-  )
+  const most = s.groups[0].ms
   const beside = besideWords(s.beside)
-  return (
-    `<h3>Whom they waited for while they stood still, ${esc(hours(s.still))}</h3><ul class="tl-why">${rows.join('')}</ul>` + (beside ? `<p class="tl-beside">${esc(beside)}</p>` : '')
-  )
+  const lines = s.groups.map(({ group, ms, why }) => {
+    const key = TIMELINE_FOLDS.why(group)
+    const open = folds.has(key)
+    const short = group === 'bot' ? beside.short : ''
+    const kinds = why.map(
+      ({ what, ms }) =>
+        `<li><button data-action="timeline-why"${attr('data-why', what)} aria-pressed="${what === picked}" title="Show only the workers that waited for this"><span>${esc(WHY[what].label)}</span><b>${esc(hours(ms))}</b></button></li>`
+    )
+    return (
+      `<li><button class="tl-whom" data-action="fold"${attr('data-key', key)} aria-expanded="${open}">${icon('down')}<span>${esc(GROUPS[group])}${short ? ` <em>${esc(short)}</em>` : ''}</span><b>${esc(hours(ms))}</b>` +
+      `<i aria-hidden="true"><i${group === 'you' ? ' class="you"' : ''} style="width:${Math.max(1, percent(ms, most))}%"></i></i></button>` +
+      (open ? `<ul class="tl-kinds">${kinds.join('')}</ul>${group === 'bot' && beside.all ? `<p class="tl-beside">${esc(beside.all)}</p>` : ''}` : '') +
+      '</li>'
+    )
+  })
+  return `<h3>Whom they waited for while they stood still, ${esc(hours(s.still))}</h3><ul class="tl-why">${lines.join('')}</ul>`
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -140,7 +154,7 @@ function lineHtml(l: Lane, g: Draw, picked: boolean): string {
   for (const s of l.spans) add(classOf(s.what) + (g.why !== null && s.what !== g.why ? ' off' : ''), box(g.x(s.from), g.x(s.to), 0.5, LANE - 1))
   const label = (s: Span) => {
     const room = ((g.x(s.to) - g.x(s.from)) / UNITS) * g.pixels - 8
-    const { short } = WHY[s.what as keyof typeof WHY]
+    const { short } = WHY[s.what as Why]
     const text = [`${short} · ${hours(lengthOf(s))}`, short, hours(lengthOf(s))].find((t) => textWidth(t, 10.5) <= room)
     return text ? `<i class="${classOf(s.what)}" style="left:${pc(g.x(s.from))}">${esc(text)}</i>` : ''
   }
@@ -177,7 +191,7 @@ function detailsHtml(l: Lane, g: Draw, i: TimelineInput): string {
       ...checks
     ]
     const lifts = s.what === 'limit' && s.until !== null ? ` It ${s.until > g.d.at ? 'lifts' : 'was to lift'} ${g.at(s.until)}.` : ''
-    return `<li>${when} ${esc(`${now ? 'stands' : 'stood'} still ${long}: ${WHY[s.what as keyof typeof WHY].says}.${lifts}${beside.length > 0 ? ` Meanwhile ${beside.join(', and ')}.` : ''}`)}</li>`
+    return `<li>${when} ${esc(`${now ? 'stands' : 'stood'} still ${long}: ${WHY[s.what as Why].says}.${lifts}${beside.length > 0 ? ` Meanwhile ${beside.join(', and ')}.` : ''}`)}</li>`
   })
   const bot = l.bot === null ? undefined : i.bots.get(l.bot)
   const buttons = [
@@ -250,7 +264,7 @@ function gapsHtml(d: TimelineData, g: Draw, mac: string, lines: string): string 
   for (const x of gaps) by.set(x.mac, (by.get(x.mac) ?? 0) + Math.min(d.at, x.to) - Math.max(d.from, x.from))
   const names = [...by].sort((a, b) => b[1] - a[1]).map(([name, ms]) => `${name} ${hours(ms)}`)
   return (
-    `<div class="tl-row tl-gaps"><div class="tl-label"><span>Not recorded</span><small${attr('title', names.join(', '))}>${esc(names.join(', '))}</small></div><div class="tl-plot">${lines}` +
+    `<div class="tl-row tl-gaps"><div class="tl-label"><span${attr('title', names.join(', '))}>${esc(`Not recorded: ${names.join(', ')}`)}</span></div><div class="tl-plot">${lines}` +
     gaps.map((x) => `<i style="left:${pc(g.x(x.from))};width:${pc(g.x(x.to) - g.x(x.from))}"${attr('title', `${x.mac}: ${g.at(x.from)} to ${g.at(x.to)}`)}></i>`).join('') +
     '</div></div>'
   )
@@ -260,8 +274,8 @@ const KEY =
   '<span><i class="tl-k you"></i>waits for you</span><span><i class="tl-k blank"></i>only start and end known</span><span><b class="tl-merged">◆</b>merged</span><span><b class="tl-failed">✕</b>failed</span>'
 
 const EXPLAIN =
-  '<div class="legend-body"><p><b>At work</b>: its chat writes, thinks or runs something short. <b>A command runs</b>: it waits for a command of its own in the background, or the tool it uses was started 3 minutes ago or more and nothing has changed since. A command that only waits for something else looks the same. <b>Stands still</b>: its chat is at rest.</p>' +
-  '<p>A worker that stands still goes on only when a message comes, somebody answers, a limit lifts or a command ends. So this tab says who has the next move, and not why that takes long. What was true meanwhile stands beside it, as a fact and no reason.</p>' +
+  '<div class="legend-body"><p><b>At work</b>: its chat writes, thinks or runs something short. <b>A command runs</b>: it waits for a command of its own in the background, or the tool it uses was started 3 minutes ago or more and nothing has changed since. A command that only waits for something else looks the same; the checks are those of its pull request. <b>Stands still</b>: its chat is at rest. The small picture beside a bot adds up its workers in the same three shades.</p>' +
+  '<p>A worker that stands still goes on only when a message comes, somebody answers, a limit lifts or a command ends. So this tab says who has the next move, and not why that takes long. What was true meanwhile, such as that the bot rested too, stands beside it as a fact and no reason. <b>Perhaps nobody</b>: the worker only sent a note, which wakes no bot, or it has not begun with a message that came. Click a line for its reasons, and a reason for its workers.</p>' +
   '<p>Bot Trace looks once a minute. Where Orca says when something began, that is exact; an end is exact to about a minute, and what lasts less than a minute can be missed. Follow-ups in the same chat are on one line, with a thin line between them. A worker with several items stands once, with the first. The times are those of this computer.</p>' +
   '<p>Workers that are done while their chat is still open do not count. The record goes back 3 days at most, and stays in Bot Trace\'s storage on this computer: titles, times and reasons, no message and no command.</p></div>'
 
@@ -276,7 +290,7 @@ export function renderTimelineTab(i: TimelineInput): string {
   const lanes = lanesOf(d, i)
   const sums = sumsOf(lanes)
   // A reason nobody waits for any more is no filter.
-  const why = i.state.why !== null && sums.why.some((w) => w.what === i.state.why) ? i.state.why : null
+  const why = i.state.why !== null && sums.groups.some((g) => g.why.some((w) => w.what === i.state.why)) ? i.state.why : null
   const g: Draw = { d, x, pixels, at, why }
   const ticks = ticksOf(d.from, d.at, pixels, 62, i.timeZone).map((t) => ({ ...t, x: x(t.at) }))
   const lines = grid(ticks)
@@ -291,13 +305,13 @@ export function renderTimelineTab(i: TimelineInput): string {
   // The word "now" has its own room at the right end.
   const axis = ticks.filter((t) => ((UNITS - t.x) / UNITS) * pixels > 52 && (t.x / UNITS) * pixels > 14)
   return (
-    (sums.all > 0 ? sumsHtml(sums) + reasonsHtml(sums, why) : '') +
-    `<div class="tl-tools"><label class="switch"><input type="checkbox" data-action="timeline-long"${i.long ? ' checked' : ''}> Only workers that stood still for over 1 hour</label><div class="tl-key">${KEY}</div>${foldButton(TIMELINE_FOLDS.explain, 'Explain', i.folds.has(TIMELINE_FOLDS.explain))}</div>` +
+    (sums.all > 0 ? sumsHtml(sums) + reasonsHtml(sums, why, i.folds) : '') +
+    `<div class="tl-tools"><label class="switch"><input type="checkbox" data-action="timeline-long"${i.long ? ' checked' : ''}> Only those that stood still over 1 hour</label>${foldButton(TIMELINE_FOLDS.explain, 'Explain', i.folds.has(TIMELINE_FOLDS.explain))}</div>` +
     (i.folds.has(TIMELINE_FOLDS.explain) ? EXPLAIN : '') +
-    notes.map((n) => `<p class="tl-note">${esc(n)}</p>`).join('') +
     `<div class="tl-row tl-axis"><span></span><div class="tl-plot">${axis.map((t) => `<span style="left:${pc(t.x)}">${esc(t.label)}</span>`).join('')}<span class="now">now</span></div></div>` +
     gapsHtml(d, g, i.mac, lines) +
-    (bots.length === 0 ? `<p class="muted">${why !== null || i.long ? 'No worker is left with this filter.' : 'No worker was open in this time.'}</p>` : bots.map((b) => botHtml(b, g, i, lines)).join(''))
+    (bots.length === 0 ? `<p class="muted">${why !== null || i.long ? 'No worker is left with this filter.' : 'No worker was open in this time.'}</p>` : bots.map((b) => botHtml(b, g, i, lines)).join('')) +
+    `<div class="tl-foot"><div class="tl-key">${KEY}</div>${notes.map((n) => `<p>${esc(n)}</p>`).join('')}</div>`
   )
 }
 
@@ -317,22 +331,30 @@ export const TIMELINE_CSS = `
 .tl-k.you { background: #f59e0b; }
 .tl-k.blank { border: 1px dashed var(--orca-muted-foreground); }
 .tl-key { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 12px; color: var(--orca-muted-foreground); }
-.tl-sum .tl-key { margin-top: 6px; }
+.tl-sum .tl-key { margin-top: 5px; }
+.tl-sum + h3 { margin-top: 9px; }
 .tl-key b { color: var(--orca-foreground); font-weight: 600; }
 .tl-key .tl-k { display: inline-block; width: 12px; height: 9px; border-radius: 2px; margin-right: 5px; }
 .tl-key .tl-merged, .tl-key .tl-failed { position: static; transform: none; margin-right: 4px; }
-.tl-why { list-style: none; margin: 4px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 24px; }
+.tl-why, .tl-kinds { list-style: none; margin: 0; padding: 0; }
+.tl-why { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: start; }
 .tl-why button { box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 4px 0; border: 0; background: none; color: inherit; font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
-.tl-why button:hover span, .tl-why [aria-pressed="true"] span { text-decoration: underline; text-underline-offset: 3px; }
-.tl-why [aria-pressed="true"] span { font-weight: 600; }
+.tl-why .tl-whom { grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; }
+.tl-whom span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-whom em { font-style: normal; font-size: 12px; margin-left: 4px; color: var(--orca-muted-foreground); }
+.tl-kinds { padding: 0 0 2px 22px; }
+.tl-kinds button { padding: 2px 0; }
+.tl-kinds button:hover span, .tl-kinds [aria-pressed="true"] span { text-decoration: underline; text-underline-offset: 3px; }
+.tl-kinds [aria-pressed="true"] span { font-weight: 600; }
 .tl-why b { font-variant-numeric: tabular-nums; font-weight: 600; }
 .tl-why button > i { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--bt-line); }
 .tl-why i > i { display: block; height: 5px; border-radius: 3px; background: var(--orca-muted-foreground); }
 .tl-why i > i.you { background: #f59e0b; }
-.tl-beside { margin: 7px 0 0; font-size: 12.5px; color: var(--orca-muted-foreground); }
-.tl-tools { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin: 12px 0 4px; }
+.tl-beside { margin: 0 0 6px 22px; font-size: 12.5px; color: var(--orca-muted-foreground); }
+.tl-tools { display: flex; flex-wrap: wrap; gap: 0 14px; align-items: center; margin: 6px 0 0; }
 .tl-tools .switch input { vertical-align: -2px; margin: 0 4px 0 0; }
-.tl-note { margin: 0 0 4px; font-size: 12px; color: var(--orca-muted-foreground); }
+.tl-foot { border-top: 1px solid var(--bt-line); padding-top: 8px; font-size: 12px; color: var(--orca-muted-foreground); }
+.tl-foot p { margin: 6px 0 0; }
 .tl-row { display: grid; grid-template-columns: ${LABEL}px minmax(0, 1fr); align-items: center; }
 .tl-plot { position: relative; min-width: 0; }
 .tl-plot > u { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bt-line); }

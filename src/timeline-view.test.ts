@@ -12,7 +12,7 @@ import { hours } from './time'
 import { timelineData, normalizeTimeline, type TimelineData } from './timeline'
 import { NO_TIMELINE, TIMELINE_FOLDS, type TimelineState } from './timeline-view'
 import { DEFAULT_UI, PANEL_CSS, renderApp, type UiState } from './view'
-import { WHY, standsStill, waitsForBot, type What } from './waits'
+import { GROUPS, WHY, standsStill, type Group, type What } from './waits'
 
 const MINUTE = 60_000
 const EVERY = { mac: ALL, bot: ALL }
@@ -25,27 +25,46 @@ const near = (a: number, b: number, by = 1) => assert.ok(Math.abs(a - b) <= by, 
 /** The names of the items, in their order. */
 const items = (html: string) => [...html.matchAll(/<span class="item-num">#(\d+)</g)].map((m) => Number(m[1]))
 const reasons = (html: string) => [...html.matchAll(/data-why="(\w+)"/g)].map((m) => m[1])
+/** Whom they waited for, the lines on top, in their order. */
+const groups = (html: string) => [...html.matchAll(/data-key="timeline why (\w+)"/g)].map((m) => m[1])
+const OPEN = (Object.keys(GROUPS) as Group[]).map((g) => TIMELINE_FOLDS.why(g))
 
-test('the sums on top are those of the bars: the three states, the reasons, and what was true meanwhile', () => {
+test('the sums on top are those of the bars: the three states, whom they waited for, and what was true meanwhile', () => {
   const d = demoTimeline()
   const lanes = lanesOf(d, EVERY)
   const s = sumsOf(lanes)
   const spans = lanes.flatMap((l) => l.spans)
   near(s.all, sum(spans.map(lengthOf)))
   near(s.all, s.work + s.command + s.still)
-  near(s.still, sum(s.why.map((w) => w.ms)))
-  assert.deepEqual(s.why.map((w) => w.ms), s.why.map((w) => w.ms).sort((a, b) => b - a))
-  assert.equal(new Set(s.why.map((w) => w.what)).size, 11, 'the day has every reason')
-  near(s.beside.all, sum(s.why.filter((w) => waitsForBot(w.what)).map((w) => w.ms)))
+  near(s.still, sum(s.groups.map((g) => g.ms)))
+  const downward = (all: { ms: number }[]) => assert.deepEqual(all.map((a) => a.ms), all.map((a) => a.ms).sort((a, b) => b - a))
+  downward(s.groups)
+  for (const g of s.groups) {
+    near(g.ms, sum(g.why.map((w) => w.ms)))
+    downward(g.why)
+    assert.ok(g.why.every((w) => WHY[w.what].group === g.group))
+  }
+  assert.equal(new Set(s.groups.flatMap((g) => g.why.map((w) => w.what))).size, 11, 'the day has every reason')
+  assert.equal(s.groups.length, 5)
+  near(s.beside.all, s.groups.find((g) => g.group === 'bot')!.ms)
   assert.ok(s.beside.rest + s.beside.work <= s.beside.seen + 1 && s.checks > 0 && s.checks < s.command)
   const said = text(show(d))
-  assert.ok(said.includes(`Recorded in this time: ${hours(s.all)} of open workers, all added up.`))
-  const percents = [...said.matchAll(/(\d+)% (?:at work: writes|a command runs|stands still)/g)].map((m) => Number(m[1]))
+  assert.ok(said.includes(`Recorded: ${hours(s.all)} of open workers, added up`))
+  const percents = [...said.matchAll(/(\d+)% (?:at work|a command runs|stands still)/g)].map((m) => Number(m[1]))
+  assert.equal(percents.length, 3)
   near(sum(percents), 100)
-  assert.ok(said.includes(`a command runs, 3 minutes or more (${Math.round((100 * s.checks) / s.command)}% of it while the checks of its pull request ran)`))
+  assert.ok(said.includes(`a command runs (${Math.round((100 * s.checks) / s.command)}% of it during checks)`))
   assert.ok(said.includes(`Whom they waited for while they stood still, ${hours(s.still)}`))
-  for (const { what, ms } of s.why) assert.ok(said.includes(`${WHY[what as keyof typeof WHY].label} ${hours(ms)}`), what)
-  assert.ok(said.includes(`Its bot had the next move for ${hours(s.beside.all)}. Meanwhile: in ${Math.round((100 * s.beside.rest) / s.beside.seen)}% of it the bot was at rest too, `))
+  // One line for each, with a few words on what was true meanwhile. The reasons are inside, and so is the rest of that.
+  const rested = Math.round((100 * s.beside.rest) / s.beside.seen)
+  assert.deepEqual(groups(show(d)), s.groups.map((g) => g.group))
+  assert.deepEqual(reasons(show(d)), [])
+  for (const { group, ms } of s.groups) assert.ok(said.includes(` ${GROUPS[group]} ${group === 'bot' ? `the bot rested too for ${rested}% of it ` : ''}${hours(ms)} `), group)
+  assert.ok(!said.includes('Meanwhile'))
+  const inside = show(d, {}, {}, 820, OPEN)
+  assert.deepEqual(reasons(inside), s.groups.flatMap((g) => g.why.map((w) => w.what)))
+  for (const { what, ms } of s.groups.flatMap((g) => g.why)) assert.ok(text(inside).includes(`${WHY[what].label} ${hours(ms)}`), what)
+  assert.ok(text(inside).includes(`Meanwhile: its bot rested too for ${rested}% of it, its bot was at work for ${Math.round((100 * s.beside.work) / s.beside.seen)}%, `))
   // The bots add up to the same, and each to its items.
   const bots = rowsByBot(lanes, { why: null, over: 0 })
   near(sum(bots.map((b) => b.still)), s.still)
@@ -94,10 +113,11 @@ test('the filters: a server, a bot, one reason, and only those that stood still 
   assert.deepEqual(bots(show(d, { bot: 'Docs Bot' })), ['Docs Bot'])
   assert.ok(text(show(d, { bot: 'Test Bench' })).includes('Test Bench 1 of 1 at work · did not stand still'))
   // The sums are those of what shows.
-  assert.ok(text(show(d, { bot: 'Docs Bot' })).includes(`Recorded in this time: ${hours(sumsOf(lanesOf(d, { mac: ALL, bot: 'Docs Bot' })).all)} `))
-  const note = show(d, {}, { why: 'note' })
+  assert.ok(text(show(d, { bot: 'Docs Bot' })).includes(`Recorded: ${hours(sumsOf(lanesOf(d, { mac: ALL, bot: 'Docs Bot' })).all)} `))
+  const note = show(d, {}, { why: 'note' }, 820, [TIMELINE_FOLDS.why('nobody')])
   assert.deepEqual([bots(note), items(note)], [['Infra Keeper'], [91]])
-  assert.ok(text(note).includes('waited 3h') && note.includes('data-why="note" aria-pressed="true"') && reasons(note).length === 11, 'the list of reasons stays')
+  assert.ok(text(note).includes('waited 3h') && note.includes('data-why="note" aria-pressed="true"') && groups(note).length === 5, 'the lines on top stay')
+  assert.deepEqual(reasons(note), ['note', 'undelivered'], 'only what is inside the open one')
   // A reason that nobody waits for in this view is no filter.
   assert.deepEqual(bots(show(d, { bot: 'Docs Bot' }, { why: 'note' })), ['Docs Bot'])
   const long = show(d, { longWaits: true })
@@ -129,8 +149,11 @@ test('what is not known is said: before the recording, a server that was silent,
   const d = demoTimeline()
   const said = text(show(d))
   assert.ok(said.includes('Recorded since 11:25. Of what ran before that, only the start and the end are known.'))
-  assert.ok(said.includes('Not recorded Spare Box 25m') && !text(show(d, { mac: 'Laptop' })).includes('Not recorded'))
+  assert.ok(said.includes('Not recorded: Spare Box 25m') && !text(show(d, { mac: 'Laptop' })).includes('Not recorded'))
   assert.ok(said.includes('3 workers are done with their chat still open: they do not count here.'))
+  // These are small print: they stand below the last bar.
+  const last = show(d).lastIndexOf('class="tl-lane"')
+  for (const note of ['Recorded since', 'workers are done', '</i>only start and end known']) assert.ok(show(d).indexOf(note) > last, note)
   assert.ok(!text(show({ ...d, since: d.from - HOUR })).includes('Recorded since'))
   assert.ok(text(show({ ...d, cut: d.from + HOUR })).includes('There was too much to keep, so before 11:00 the oldest workers are missing.'))
   assert.ok(text(show(undefined)).includes('Reading what was recorded…'))
@@ -139,7 +162,7 @@ test('what is not known is said: before the recording, a server that was silent,
   assert.ok(text(show({ ...d, rounds: [] })).includes('No worker was open in this time.'))
   // Only work: no list of reasons, and no sentence on the bot.
   const busy = normalizeTimeline(timelineData(madeTimeline([madeRound({ dispatch: 'ctx_w', bot: 'Docs Bot', title: 'Works', from: 60, steps: [['work', 60]] })]), 8, DEMO_NOW))!
-  assert.ok(text(show(busy)).includes('No worker stood still.') && !text(show(busy)).includes('Its bot had the next move'))
+  assert.ok(text(show(busy)).includes('No worker stood still.') && groups(show(busy)).length === 0)
 })
 
 test('a time on another day has its day, and all times are by the clock of the user', () => {
@@ -235,10 +258,20 @@ test('in the panel: the tab asks for its period, a click picks a bar and a reaso
   assert.ok(p.html.includes('class="tl-pick"') && p.focused.dataset.lane === 'Release Desk chat-rel1', 'the focus stays')
   await p.click('[data-lane="Release Desk chat-rel1"]')
   assert.ok(!p.html.includes('class="tl-pick"'))
+  const every = items(p.html).length
+  assert.ok(every > 5 && !p.html.includes('data-why'))
+  await p.click('[data-key="timeline why nobody"]')
   await p.click('[data-why="note"]')
   assert.deepEqual(items(p.html), [91])
   await p.click('[data-why="note"]')
-  assert.ok(items(p.html).length > 5)
+  assert.equal(items(p.html).length, every)
+  // Shutting a line leaves no filter behind that nothing shows any more; shutting another one changes nothing.
+  await p.click('[data-why="note"]')
+  await p.click('[data-key="timeline why bot"]')
+  await p.click('[data-key="timeline why bot"]')
+  assert.deepEqual(items(p.html), [91])
+  await p.click('[data-key="timeline why nobody"]')
+  assert.equal(items(p.html).length, every)
   await p.change('[data-action="timeline-long"]', true)
   await p.change('[data-filter="hours"]', '3')
   assert.deepEqual([p.asked, (p.stored.ui as UiState).hours, (p.stored.ui as UiState).longWaits], [[8, 3], 3, true])
@@ -253,7 +286,7 @@ test('in the panel: the tab asks for its period, a click picks a bar and a reaso
 })
 
 test('every state that stands still can be picked by its name, and none of the others', () => {
-  const html = show(demoTimeline())
+  const html = show(demoTimeline(), {}, {}, 820, OPEN)
   assert.deepEqual(reasons(html).filter((w) => !standsStill(w as What)), [])
   assert.equal(new Set(reasons(html)).size, reasons(html).length)
 })

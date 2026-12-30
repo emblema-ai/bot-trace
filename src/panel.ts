@@ -24,8 +24,8 @@ import { edgeId, standsOut } from './graph'
 import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
 import { isLayout } from './layouts'
 import { normalizeTimeline } from './timeline'
-import { NO_TIMELINE, isTimelineHours, type TimelineState } from './timeline-view'
-import { WHATS } from './waits'
+import { NO_TIMELINE, TIMELINE_FOLDS, isTimelineHours, type TimelineState } from './timeline-view'
+import { WHATS, WHY, standsStill } from './waits'
 import { keepRing } from './ring'
 import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, isTab, normalizeUi, renderApp, selectionAfterFilter, showingBot, tabAfter, type OpenState, type UiState } from './view'
 
@@ -530,6 +530,8 @@ function pickInTimeline(next: Partial<TimelineState>): void {
 function toggleFold(key: string): void {
   const open = !folds.delete(key)
   if (open) folds.add(key)
+  // A reason that is picked shows the workers of that reason alone. Once its line is shut nothing says so any more.
+  if (!open && timeline.why !== null && standsStill(timeline.why) && key === TIMELINE_FOLDS.why(WHY[timeline.why].group)) timeline = { ...timeline, why: null }
   render()
   if (open) return
   const card = root.querySelector(`[data-action="fold"][data-key="${CSS.escape(key)}"]`)?.closest('li')

@@ -3,7 +3,7 @@
 import type { Round, RoundItem, Span, TimelineData } from './timeline'
 import { byName } from './parts'
 import { ALL } from './snapshot'
-import { standsStill, waitsForBot, type What } from './waits'
+import { WHY, standsStill, type Group, type What, type Why } from './waits'
 
 /** One chat of a worker with all its rounds in the period. `rounds`: when each ran, with a line between them. */
 export type Lane = {
@@ -121,17 +121,19 @@ export type Sums = {
   /** Of the commands: while the checks of the worker's own pull request ran. */
   checks: number
   still: number
-  /** The reasons, the longest first. */
-  why: { what: What; ms: number }[]
-  /** Of the time in which its bot had the next move, as far as anybody looked: what was true beside it. */
+  /** Whom they waited for, the longest first, and the reasons in each. */
+  groups: { group: Group; ms: number; why: { what: Why; ms: number }[] }[]
+  /** Of the time that they waited for their bot, as far as anybody looked: what was true beside it. */
   beside: { all: number; seen: number; rest: number; work: number; peer: number; checks: number }
 }
 
 export function sumsOf(lanes: readonly Lane[]): Sums {
   const spans = lanes.flatMap((l) => l.spans)
-  const by = new Map<What, number>()
+  const by = new Map<Why, number>()
   for (const s of spans) if (standsStill(s.what)) by.set(s.what, (by.get(s.what) ?? 0) + lengthOf(s))
-  const bots = spans.filter((s) => waitsForBot(s.what))
+  const longest = (a: { ms: number }, b: { ms: number }) => b.ms - a.ms
+  const why = [...by].map(([what, ms]) => ({ what, ms })).sort(longest)
+  const bots = spans.filter((s) => standsStill(s.what) && WHY[s.what].group === 'bot')
   const sum = (of: readonly Span[], value: (s: Span) => number) => of.reduce((all, s) => all + value(s), 0)
   const all = sum(bots, lengthOf)
   return {
@@ -140,7 +142,12 @@ export function sumsOf(lanes: readonly Lane[]): Sums {
     command: timeIn(spans, (w) => w === 'command'),
     checks: sum(spans.filter((s) => s.what === 'command'), (s) => s.checks),
     still: timeIn(spans, standsStill),
-    why: [...by].map(([what, ms]) => ({ what, ms })).sort((a, b) => b.ms - a.ms),
+    groups: [...new Set(why.map((w) => WHY[w.what].group))]
+      .map((group) => {
+        const own = why.filter((w) => WHY[w.what].group === group)
+        return { group, ms: own.reduce((all, w) => all + w.ms, 0), why: own }
+      })
+      .sort(longest),
     beside: { all, seen: all - sum(bots, (s) => s.unseen), rest: sum(bots, (s) => s.rest), work: sum(bots, (s) => s.work), peer: sum(bots, (s) => s.peer), checks: sum(bots, (s) => s.checks) }
   }
 }
