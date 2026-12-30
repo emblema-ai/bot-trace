@@ -1,11 +1,16 @@
 // Reads Orca's orchestration state through the `orca` CLI. The plugin host API has no mail, bot,
 // item or run methods, so the worker runs the CLI itself: on this Orca, and with
 // `--environment <id>` on each paired Orca server `orca environment list` names. Every command here
-// reads. Open item hands Orca's own orca://bot/<id>?botItem=<n> link to macOS `open` (`macOpener`).
+// reads. Open item hands Orca's own orca://bot/<id>?botItem=<n> link to Orca (`openerFor`).
 // The two commands that send something are in src/send.ts, for Analyze it.
-import { execFile } from 'node:child_process'
+//
+// What differs by system takes it as `platform`, as Node names it, so that the tests of any system go
+// the Windows way too.
+import { execFile, spawn } from 'node:child_process'
 import { accessSync, constants, statfsSync } from 'node:fs'
+import { win32 } from 'node:path'
 import { BOT_ID, ENDED, HOUR, THIS_ORCA, statusOf, type Disk, type HostData, type Start, type Usage, type WorkLists } from './model'
+import { isWindowsPath } from './parts'
 import { RULE, readingsOf } from './room'
 import { lastTold, type Told } from './told'
 
@@ -77,23 +82,51 @@ export function executable(path: string): boolean {
   }
 }
 
+type Env = Record<string, string | undefined>
+
+/** The folders of the PATH. Windows parts them with `;`, may put one in quotes, and starts them with a drive. */
+export function pathFolders(env: Env, platform: string): string[] {
+  const path = env.PATH ?? ''
+  if (platform !== 'win32') return path.split(':').filter((dir) => dir.startsWith('/'))
+  return path.split(';').map((dir) => dir.replaceAll('"', '').trim()).filter(isWindowsPath)
+}
+
+/** The user's own folder. Windows has it under another name. */
+export const homeOf = (env: Env, platform: string): string | undefined => (platform === 'win32' ? env.USERPROFILE : env.HOME)
+
 /**
  * Where the CLI is. Orca starts plugin workers with a small environment (PATH, HOME, ...), not a
  * terminal's, so look next to the app that runs this worker first, then in the usual places.
  */
-export function findOrcaCli(
-  execPath: string,
-  env: Record<string, string | undefined>,
-  exists: (path: string) => boolean = executable
-): string | null {
+export function findOrcaCli(execPath: string, env: Env, exists: (path: string) => boolean = executable, platform: string = process.platform): string | null {
+  if (platform === 'win32') return windowsClis(execPath, env).find((path) => exists(path)) ?? null
   const candidates: string[] = []
   const app = /^(.*?\.app)\/Contents\//.exec(execPath)
   if (app) candidates.push(`${app[1]}/Contents/Resources/bin/orca`)
   if (env.ORCA_CLI_COMMAND?.startsWith('/')) candidates.push(env.ORCA_CLI_COMMAND)
   candidates.push('/Applications/Orca.app/Contents/Resources/bin/orca')
   if (env.HOME) candidates.push(`${env.HOME}/Applications/Orca.app/Contents/Resources/bin/orca`)
-  for (const dir of (env.PATH ?? '').split(':')) if (dir.startsWith('/')) candidates.push(`${dir}/orca`)
+  for (const dir of pathFolders(env, platform)) candidates.push(`${dir}/orca`)
   return candidates.find((path) => exists(path)) ?? null
+}
+
+/**
+ * The same on Windows: the worker runs in Orca.exe itself or in a program under its `resources`, and the
+ * person who installs Orca picks the folder. The app's own Orca.exe has the name of the CLI too, so in a
+ * folder of the PATH the CLI under `resources` comes first.
+ */
+function windowsClis(execPath: string, env: Env): string[] {
+  const inApp = (app: string) => win32.join(app, 'resources', 'bin', 'orca.exe')
+  const above = /^(.+)\\resources\\/i.exec(execPath)?.[1]
+  const named = env.ORCA_CLI_COMMAND ?? ''
+  return [
+    inApp(win32.dirname(execPath)),
+    ...(above ? [inApp(above)] : []),
+    // The orca.cmd beside it would need a shell.
+    ...(isWindowsPath(named) && /\.exe$/i.test(named) ? [named] : []),
+    ...(env.LOCALAPPDATA ? [inApp(win32.join(env.LOCALAPPDATA, 'Programs', 'Orca'))] : []),
+    ...pathFolders(env, 'win32').flatMap((dir) => [inApp(dir), win32.join(dir, 'orca.exe')])
+  ]
 }
 
 /**
@@ -110,7 +143,8 @@ export function failureOf(error: { code?: unknown; killed?: boolean }, stdout: s
   if (typeof printed === 'string' && printed) return printed.replace(/\s+/g, ' ').trim()
   if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return 'it printed too much'
   if (error.killed) return 'no answer in time'
-  const said = stderr.trim().split('\n').slice(-2).join(' ')
+  if (error.code === 'ENAMETOOLONG') return 'Windows takes no more than about 32,000 characters at once. A shorter prompt gets through'
+  const said = stderr.trim().split(/\r?\n/).slice(-2).join(' ')
   return said || (typeof error.code === 'number' ? `exit code ${error.code}` : `it did not run (${String(error.code ?? 'unknown')})`)
 }
 
@@ -138,28 +172,35 @@ function errorOf(stdout: string): { code: string | null; data: Record<string, un
   }
 }
 
+/** The environment for a program of Orca. The worker runs as Electron-as-Node; the CLI launcher picks its own
+ * runtime, and Orca itself is no Node. */
+function plainEnv(env: Env): Record<string, string> {
+  const plain: Record<string, string> = {}
+  for (const [key, value] of Object.entries(env)) if (value !== undefined) plain[key] = value
+  delete plain.ELECTRON_RUN_AS_NODE
+  delete plain.NODE_OPTIONS
+  return plain
+}
+
 /** Runs the CLI binary with a plain environment, without a shell; 128 MiB and `timeout` at most. */
-export function execRunner(bin: string, env: Record<string, string | undefined>, timeout = 60_000): Runner {
-  const childEnv: Record<string, string> = {}
-  for (const [key, value] of Object.entries(env)) if (value !== undefined) childEnv[key] = value
-  // The worker runs as Electron-as-Node; the CLI launcher picks its own runtime.
-  delete childEnv.ELECTRON_RUN_AS_NODE
-  delete childEnv.NODE_OPTIONS
+export function execRunner(bin: string, env: Env, timeout = 60_000, exec: typeof execFile = execFile): Runner {
+  const childEnv = plainEnv(env)
   return (args) =>
     new Promise((resolve, reject) => {
-      execFile(
-        bin,
-        [...args],
-        { env: childEnv, maxBuffer: 128 * 1024 * 1024, timeout, windowsHide: true },
-        (error, stdout, stderr) => {
-          if (!error) return resolve(String(stdout))
-          const [out, err] = [String(stdout ?? ''), String(stderr ?? '')]
-          // A program that could not start has a name for the reason (ENOENT, E2BIG), not a number.
-          const ran = typeof error.code === 'number' || error.killed === true || error.signal != null || out !== ''
-          const { code, data } = errorOf(out)
-          reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, out, err)}`, code, ran, data))
-        }
-      )
+      const failed = (error: Parameters<typeof failureOf>[0] & { signal?: string | null }, out: string, err: string) => {
+        // A program that could not start has a name for the reason (ENOENT, E2BIG), not a number.
+        const ran = typeof error.code === 'number' || error.killed === true || error.signal != null || out !== ''
+        const { code, data } = errorOf(out)
+        reject(new CliError(`orca ${args.slice(0, 2).join(' ')} failed: ${failureOf(error, out, err)}`, code, ran, data))
+      }
+      try {
+        exec(bin, [...args], { env: childEnv, maxBuffer: 128 * 1024 * 1024, timeout, windowsHide: true }, (error, stdout, stderr) =>
+          error ? failed(error, String(stdout ?? ''), String(stderr ?? '')) : resolve(String(stdout))
+        )
+      } catch (error) {
+        // Node throws a few reasons at once, such as a command line that is too long.
+        failed(error as { code?: unknown }, '', '')
+      }
     })
 }
 
@@ -632,8 +673,8 @@ export function mostSet(most: ServerSettings['mostWorkers'], names: readonly (st
  * The Orcas to read: this one, then each saved server the settings leave on (skipped by name or
  * id, in any case). Each goes by its own name; a name two servers share gets the start of its id.
  */
-export function hostsToRead(servers: readonly Server[], settings: ServerSettings): HostSpec[] {
-  const hosts: HostSpec[] = settings.readThisOrca ? [{ mac: THIS_ORCA, environment: null, platform: process.platform }] : []
+export function hostsToRead(servers: readonly Server[], settings: ServerSettings, platform: string = process.platform): HostSpec[] {
+  const hosts: HostSpec[] = settings.readThisOrca ? [{ mac: THIS_ORCA, environment: null, platform }] : []
   if (!settings.readServers) return hosts
   const skip = new Set(settings.skipServers.map((s) => s.toLowerCase()))
   const kept = servers.filter((s) => !skip.has(s.name.toLowerCase()) && !skip.has(s.id.toLowerCase()))
@@ -663,17 +704,50 @@ export function botLink(botId: string): string {
   return `orca://bot/${botId}`
 }
 
-/** Hands a URL to macOS, which passes an orca:// link to Orca. No shell. */
+/** Hands an orca:// link to Orca. No shell. */
 export type UrlOpener = (url: string) => Promise<void>
 
-export const macOpener: UrlOpener = (url) =>
+/** macOS passes the link on to Orca. */
+const macOpener: UrlOpener = (url) =>
   new Promise((resolve, reject) => {
-    if (process.platform !== 'darwin') {
-      reject(new Error('Opening Orca from here needs macOS.'))
-      return
-    }
     execFile('/usr/bin/open', [url], { timeout: 15_000 }, (error, _stdout, stderr) => {
       if (error) reject(new Error(`open failed: ${String(stderr || error.message).trim()}`))
       else resolve()
     })
   })
+
+/** Starts a program and gives its exit code, or null when it still runs after `wait`. */
+export type Launch = (file: string, args: readonly string[], env: Record<string, string>) => Promise<number | null>
+
+/** It is never stopped, and goes on when the worker ends (`detached`): it may be Orca itself. */
+export const launch = (file: string, args: readonly string[], env: Record<string, string>, wait = 10_000): Promise<number | null> =>
+  new Promise((resolve, reject) => {
+    const child = spawn(file, [...args], { env, stdio: 'ignore', detached: true })
+    const timer = setTimeout(() => resolve(null), wait)
+    child.on('error', (error) => (clearTimeout(timer), reject(error)))
+    child.on('exit', (code) => (clearTimeout(timer), resolve(code ?? 1)))
+    child.unref()
+  })
+
+/** What a second Orca ends with once it has given its link to the Orca that runs. */
+const HANDED_OVER = 3
+
+/**
+ * Windows opens such a link by starting Orca.exe with it, as Orca registers it there. That is done here
+ * without asking Windows, which has no program for it but a shell: Orca.exe is three folders above its CLI.
+ */
+const windowsOpener = (cli: string | null, env: Env, start: Launch): UrlOpener => async (url) => {
+  if (!cli) throw new Error('Bot Trace cannot find Orca on this computer.')
+  const app = win32.join(cli, '..', '..', '..', 'Orca.exe')
+  const code = await start(app, [url], plainEnv(env)).catch((error: { code?: unknown }) => {
+    throw new Error(`Bot Trace could not start Orca.exe for the link (${String(error.code ?? 'unknown')}).`)
+  })
+  if (code !== null && code !== 0 && code !== HANDED_OVER) throw new Error(`Orca did not take the link (exit code ${code}).`)
+}
+
+/** How a link gets to Orca on this system; `cli`: where Orca's CLI is. */
+export function openerFor(platform: string, cli: string | null, env: Env, start: Launch = launch): UrlOpener {
+  if (platform === 'darwin') return macOpener
+  if (platform === 'win32') return windowsOpener(cli, env, start)
+  return () => Promise.reject(new Error('Opening Orca from here needs macOS or Windows.'))
+}

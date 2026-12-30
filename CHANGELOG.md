@@ -1,5 +1,11 @@
 # What's new in Bot Trace
 
+## 0.24.1
+
+- Bot Trace now works on Windows. Before, the panel stayed empty there and said that it cannot find the orca CLI, wherever Orca was installed. Open item, Open chat and Count them work there too, and the Devices tab shows the free space of your disk.
+- In the Devices tab, a PC with Windows that is 85% busy or more is now "Full", with a number of "over 100%", and comes after the others. Before, it was "not known" just when it was very busy. To see how busy your PC is from another device, update Bot Trace on the PC.
+- On Windows, Copy for a bot gives a command that works in PowerShell, the Command Prompt and Git Bash.
+
 ## 0.24.0 (2026-12-30)
 
 - In the Devices tab, a device now has the same number on all your devices, and the list has the same order. Before, each one knew the real use of its processors only for itself and went by the load of the others, which can be several times higher: so each took itself for free and the others for full.

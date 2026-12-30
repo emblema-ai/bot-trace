@@ -2,7 +2,7 @@
 // plugin's storage. The folder is named after the plugin and not after its version, so an update
 // does not move or remove the files; Orca deletes them with the folder when the plugin is removed.
 import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { writePrivate } from './files'
 import { nowText, type Now } from './now'
 
@@ -27,6 +27,11 @@ export function ownFolder(userData: string, stamp: number): string | null {
   }
   return null
 }
+
+/** Where the text will be, until `ownFolder` finds the folder. Only for Windows: the panel, which does not know what
+ * it runs on, names the usual place of a Mac. */
+export const usualText = (userData: string | undefined, platform: string): string | null =>
+  platform === 'win32' && userData ? win32.join(userData, 'plugins-data', 'emblema-ai.bot-trace', NOW_TEXT) : null
 
 export function writeNow(folder: string, now: Now): void {
   writePrivate(join(folder, NOW_JSON), `${JSON.stringify(now, null, 2)}\n`)

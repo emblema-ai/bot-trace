@@ -40,11 +40,14 @@ test('merging keeps the newest 3000 and drops rows without an id', () => {
 })
 
 test('a failed command never repeats what it printed, which may be mail', async () => {
-  // A real process that prints half an inbox and then fails.
-  const run = execRunner('/bin/sh', { BODY: 'SECRET-TEXT' })
-  const half = 'printf \'{"ok":true,"result":{"messages":[{"body":"%s"\' "$BODY"; '
-  await assert.rejects(run(['-c', `${half} exit 3`]), / failed: exit code 3$/)
-  await assert.rejects(run(['-c', `${half} echo "connection lost" >&2; exit 1`]), / failed: connection lost$/)
+  // A real process that prints half an inbox and then fails. Without a Node on this computer, Orca runs the tests, and
+  // it would open instead.
+  if (!process.env.ELECTRON_RUN_AS_NODE) {
+    const run = execRunner(process.execPath, { BODY: 'SECRET-TEXT' })
+    const half = `process.stdout.write('{"ok":true,"result":{"messages":[{"body":"' + process.env.BODY); `
+    await assert.rejects(run(['-e', `${half} process.exitCode = 3`]), / failed: exit code 3$/)
+    await assert.rejects(run(['-e', `${half} console.error('connection lost'); process.exitCode = 1`]), / failed: connection lost$/)
+  }
   const cut = '{"ok":true,"result":{"messages":[{"body":"SECRET-TEXT"'
   assert.equal(failureOf({ killed: true, code: null }, cut, ''), 'no answer in time')
   assert.equal(failureOf({ code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }, cut, ''), 'it printed too much')

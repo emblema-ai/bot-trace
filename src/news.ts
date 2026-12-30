@@ -10,6 +10,15 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.24.1',
+    date: null,
+    lines: [
+      'Bot Trace now works on Windows. Before, the panel stayed empty there and said that it cannot find the orca CLI, wherever Orca was installed. Open item, Open chat and Count them work there too, and the Devices tab shows the free space of your disk.',
+      'In the Devices tab, a PC with Windows that is 85% busy or more is now "Full", with a number of "over 100%", and comes after the others. Before, it was "not known" just when it was very busy. To see how busy your PC is from another device, update Bot Trace on the PC.',
+      'On Windows, Copy for a bot gives a command that works in PowerShell, the Command Prompt and Git Bash.'
+    ]
+  },
+  {
     version: '0.24.0',
     date: '2026-12-30',
     lines: [

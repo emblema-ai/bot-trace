@@ -385,7 +385,7 @@ test('what got done, as the Metrics tab counted it: with its time, its cautions,
 })
 
 test('the example in the README is what the code prints', () => {
-  const readme = readFileSync(decodeURIComponent(new URL('../README.md', import.meta.url).pathname), 'utf8')
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   const text = textOf(exampleSnapshot())
   for (const heading of ['ROOM FOR A NEW WORKER', 'RUNNING', 'WORKING TIME', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
 })

@@ -39,9 +39,9 @@ type Fake = {
   servers?: Server[]
   /** This Orca's own bot has an item in Needs you. */
   localItems?: boolean
-  /** Where the worker's opener records the orca:// links it would hand to macOS `open`. */
+  /** Where the worker's opener records the orca:// links it would hand over. */
   urls?: string[]
-  /** macOS `open` fails with this message. */
+  /** Opening a link fails with this message. */
   openFails?: string
   /** The folder of Orca's data, where the worker looks for its own. */
   userData?: string
@@ -61,6 +61,8 @@ type Fake = {
   /** The worker each one goes on from. All of them began at 12:00 on the day before, unless `startedAt` says when. */
   followUps?: Record<string, string>
   startedAt?: Record<string, string>
+  /** What this computer runs on; macOS by default, whatever runs the tests. */
+  platform?: string
   /** What the counters of this computer's processors say now, and when it was started. */
   cores?: () => Cores | null
   restartedAt?: () => number | null
@@ -133,7 +135,7 @@ async function start(calls: Call[], fail?: Fail, host = mockHost(), fake: Fake =
     if (fake.openFails) throw new Error(fake.openFails)
     fake.urls?.push(url)
   }
-  main.configure({ runner: fakeCli(calls, fail, fake), now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores, restartedAt: fake.restartedAt, gh: () => fake.gh ?? null })
+  main.configure({ runner: fakeCli(calls, fail, fake), platform: fake.platform ?? 'darwin', now: () => clock, timer: false, openUrl, userData: fake.userData, cores: fake.cores, restartedAt: fake.restartedAt, gh: () => fake.gh ?? null })
   worker = await mountWorker(main, { host })
   return worker
 }
@@ -510,7 +512,7 @@ test('Open item refuses anything that is not an open item now, and opens nothing
   assert.deepEqual(w.refusals, [])
 })
 
-test('when macOS cannot open the link, the panel gets the reason', async () => {
+test('when a link cannot be opened, the panel gets the reason', async () => {
   const calls: Call[] = []
   const w = await start(calls, undefined, mockHost(), { openFails: 'open failed: no application knows orca://' })
   await readList(w)
@@ -557,7 +559,7 @@ test('Open chat refuses anything that is not a bot Orca named, and opens nothing
   assert.deepEqual(urls, ['orca://bot/bot-release-desk'])
 })
 
-test('when macOS cannot open the bot, the panel gets the reason', async () => {
+test('when a bot cannot be opened, the panel gets the reason', async () => {
   const w = await start([], undefined, mockHost(), { openFails: 'open failed: no application knows orca://' })
   await readList(w)
   assert.deepEqual(await w.request('bot.open', { server: BOX, bot: 'Release Desk' }), { ok: false, error: 'open failed: no application knows orca://' })
@@ -616,7 +618,8 @@ test('every pass writes now.txt and now.json beside its own storage, for this us
       const file = join(folder(mine), NOW_TEXT)
       assert.match(readFileSync(file, 'utf8'), /Made 2026-12-12 18:00 UTC[^]*NEEDS THE OWNER: 10 items, oldest first\n/)
       assert.equal((JSON.parse(readFileSync(join(folder(mine), NOW_JSON), 'utf8')) as Now).needsYou.length, 10)
-      for (const name of [NOW_TEXT, NOW_JSON]) assert.equal(statSync(join(folder(mine), name)).mode & 0o777, 0o600, name)
+      // Windows has no such mode.
+      if (process.platform !== 'win32') for (const name of [NOW_TEXT, NOW_JSON]) assert.equal(statSync(join(folder(mine), name)).mode & 0o777, 0o600, name)
       // The panel is closed: the mail and the chats every minute, the items every 3 and the rest every 10, each with its own time.
       await w.request('panel.seen', { visible: false })
       const read = () => readFileSync(file, 'utf8').split('\n').find((l) => l.startsWith(`- ${BOX}: `))
@@ -883,6 +886,28 @@ test('after each measuring this computer tells what it is by one line of numbers
   assert.deepEqual(w.logs, told(), 'and nothing else, as nothing went wrong')
   const { hosts } = (await readList(w)).snapshot!
   assert.deepEqual(hosts.map((h) => h.told), [{ at: clock, line: told().at(-1) }, null])
+})
+
+test('on Windows this computer says that it has no load, and goes by its real use, also when that is very busy', async () => {
+  const { root, host, folder } = orcaData('emblema-ai.bot-trace')
+  try {
+    for (const [busy, said] of [[0.42, '74% busy with one more (memory); room for 2 more; '], [0.92, 'over 100% busy with one more (real use); full: processors, 92% busy; room for no more; ']] as const) {
+      // Orca says 0 there.
+      const w = await start([], undefined, host, { platform: 'win32', load: () => 0, cores: tenCores(busy), userData: root })
+      await readList(w)
+      await w.request('panel.seen', { visible: false })
+      for (let minute = 1; minute <= 7; minute++) {
+        clock = NOW + minute * 60_000
+        await main.runDuePass()
+      }
+      const line = roomIn(readFileSync(join(folder('emblema-ai.bot-trace'), NOW_TEXT), 'utf8'), LOCAL_NAME)
+      assert.ok(line.startsWith(said), line)
+      assert.ok(w.logs.filter((l) => l.startsWith('device v1 ')).at(-1)!.includes(`"busy":${busy},"load":null,`), w.logs.join('\n'))
+      await w.deactivate()
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
 
 test('what Bot Trace on another device tells is used while it is fresh, by the clock of that device; then its load counts again', async () => {

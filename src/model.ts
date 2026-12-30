@@ -1,8 +1,8 @@
 // The trace model: turns what `orca orchestration inbox/run-list/worker-list`, `orca worktree ps`
 // and `orca bot list` print into traces. Pure functions with no Orca imports, so the worker and
 // the tests share them.
+import { lastName, pathKey } from './parts'
 import type { Told } from './told'
-
 
 export const MSG_TYPES = [
   'handoff',
@@ -569,7 +569,7 @@ export function parseHandle(handle: string, inboxMac: string): HandleRef {
   return { kind: 'other', id: base, mac }
 }
 
-type Workspace = { name: string; bot: string | null; path: string; botHome: boolean }
+type Workspace = { name: string; bot: string | null; botHome: boolean }
 type Session = { bot: string | null; workspace: string; state: string | null }
 type Worker = { dispatchId: string; workspace: Workspace | null; state: string | null; terminal: string | null }
 
@@ -594,12 +594,11 @@ class Directory {
         const path = str(w.path)
         if (!path) continue
         const ws: Workspace = {
-          name: str(w.displayName) ?? path.split('/').pop() ?? path,
+          name: str(w.displayName) ?? lastName(path),
           bot: str(w.bot),
-          path,
           botHome: w.botHome === true
         }
-        this.workspaces.set(`${host.mac}:${path}`, ws)
+        this.workspaces.set(`${host.mac}:${pathKey(path)}`, ws)
         const agents = Array.isArray(w.agents) ? (w.agents as Obj[]) : []
         for (const a of agents) {
           const sid = str(a.orcaSessionId)
@@ -616,7 +615,7 @@ class Directory {
         const wsPath = str(w.workspace)?.split('::').pop() ?? null
         const wsMac = isHere(str(w.host)) ? host.mac : String(w.host)
         const ws = wsPath
-          ? (this.workspaces.get(`${wsMac}:${wsPath}`) ?? { name: wsPath.split('/').pop() || wsPath, bot: null, path: wsPath, botHome: false })
+          ? (this.workspaces.get(`${wsMac}:${pathKey(wsPath)}`) ?? { name: lastName(wsPath), bot: null, botHome: false })
           : null
         const terminal = str(w.terminal)
         if (!this.workersByDispatch.has(dispatchId) || ws)
@@ -1299,7 +1298,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       continue
     }
     const mac = hostLabel(w.hostId, hosts)
-    const bot = [...dir.workspaces.entries()].find(([key, ws]) => ws.path === w.path && key.startsWith(`${mac}:`))?.[1].bot ?? null
+    const bot = dir.workspaces.get(`${mac}:${pathKey(w.path)}`)?.bot ?? null
     stuck.push({
       kind: 'permission',
       label: STUCK_LABEL.permission,

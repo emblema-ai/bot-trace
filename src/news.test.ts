@@ -9,7 +9,7 @@ import { nowOf, nowText } from './now'
 import { esc, textWidth } from './parts'
 import { DEFAULT_UI, TABS, normalizeUi, renderApp, type Tab, type UiState, type ViewInput } from './view'
 
-const file = (name: string) => readFileSync(decodeURIComponent(new URL(`../${name}`, import.meta.url).pathname), 'utf8')
+const file = (name: string) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8')
 const LINE = `Updated to ${VERSION} · <u>What's new</u>`
 const BEFORE = NEWS[1].version
 

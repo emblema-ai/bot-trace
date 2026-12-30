@@ -5,8 +5,8 @@
 // room.ts; the text for a bot has the same, in the same order. Pure functions. No number of this very moment is
 // in it: one reading of a load says little.
 import type { Reading, Usage } from './model'
-import { attr, esc, foldButton, icon, plural, span } from './parts'
-import { BUSY_WORDS, HOW_WORDS, LEARN_WORDS, ORDER_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, limitWords, memoryForWords, memoryWords, percentWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
+import { attr, esc, foldButton, icon, isWindowsPath, plural, span } from './parts'
+import { BUSY_WORDS, HOW_WORDS, LEARN_WORDS, NO_LOAD_WORDS, ORDER_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, isOver, learnedWords, limitWords, memoryForWords, memoryWords, percentWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
@@ -209,7 +209,7 @@ function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapsho
   return (
     `<section class="spot ${tone(room)}" aria-labelledby="spot-name"><div class="spot-top"><p class="spot-lead">${esc(lead)}</p>` +
     `<h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number spot-say">${esc(mac)}</h2>` +
-    `<div class="spot-number" id="spot-number"${tip(room)}>${busy ? `${busy.atMost ? '<span>at most</span> ' : ''}<b>${busy.percent}%</b> <span>${BUSY_LABEL} worker</span> <span>${FROM[busy.by]}</span>` : '<b aria-hidden="true">?</b> <span>not known</span>'}</div>` +
+    `<div class="spot-number" id="spot-number"${tip(room)}>${busy || isOver(room) ? `${busy ? (busy.atMost ? '<span>at most</span> ' : '') : '<span>over</span> '}<b>${busy?.percent ?? 100}%</b> <span>${BUSY_LABEL} worker</span> <span>${FROM[busy?.by ?? 'real use']}</span>` : '<b aria-hidden="true">?</b> <span>not known</span>'}</div>` +
     `<div id="spot-say">${fits || reason ? `<p class="spot-fits">${reason && !fits ? noteMark(reason) : ''}<span>${fits ? `<b>${esc(fits.card)}${reason ? ':</b> ' : '</b>'}` : ''}${reason ? esc(fits ? reason.line : said(reason)) : ''}</span></p>` : ''}` +
     `${workers ? `<p>${esc(workers)}</p>` : ''}${noRealUse && (!busy || busy.atMost) ? `<p class="spot-hint">${esc(`${busy?.atMost ? `${capital(LOAD_ALONE)}. ` : ''}${capital(noRealUse)}.`)}</p>` : ''}</div></div>` +
     (details ? `<button class="spot-more" data-action="device-details" aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
@@ -228,7 +228,7 @@ function smallLine({ room, reason }: Shown, next: boolean): string {
   const note = [fitsWords(room)?.line, reason?.line].filter(Boolean).join(': ')
   return (
     `<li><button class="mini ${tone(room)}"${attr('data-device', room.mac)}${tip(room)}><i class="dot"></i><span class="mini-who"><span class="mini-name">${esc(room.mac)}</span> ` +
-    `${next ? '<span class="mini-next">next worker</span> ' : ''}${note ? `<span class="mini-note">${reason ? noteMark(reason) : ''}${esc(note)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${busy ? `${busy.atMost ? '<i>at most</i> ' : ''}${busy.percent}%` : 'not known'}</span></button></li>`
+    `${next ? '<span class="mini-next">next worker</span> ' : ''}${note ? `<span class="mini-note">${reason ? noteMark(reason) : ''}${esc(note)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${busy ? `${busy.atMost ? '<i>at most</i> ' : ''}${busy.percent}%` : isOver(room) ? '<i>over</i> 100%' : 'not known'}</span></button></li>`
   )
 }
 
@@ -260,7 +260,7 @@ function otherDevices(others: readonly Shown[], next: Shown, open: boolean): str
   const worth = next.room.word === 'room' || next.room.word === 'busy'
   const shown = open ? others : others.slice(0, MAX_LINES)
   return (
-    `<section aria-labelledby="other-devices"><div class="dev-sub"><h2 id="other-devices">Other devices</h2>${others.some((s) => s.room.busyWithOneMore) ? `<span>${BUSY_LABEL}</span>` : ''}</div>` +
+    `<section aria-labelledby="other-devices"><div class="dev-sub"><h2 id="other-devices">Other devices</h2>${others.some(({ room }) => room.busyWithOneMore || isOver(room)) ? `<span>${BUSY_LABEL}</span>` : ''}</div>` +
     `<ul class="minis">${shown.map((s) => smallLine(s, worth && s === next)).join('')}</ul>` +
     `${hidden.length > 0 ? foldButton(DEVICE_FOLDS.rest, restWords(hidden), open) : ''}${loadNote(shown)}</section>`
   )
@@ -269,7 +269,13 @@ function otherDevices(others: readonly Shown[], next: Shown, open: boolean): str
 /** The command by which a bot reads all of this as text. `file`: where this computer has it, as the worker
  * says; until then, where Orca keeps it unless it is told another place. */
 export const nowCommand = (file?: string | null): string =>
-  `date -u; cat ${file ? `'${file.replace(/'/g, "'\\''")}'` : '"${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"'}`
+  file && isWindowsPath(file)
+    ? windowsCommand(file)
+    : `date -u; cat ${file ? `'${file.replace(/'/g, "'\\''")}'` : '"${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"'}`
+/** On Windows a bot types into PowerShell, the Command Prompt or Git Bash, and this one command is the same in all of
+ * them: only double quotes around it, and no `$` in it. PowerShell takes the curly quotes for `'` too. */
+const windowsCommand = (file: string): string =>
+  `powershell.exe -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [DateTime]::UtcNow.ToString('u'); Get-Content -Encoding UTF8 -LiteralPath '${file.replace(/['\u2018-\u201b]/g, '$&$&')}'"`
 
 function footer(snap: Snapshot, open: boolean, file?: string | null): string {
   const here = snap.hosts.find((h) => h.local)?.mac
@@ -278,7 +284,7 @@ function footer(snap: Snapshot, open: boolean, file?: string | null): string {
     `<div class="dev-links"><button class="link" data-action="fold"${attr('data-key', DEVICE_FOLDS.how)} aria-expanded="${open}"${open ? ' aria-controls="dev-how"' : ''}>How this is worked out</button>` +
     `<button class="link" data-action="copy"${attr('data-text', command)} title="Copy the command that gives your bot the same numbers as text">Copy for a bot</button><span class="meta" role="status"></span></div>` +
     (open
-      ? `<div class="dev-how" id="dev-how"><p>${esc(`${BUSY_WORDS} ${ORDER_WORDS}`)}</p><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(PROCESSORS_WORDS)}</p>` +
+      ? `<div class="dev-how" id="dev-how"><p>${esc(`${BUSY_WORDS} ${ORDER_WORDS}`)}</p><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${PROCESSORS_WORDS} ${NO_LOAD_WORDS}`)}</p>` +
         `<p>${esc(`${LEARN_WORDS} The curve of up to ${RULE.keepFor / 3_600_000} hours is to look at: it decides nothing. The plugin's settings can set the most workers of a device.`)}</p>` +
         `<p>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</p><code>${esc(command)}</code></div>`
       : '')

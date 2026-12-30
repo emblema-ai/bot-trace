@@ -254,14 +254,42 @@ test('from 85% on, and without a reading of it, the load decides as on every oth
   assert.deepEqual([own(26, 0.42), own(26, 0.95), own(26)].map((r) => roomLine(r, NOW).split(' busy with one more ')).map(([n, rest]) => [n, rest.split(';')[0]]), [['63%', '(memory)'], ['270%', '(load)'], ['at most 270%', '(load)']])
 })
 
+/** The same without a load, as on Windows. */
+const blind = (busy?: number, more: Host = {}, workers = 0, free = 0.5) => {
+  const u = usage(steady(0, 20), free, NOW, workers, [], busy)
+  return room({ local: true, usage: { ...u, readings: u.readings.map((r) => ({ ...r, load: null })) }, ...more }, workers)
+}
+
 test('without any load, as on Windows, the real use is enough until 85%, and of another device nothing is known', () => {
-  const blind = (busy?: number, more: Host = {}) => {
-    const u = usage(steady(0, 20), 0.5, NOW, 0, [], busy)
-    return room({ local: true, usage: { ...u, readings: u.readings.map((r) => ({ ...r, load: null })) }, ...more })
-  }
   assert.deepEqual([says(blind(0.4)), blind(0.4).load, blind(0.4).oneWorker?.cores], ['room: room for 2 more', null, { value: 2, how: 'start' }])
   assert.ok(roomLine(blind(0.4), NOW).includes('; 10 cores, processors 40% busy, memory 32 of 64 GB free, '))
-  for (const r of [blind(0.95), blind(), blind(undefined, { local: false })]) assert.deepEqual([says(r), r.decidedBy, r.memoryFor], ['not known: it does not say what its load is', null, 2])
+  for (const r of [blind(), blind(undefined, { local: false })]) assert.deepEqual([says(r), r.decidedBy, r.memoryFor], ['not known: it does not say what its load is', null, 2])
+  // Only a version that runs on Windows can tell it there.
+  assert.equal(blind(undefined, { local: false }).noRealUse, 'Bot Trace 0.24.1 or newer there would tell the real use')
+  assert.equal(room({}).noRealUse, 'Bot Trace 0.24.0 or newer there would tell the real use')
+})
+
+// Why full, and neither "not known" nor "maybe full": that its processors are as good as busy was measured, and what the
+// real use can't show, how much more waits, can only make it busier. "Not known" would hide that just when it matters, and
+// "maybe" is for a device that can be less busy than it looks, so it invites one more worker. Why only "over 100%": the
+// others have the load in their number, which goes far above that. With a number from its real use, like 97%, this one would
+// stand before them all as the least busy, and take the next worker.
+test('from 85% on a device without a load is full, says how busy it is, and never stands before one with a number', () => {
+  for (const busy of [0.85, 0.92, 1]) {
+    const r = blind(busy)
+    assert.deepEqual([says(r), r.maybe, r.decidedBy, r.busyWithOneMore, more(r)], [`full: processors, ${Math.round(busy * 100)}% busy`, false, 'real use', null, [0, 0, 'processors', 'processors']])
+  }
+  assert.ok(roomLine(blind(0.92), NOW).startsWith('over 100% busy with one more (real use); full: processors, 92% busy; room for no more; one worker counts as 2 cores'))
+  assert.equal(blind(0.84).word, 'busy', 'just under it still has room if slower')
+  // Nothing else is said to be the reason, and what else ends the room is not left out.
+  assert.equal(says(blind(0.92, {}, 3)), 'full: processors, 92% busy')
+  assert.equal(says(blind(0.92, { mostWorkers: 3, restartedAt: NOW - 20 * MINUTE }, 3, 0.1)), 'full: processors, 92% busy; memory, 10% free; the setting, at most 3 workers; restarted 20m ago')
+  // Behind a device with 23 times its cores to do, and before one of which nothing is known.
+  const pc = { local: true, usage: { ...usage(steady(0, 20), 0.5, NOW, 0, [], 0.92) } }
+  pc.usage.readings = pc.usage.readings.map((r) => ({ ...r, load: null }))
+  assert.deepEqual(roomsOf(snapOf({ 'Attic Box': { reached: false }, 'Desk PC': pc, 'Build Box': at(228) }), NOW).map((r) => [r.mac, r.word]), [['Build Box', 'full'], ['Desk PC', 'full'], ['Attic Box', 'not known']])
+  // With a load the load decides, as ever.
+  assert.equal(says(own(11, 0.92)), 'busy: processors, load 1.1x its cores')
 })
 
 test('what an older version stored stays valid: readings without the processors, and workers with one time only', () => {

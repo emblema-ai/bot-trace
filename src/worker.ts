@@ -21,7 +21,7 @@
 // requests and commits, for which it asks GitHub through the user's `gh`, once they have switched that on (github.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
 // a setting changes. It only reads, apart from three buttons, each only when the user presses it:
-// Open item hands Orca's orca://bot/<id>?botItem=<n> link to macOS `open`, and Orca shows the item;
+// Open item hands Orca's orca://bot/<id>?botItem=<n> link to Orca, and Orca shows the item;
 // Open chat hands over the link without an item, and Orca shows the bot and its Home chat;
 // Analyze it sends the text they saw to a new chat with their own agent, or to a bot (send.ts).
 import { join } from 'node:path'
@@ -36,11 +36,12 @@ import {
   execRunner,
   executable,
   findOrcaCli,
+  homeOf,
   hostsToRead,
   itemLink,
   listServers,
-  macOpener,
   mostSet,
+  openerFor,
   readWork,
   serverSettings,
   type HostCache,
@@ -57,7 +58,7 @@ import type { ItemsDone } from './metrics'
 import { metricsReader } from './metrics-reader'
 import { THIS_ORCA, buildModel, inferLocalMac, isAtWork, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type Reading, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
-import { NOW_TEXT, ownFolder, writeNow } from './now-file'
+import { NOW_TEXT, ownFolder, usualText, writeNow } from './now-file'
 import { packer } from './pieces'
 import { busyBetween, coresNow, startedAt, type Cores, type Counted } from './processors'
 import { RULE, ownNumbers, workersOn } from './room'
@@ -167,7 +168,9 @@ type Options = {
   timer?: boolean
   /** How long the metrics wait before they try a failed command again. */
   retryWaitMs?: number
-  /** Replaces macOS `open` for Orca's orca://bot/ link; tests record the URL. */
+  /** What this computer runs on, as Node names it. */
+  platform?: string
+  /** Replaces what hands over Orca's orca://bot/ link; tests record the URL. */
   openUrl?: UrlOpener
   /** Replaces the `gh` command; null: there is none. Without it a replaced `runner` has none, so no test asks GitHub. */
   gh?: () => Runner | null
@@ -213,18 +216,20 @@ export function callKind(args: readonly string[]): string {
 
 export default function activate(orca: OrcaWorkerApi): void {
   const now = options.now ?? Date.now
+  const platform = options.platform ?? process.platform
   const { log, numbers } = logKeeper((line) => orca.log(line), now)
   let runner: Runner | null = options.runner ?? null
   let sender: Runner | null = options.sender ?? null
+  let bin: string | null = null
   if (!runner && options.runner === undefined) {
-    const bin = findOrcaCli(process.execPath, process.env)
+    bin = findOrcaCli(process.execPath, process.env)
     if (bin) {
       runner = execRunner(bin, process.env)
       sender ??= execRunner(bin, process.env, SEND_TIMEOUT_MS)
     }
   }
-  const openUrl: UrlOpener = options.openUrl ?? macOpener
-  const disk = options.disk ?? (options.runner === undefined ? () => diskAt(process.env.HOME ?? '/') : () => null)
+  const openUrl: UrlOpener = options.openUrl ?? openerFor(platform, bin, process.env)
+  const disk = options.disk ?? (options.runner === undefined ? () => diskAt(homeOf(process.env, platform) ?? '/') : () => null)
   const cores = options.cores ?? (options.runner === undefined ? coresNow : () => null)
   /** What the processors said at the last reading of this computer. */
   let coresThen: Counted | null = null
@@ -357,7 +362,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         serversError = `could not list the paired servers: ${err instanceof Error ? err.message : String(err)}`
       }
     } else serversError = null
-    hosts = hostsToRead(servers, settings)
+    hosts = hostsToRead(servers, settings, platform)
     // A server turned off or removed is forgotten.
     for (const key of [...cache.keys()]) if (!hosts.some((h) => h.mac === key)) cache.delete(key)
     return hosts
@@ -576,7 +581,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   const packed = packer()
   async function answer(): Promise<PackedList> {
     const all = await cached()
-    return { snapshot: all && packed.pack(all, (s) => newestPart(s, LIST_BYTES_MAX)), refreshing: inflight !== null, error, nowFile: nowFolder && join(nowFolder, NOW_TEXT) }
+    return { snapshot: all && packed.pack(all, (s) => newestPart(s, LIST_BYTES_MAX)), refreshing: inflight !== null, error, nowFile: nowFolder ? join(nowFolder, NOW_TEXT) : usualText(userData, platform) }
   }
 
   const metrics = metricsReader({
@@ -672,7 +677,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   /**
    * Open item: it hands Orca's
-   * orca://bot/<bot-id>?botItem=<n> link to macOS `open`; Orca's window then shows the item in its
+   * orca://bot/<bot-id>?botItem=<n> link to Orca; Orca's window then shows the item in its
    * bot's Home tab, on whichever Orca the bot lives, and changes no data. Only an item that is
    * open now opens, or was when the metrics were read.
    */
@@ -705,7 +710,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   /**
-   * Open chat: it hands Orca's orca://bot/<bot-id> link to macOS `open`; Orca's window then shows
+   * Open chat: it hands Orca's orca://bot/<bot-id> link to Orca; Orca's window then shows
    * the bot and its Home chat, on whichever Orca the bot lives, and changes no data. Only a bot
    * that Orca itself named, with the id Orca gave it.
    */

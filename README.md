@@ -349,7 +349,7 @@ What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one wo
 partly idle: just after a restart, a load of 20 times the cores can go with processors that are 45% busy. So the
 number of workers goes by the better one of the two that is known:
 
-- **By the real use, on each device with Bot Trace 0.24.0 or newer**: how busy its processors really were in the last 5
+- **By the real use, on each device with Bot Trace 0.24.0 or newer** (Windows: 0.24.1): how busy its processors really were in the last 5
   minutes. That is the part of their time in which they did not idle, from their own counters, so no peak is missed.
   With 10 cores that are 45% busy, 5.5 are free. Processors can't be more than 100% busy, so from 85% on that no longer says how much work
   there is, and the load decides. It also does in the first minutes, while this is "not known". Time in which the
@@ -405,9 +405,10 @@ What to keep in mind:
   readings. Until then the card says that it is still measuring, and about when the first number comes. A restart
   keeps the readings, and what was learned. After an update from a version before 0.22.0 the cores are learned anew,
   as it was not kept how many workers were at work.
-- **Windows** does not say what its load is, so a server on Windows is "not known". Its card still says how
-  many more its memory has room for. Only a computer that runs Bot Trace itself has a number there, while its
-  processors are less than 85% busy.
+- **Windows has no load.** With Bot Trace 0.24.1 or newer on it, a device with Windows goes by its real use, like any
+  other. From 85% on, where the load decides elsewhere, it is **Full**, with the reason "processors, 92% busy". Its number is
+  then only "over 100%" and comes after all others, as nobody can tell how much more waits there. Without Bot Trace it is
+  "not known", and its card still says how many more its memory has room for.
 - **The disk** shows only for the computer that runs Bot Trace, as Orca has no command that tells it of another
   server. How much is free stands in the details. It counts as nearly full with less than 5% or less than 20 GB
   free, and a disk under 200 GB with less than 10%. It decides nothing.
@@ -419,9 +420,9 @@ the name of the bot you clicked, once for each bot of a line you clicked, and on
 stuck workers. A double click on a bot does the same. Its limits:
 
 - It always opens the bot's Home chat, not the chat of one of its workers and not a certain message.
-- It needs macOS.
+- It needs macOS or Windows.
 - A bot has no button when Orca did not give Bot Trace its id.
-- If macOS cannot open the link, the reason shows beside the button. Orca does not report back, so Bot
+- If the link cannot be opened, the reason shows beside the button. Orca does not report back, so Bot
   Trace cannot tell you whether the chat came up.
 
 ### What's new
@@ -501,8 +502,9 @@ service outside Orca that Bot Trace asks. See [Pull requests and commits](#pull-
 For **Open item** it hands Orca's own link, `orca://bot/<bot-id>?botItem=<number>`, to macOS `open`
 (no shell), and Orca shows the item. For **Open chat** it hands over `orca://bot/<bot-id>` the same
 way, and Orca shows the bot and its Home chat; the worker takes the id from the bots and items it
-read, never from the panel. These buttons need macOS; everything else works wherever the `orca` CLI
-runs.
+read, never from the panel. On Windows it starts `Orca.exe` with the link, the one its `orca` CLI belongs to, as Windows
+itself does for such a link: that second Orca gives it to the one that runs, and ends. These buttons need macOS or
+Windows; everything else works wherever the `orca` CLI runs.
 
 For **Analyze it** it runs these (`src/send.ts`). For a bot on a paired server they go there, with
 `--environment <id>`:
@@ -550,7 +552,7 @@ of bots, servers and workspaces, the titles of items, pieces of work, workers' t
 chats at work, pull request links, the subjects of questions without an answer, the short reasons of stuck
 workers, how long each bot worked, how many items each got done, the numbers of GitHub if you count them, how busy
 each server is, and when it was read. Only your own
-user can read them. An update or turning Bot Trace off leaves them; removing it deletes them, with
+user can read them; on Windows, whoever may read Orca's data folder can. An update or turning Bot Trace off leaves them; removing it deletes them, with
 everything else it stores.
 
 ## Settings
@@ -683,12 +685,22 @@ first two were `processors`. Where only the load is known, the text says "at mos
 "busy" or "full". In `now.json` that is `atMost` in `busyWithOneMore`, and `maybe` for the server, and `noRealUse` says why
 the real use is not known. `processors` is now there for each server that tells it, and no longer for one only.
 
+**New in 0.24.1: a busy device with Windows.** It has no load, so from 85% real use on the text says "over 100% busy with one
+more (real use); full: processors, 92% busy". In `now.json` its `busyWithOneMore` is `null`, `word` is `full` and `decidedBy`
+is `real use`.
+
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
 bot** copies it:
 
 ```sh
 date -u; cat "${ORCA_USER_DATA_PATH:-$HOME/Library/Application Support/orca}/plugins-data/emblema-ai.bot-trace/now.txt"
+```
+
+On Windows it copies another one, the same for PowerShell, the Command Prompt and Git Bash, with the folder of your own user:
+
+```sh
+powershell.exe -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [DateTime]::UtcNow.ToString('u'); Get-Content -Encoding UTF8 -LiteralPath 'C:\Users\sam\AppData\Roaming\orca\plugins-data\emblema-ai.bot-trace\now.txt'"
 ```
 
 The command only reads, asks Orca nothing and needs no other program. The path stays the same with
@@ -885,7 +897,8 @@ bun tools/report.ts --help            # night hours, servers to leave out, writi
 It runs the read commands of the first two tables above, except the ones for new mail, open items, a bot's work and open sessions, and
 never asks GitHub. It names the servers it read, the first day their mail covers, and every read that failed. The report
 holds the names of your bots, subjects and item titles, but no text of a message or an item. Keep it
-out of any repository; `--out` refuses to write into one.
+out of any repository; `--out` refuses to write into one. Only your own user can read the files it writes; on Windows
+whoever can read their folder can.
 
 ## Install
 
@@ -917,6 +930,9 @@ with the expected answer beside each, and `test/demo-metrics.ts` two weeks of nu
 pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
 is replaced can start nothing. No test asks GitHub either: `test/fixtures/github.ts` stands in for it, and such a
 worker has no `gh`.
+
+What differs by system gets the system as a value: `src/windows.test.ts` goes the Windows way with invented folders and
+files, on any computer.
 
 The picture for a bot goes to the folder whose `storage.json` has what the worker has just stored, so a
 check or a test, whose storage is a stand-in, never writes one. Loaded from a folder, Bot Trace has its

@@ -37,6 +37,13 @@ const INVISIBLES = new RegExp(`[${INVISIBLE}]+`, 'gu')
  */
 export const plain = (text: string): string => text.replace(CONTROLS, ' ').replace(INVISIBLES, '')
 
+/** A full path of Windows: "C:\work", "C:/work" or "\\server\work". A paired server can send one to any computer. */
+export const isWindowsPath = (path: string): boolean => /^([a-z]:|\\)[\\/]/i.test(path)
+/** The last folder or file of a path. On other systems a name may have a `\` in it. */
+export const lastName = (path: string): string => path.split(isWindowsPath(path) ? /[\\/]/ : '/').pop() || path
+/** The same text for one folder: on Windows Orca prints both kinds of slashes, and capitals make no other folder. */
+export const pathKey = (path: string): string => (isWindowsPath(path) ? path.replaceAll('/', '\\').toLowerCase() : path)
+
 export function attr(name: string, value: string): string {
   return ` ${name}="${esc(value)}"`
 }

@@ -1,6 +1,5 @@
 // How the worker asks GitHub for the pull requests and commits: not before it is switched on, one request at a
 // time, at most every 15 minutes, nothing but one search, and only numbers are kept.
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { assert, test } from 'orca/testing'
@@ -79,12 +78,12 @@ test('it sends one search and nothing else, and asks for no title, link or name'
 
 test('gh is looked for where the shell finds it, then where package managers put it', () => {
   const at = (...paths: string[]) => (path: string) => paths.includes(path)
-  assert.equal(findGh({ PATH: '/usr/bin:/opt/tools' }, at('/opt/tools/gh', '/opt/homebrew/bin/gh')), '/opt/tools/gh')
-  assert.equal(findGh({ PATH: '/usr/bin:/bin' }, at('/opt/homebrew/bin/gh')), '/opt/homebrew/bin/gh')
-  assert.equal(findGh({ PATH: '', HOME: '/home/someone' }, at('/home/someone/.local/bin/gh')), '/home/someone/.local/bin/gh')
+  assert.equal(findGh({ PATH: '/usr/bin:/opt/tools' }, at('/opt/tools/gh', '/opt/homebrew/bin/gh'), 'darwin'), '/opt/tools/gh')
+  assert.equal(findGh({ PATH: '/usr/bin:/bin' }, at('/opt/homebrew/bin/gh'), 'darwin'), '/opt/homebrew/bin/gh')
+  assert.equal(findGh({ PATH: '', HOME: '/home/someone' }, at('/home/someone/.local/bin/gh'), 'darwin'), '/home/someone/.local/bin/gh')
   // Nothing from a folder that depends on where Orca was started.
-  assert.equal(findGh({ PATH: '.:bin' }, at('./gh', 'bin/gh')), null)
-  assert.equal(findGh({}, () => false), null)
+  assert.equal(findGh({ PATH: '.:bin' }, at('./gh', 'bin/gh'), 'darwin'), null)
+  assert.equal(findGh({}, () => false, 'darwin'), null)
 })
 
 test('why gh failed: not there, not signed in, or no answer, and never in the words of gh', async () => {
@@ -94,23 +93,21 @@ test('why gh failed: not there, not signed in, or no answer, and never in the wo
   assert.deepEqual(why({ code: 1 }, 'error connecting to api.github.com'), ['no-answer', true])
   assert.deepEqual(why({ code: 'ENOENT' }), ['no-gh', false])
   assert.deepEqual(why({ killed: true }), ['no-answer', true])
-  // A stand-in for gh: it says what it was given, and ends as it is told.
-  const dir = mkdtempSync(join(tmpdir(), 'bot-trace-gh-'))
-  try {
-    const bin = join(dir, 'gh')
-    writeFileSync(bin, '#!/bin/sh\ncase "$1" in\nenv) echo "$GH_PROMPT_DISABLED $GH_TELEMETRY $GH_NO_UPDATE_NOTIFIER [$GH_DEBUG] $GH_HOST $2";;\n*) echo "gh: secret-words" >&2; exit "$1";;\nesac\n', { mode: 0o755 })
-    const run = ghRunner(bin, { PATH: process.env.PATH, GH_DEBUG: 'api', GH_HOST: 'github.com' })
-    assert.equal(await run(['env', '$(id) "x"']), '1 false 1 [] github.com $(id) "x"\n')
-    for (const [code, want] of [['4', 'signed-out'], ['1', 'no-answer']]) {
-      const failure = await run([code]).then(() => null, (e: unknown) => e)
-      assert.ok(failure instanceof GitHubFailure && failure.why === want, code)
-      assert.ok(!String((failure as Error).stack).includes('secret-words'), (failure as Error).message)
-    }
-    const gone = await ghRunner(join(dir, 'nothing'), {})(['env']).then(() => null, (e: unknown) => e)
-    assert.equal((gone as GitHubFailure).why, 'no-gh')
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
+  // A stand-in for gh: it says what it was given, and ends as it is told. Without a Node on this computer, Orca runs the
+  // tests, and it would open instead.
+  if (process.env.ELECTRON_RUN_AS_NODE) return
+  const gh = `const { env, argv: [, how, more] } = process
+    if (how === 'env') console.log([env.GH_PROMPT_DISABLED, env.GH_TELEMETRY, env.GH_NO_UPDATE_NOTIFIER, env.GH_DEBUG, env.GH_HOST, more].join(' '))
+    else console.error('gh: secret-words'), process.exitCode = Number(how)`
+  const run = ghRunner(process.execPath, { PATH: process.env.PATH, GH_DEBUG: 'api', GH_HOST: 'github.com' })
+  assert.equal(await run(['-e', gh, 'env', '$(id) "x"']), '1 false 1  github.com $(id) "x"\n')
+  for (const [code, want] of [['4', 'signed-out'], ['1', 'no-answer']]) {
+    const failure = await run(['-e', gh, code]).then(() => null, (e: unknown) => e)
+    assert.ok(failure instanceof GitHubFailure && failure.why === want, code)
+    assert.ok(!String((failure as Error).stack).includes('secret-words'), (failure as Error).message)
   }
+  const gone = await ghRunner(join(tmpdir(), 'bot-trace-has-no-such-gh'), {})(['env']).then(() => null, (e: unknown) => e)
+  assert.equal((gone as GitHubFailure).why, 'no-gh')
 })
 
 test('an answer that is not whole is none', () => {

@@ -335,6 +335,19 @@ test('a device without load numbers shows its memory and what it has room for', 
   assert.equal(words(details(html)), 'Memory 38 of 64 GB free One worker takes about 3 GB learned from 4 days')
 })
 
+test('a busy PC with Windows is full and says how busy, not that nothing is known', () => {
+  const pc = (): Host => {
+    const { readings, ...rest } = usage(steady(0, 100), 0.6, NOW, 0, [], 0.92)
+    return readOrca('Desk PC', { local: true, usage: { ...rest, readings: readings.map((r) => ({ ...r, load: null })) } })
+  }
+  const html = show(only([pc()]))
+  assert.equal(card(html), 'No room for another worker on Desk PC over 100% busy with one more worker by its real use Full: processors, 92% busy No workers there now Details')
+  has(words(details(html)), 'Processors, last 5 minutes 92% busy the room goes by this Memory 38 of 64 GB free')
+  // In a small line, behind a full one with a number.
+  assert.deepEqual(lines(show(only([pc(), full('Laptop')]))), ['Desk PC full: processors, 92% busy over 100%'])
+  assert.equal(words(between(show(only([pc(), full('Laptop')])), '<div class="dev-sub">', '</div>')), 'Other devices busy with one more')
+})
+
 test('nothing to filter: the tab has no filter, no counts and no list of what was not read', () => {
   const html = show(five(), { bot: 'Docs Bot', mac: 'Laptop' })
   for (const part of ['class="filters"', 'class="chips', 'was not fully read', 'data-legend']) assert.ok(!html.includes(part), part)
@@ -370,12 +383,18 @@ test('two small links: how it is worked out, closed at first, and the command th
   const plain = (text: string) => text.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
   const command = (more: Partial<ViewInput> = {}) => plain(/data-action="copy" data-text="(.*?)"/.exec(show(five(), {}, more))![1])
   // Until the worker says where the file is, as the README has it.
-  const readme = readFileSync(decodeURIComponent(new URL('../README.md', import.meta.url).pathname), 'utf8')
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
   assert.ok(readme.includes(`\n${command()}\n`), command())
   assert.equal(command(), nowCommand())
   const at = (nowFile: string) => command({ answer: { snapshot: five(), refreshing: false, error: null, nowFile } })
   assert.equal(at('/home/sam/.config/orca/plugins-data/local.bot-trace/now.txt'), "date -u; cat '/home/sam/.config/orca/plugins-data/local.bot-trace/now.txt'")
   assert.equal(at("/data/Sam's/now.txt"), "date -u; cat '/data/Sam'\\''s/now.txt'")
+  // On Windows there is no `cat` in every shell. This is one command for all of them, as the README has it too: one pair
+  // of double quotes, and in it nothing that PowerShell, the Command Prompt or Git Bash would change.
+  const pc = 'C:\\Users\\sam\\AppData\\Roaming\\orca\\plugins-data\\emblema-ai.bot-trace\\now.txt'
+  assert.ok(readme.includes(`\n${at(pc)}\n`), at(pc))
+  assert.match(at(pc), /^powershell\.exe -NoProfile -Command "[^"$`%!]*; Get-Content -Encoding UTF8 -LiteralPath 'C:\\Users\\sam\\[^"$`%!]*\\now\.txt'"$/)
+  assert.ok(at("D:\\Sam's\\o\u2019clock\\now.txt").endsWith(` -LiteralPath 'D:\\Sam''s\\o\u2019\u2019clock\\now.txt'"`), 'PowerShell takes the curly quote for one too')
   assert.ok(words(between(show(five()), '<main>', '</main>')).endsWith('How this is worked out Copy for a bot'))
   const html = show(five(), {}, open('how'))
   assert.equal(plain(/<code>(.*?)<\/code>/.exec(html)![1]), nowCommand())

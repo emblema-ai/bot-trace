@@ -9,7 +9,8 @@
 //
 // It never touches the login itself: `gh` keeps it, and what `gh` prints about an error is not shown or logged.
 import { execFile } from 'node:child_process'
-import type { Runner } from './cli'
+import { win32 } from 'node:path'
+import { homeOf, pathFolders, type Runner } from './cli'
 import { GITHUB_WHY, MOST_COMMITS, type GitHubError, type GitHubStatus, type Merged, type MergedCounts } from './merged'
 import type { Periods } from './metrics'
 import type { StorageLike } from './store'
@@ -48,9 +49,18 @@ export class GitHubFailure extends Error {
 // ---------------------------------------------------------------------------------------------
 // The gh command
 
-/** Orca starts a worker with a short PATH, so it also looks where package managers put `gh`. */
-export function findGh(env: Record<string, string | undefined>, exists: (path: string) => boolean): string | null {
-  const dirs = [...(env.PATH ?? '').split(':').filter((dir) => dir.startsWith('/')), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/home/linuxbrew/.linuxbrew/bin', '/snap/bin', ...(env.HOME ? [`${env.HOME}/.local/bin`, `${env.HOME}/bin`] : [])]
+/** Orca starts a worker with a short PATH, so it also looks where installers and package managers put `gh`. */
+export function findGh(env: Record<string, string | undefined>, exists: (path: string) => boolean, platform: string = process.platform): string | null {
+  const [dirs, home] = [pathFolders(env, platform), homeOf(env, platform)]
+  if (platform === 'win32') {
+    // Its own installer, winget and Scoop. Not that of Chocolatey, which is in the PATH: where it is not installed, any
+    // user of the computer could make its folder and put another gh.exe there.
+    dirs.push(`${env.SYSTEMDRIVE ?? 'C:'}\\Program Files\\GitHub CLI`)
+    if (env.LOCALAPPDATA) dirs.push(win32.join(env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links'))
+    if (home) dirs.push(win32.join(home, 'scoop', 'shims'))
+    return dirs.map((dir) => win32.join(dir, 'gh.exe')).find(exists) ?? null
+  }
+  dirs.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/home/linuxbrew/.linuxbrew/bin', '/snap/bin', ...(home ? [`${home}/.local/bin`, `${home}/bin`] : []))
   return dirs.map((dir) => `${dir}/gh`).find(exists) ?? null
 }
 

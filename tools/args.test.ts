@@ -1,7 +1,7 @@
 // The report's command line, and where and how it writes.
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { assert, test } from 'orca/testing'
 import { writePrivate } from '../src/files'
 import { parseArgs, repositoryOf } from './args'
@@ -21,8 +21,8 @@ test('the report is not written into a repository', () => {
   try {
     mkdirSync(join(root, 'repo', '.git'), { recursive: true })
     mkdirSync(join(root, 'repo', 'deep', 'er'), { recursive: true })
-    assert.ok(repositoryOf(join(root, 'repo', 'report'))?.endsWith('/repo'))
-    assert.ok(repositoryOf(join(root, 'repo', 'deep', 'er', 'report'))?.endsWith('/repo'))
+    assert.equal(basename(repositoryOf(join(root, 'repo', 'report')) ?? ''), 'repo')
+    assert.equal(basename(repositoryOf(join(root, 'repo', 'deep', 'er', 'report')) ?? ''), 'repo')
     assert.equal(repositoryOf(join(root, 'report')), null)
     assert.throws(() => repositoryOf(join(root, 'nowhere', 'report')), /There is no folder/)
   } finally {
@@ -35,11 +35,14 @@ test('a report file is private, and takes the place of an old file or a link', (
   try {
     writeFileSync(join(root, 'old.txt'), 'old', { mode: 0o644 })
     writeFileSync(join(root, 'elsewhere.txt'), 'untouched', { mode: 0o644 })
-    symlinkSync(join(root, 'elsewhere.txt'), join(root, 'link.txt'))
+    // Windows lets only some users make a link, and has no mode that says who can read a file.
+    const windows = process.platform === 'win32'
+    if (windows) writeFileSync(join(root, 'link.txt'), 'old')
+    else symlinkSync(join(root, 'elsewhere.txt'), join(root, 'link.txt'))
     for (const name of ['new.txt', 'old.txt', 'link.txt']) {
       writePrivate(join(root, name), 'report')
       assert.equal(readFileSync(join(root, name), 'utf8'), 'report')
-      assert.equal(statSync(join(root, name)).mode & 0o777, 0o600, name)
+      if (!windows) assert.equal(statSync(join(root, name)).mode & 0o777, 0o600, name)
       assert.equal(lstatSync(join(root, name)).isSymbolicLink(), false)
     }
     assert.equal(readFileSync(join(root, 'elsewhere.txt'), 'utf8'), 'untouched')

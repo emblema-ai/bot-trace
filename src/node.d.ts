@@ -1,6 +1,15 @@
 // The few Node APIs the worker and tools/ use. Orca's plugin typings do not include Node's, and the plugin
 // has no package.json to pull in @types/node.
 declare module 'node:child_process' {
+  export function spawn(
+    file: string,
+    args: string[],
+    options: { env?: Record<string, string>; stdio?: 'ignore'; detached?: boolean }
+  ): {
+    on(event: 'error', heard: (error: Error & { code?: unknown }) => void): void
+    on(event: 'exit', heard: (code: number | null) => void): void
+    unref(): void
+  }
   export function execFile(
     file: string,
     args: string[],
@@ -21,7 +30,7 @@ declare module 'node:fs' {
   export function realpathSync(path: string): string
   export function mkdirSync(path: string, options?: { recursive?: boolean }): void
   export function mkdtempSync(prefix: string): string
-  export function readFileSync(path: string, encoding: 'utf8'): string
+  export function readFileSync(path: string | URL, encoding: 'utf8'): string
   export function renameSync(from: string, to: string): void
   export function rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void
   export function statSync(path: string): { mode: number }
@@ -29,7 +38,7 @@ declare module 'node:fs' {
   export function lstatSync(path: string): { isSymbolicLink(): boolean }
   export function readdirSync(path: string): string[]
   export function symlinkSync(target: string, path: string): void
-  export function writeFileSync(path: string, text: string, options?: { mode?: number; flag?: string }): void
+  export function writeFileSync(path: string | URL, text: string, options?: { mode?: number; flag?: string }): void
 }
 
 declare module 'node:os' {
@@ -39,9 +48,11 @@ declare module 'node:os' {
 }
 
 declare module 'node:path' {
+  export function basename(path: string): string
   export function dirname(path: string): string
   export function join(...parts: string[]): string
   export function resolve(...parts: string[]): string
+  export const win32: { dirname(path: string): string; join(...parts: string[]): string }
 }
 
 declare const process: {
