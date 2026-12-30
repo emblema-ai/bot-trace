@@ -232,7 +232,7 @@ function botHtml(b: BotLanes, g: Draw, i: TimelineInput, lines: string): string 
   const some = b.rows.filter((r, n) => all || n < ROWS || r.lanes.some((l) => l.key === i.state.lane))
   const server = i.macs.indexOf(i.bots.get(b.bot ?? '')?.server ?? '')
   const dot = server >= 0 && server < HOST_COLORS ? `<span class="key-dot mac-${server}"></span>` : '<span class="key-dot mac-6"></span>'
-  const says = `${b.open > 0 ? `${b.atWork} of ${b.open} at work` : 'none open'} · ${g.why === null ? 'stood still' : 'waited for this'} ${hours(b.still)}`
+  const says = `${b.open > 0 ? `${b.atWork} of ${b.open} at work` : 'none open'} · ${b.still === 0 ? 'did not stand still' : `${g.why === null ? 'stood still' : 'waited for this'} ${hours(b.still)}`}`
   return (
     `<section class="tl-bot"><div class="tl-row"><button class="tl-name" data-action="fold"${attr('data-key', TIMELINE_FOLDS.bot(b.bot))} aria-expanded="${!shut}">${icon('down')}${dot}<b>${esc(b.bot ?? 'Bot not known')}</b><small>${esc(says)}</small></button>` +
     `<div class="tl-plot tl-crowd">${lines}${crowdHtml(b, g)}</div></div>` +
@@ -305,7 +305,7 @@ export function renderTimelineTab(i: TimelineInput): string {
  * seen on both backgrounds. Orange is only for what waits for the user, as everywhere. */
 export const TIMELINE_CSS = `
 .bt { --tl-work: #5b9bf0; --tl-command: #34639f; --tl-still: #203552; --tl-edge: #6f9bd6; --tl-ink: #d3e2f7; }
-.light .bt { --tl-work: #2f74d8; --tl-command: #8db5ec; --tl-still: #dce8f8; --tl-edge: #5b86c4; --tl-ink: #234069; }
+.light .bt { --tl-work: #2f74d8; --tl-command: #8db5ec; --tl-still: #dce8f8; --tl-edge: #4d79b8; --tl-ink: #234069; }
 .tl-sum { margin: 12px 0 4px; }
 .tl-sum p { margin: 0 0 7px; }
 .tl-split { display: flex; gap: 2px; height: 14px; }

@@ -3,6 +3,9 @@
 // does with a click, a key, a redraw and what it stored; how a page looks only a browser can tell.
 import { packer } from '../src/pieces'
 import type { ListAnswer } from '../src/protocol'
+import { timelineData } from '../src/timeline'
+import { DEMO_NOW } from './demo'
+import { madeTimeline } from './demo-timeline'
 
 type Listener = (event: never) => void
 /** The real one, for the test: the script gets one of the page. */
@@ -71,6 +74,8 @@ export class Page {
   /** The panel's width; 0 while Orca hides it. */
   width = 400
   stored: Record<string, unknown>
+  /** The periods the Timeline asked for. */
+  asked: number[] = []
   private listeners = new Map<string, Listener[]>()
   private events = new Map<string, Listener[]>()
   private timers: (() => void)[] = []
@@ -90,7 +95,8 @@ export class Page {
     this.stored = ui === undefined ? {} : { ui }
     const { pack } = packer()
     const list = () => ({ ...answer, snapshot: answer.snapshot && pack(answer.snapshot) })
-    const answers: Record<string, () => unknown> = { 'trace.list': list, 'trace.refresh': list, 'trace.detail': () => null, 'panel.seen': () => ({ open: true }) }
+    const day = ({ hours }: { hours: number }) => (this.asked.push(hours), pack(timelineData(madeTimeline(), hours, DEMO_NOW)))
+    const answers: Record<string, (input: never) => unknown> = { 'timeline.get': day, 'trace.list': list, 'trace.refresh': list, 'trace.detail': () => null, 'panel.seen': () => ({ open: true }) }
     Object.assign(globalThis, {
       document: this.document,
       window: { innerWidth: 400, addEventListener: () => undefined, matchMedia: () => ({ matches: true }) },
@@ -103,9 +109,9 @@ export class Page {
       orca: {
         storage: { get: async (key: string) => this.stored[key] ?? null, set: async (key: string, value: unknown) => void (this.stored[key] = JSON.parse(JSON.stringify(value))) },
         plugin: {
-          request: async (name: string) => {
+          request: async (name: string, input: never) => {
             if (!answers[name]) throw new Error(`${name} is not there`)
-            return answers[name]()
+            return answers[name](input)
           },
           on: (name: string, fn: Listener) => this.events.set(name, [...(this.events.get(name) ?? []), fn])
         }
@@ -186,6 +192,13 @@ export class Page {
     let taken = false
     this.fire('keydown', { target, key, preventDefault: () => (taken = true) })
     if (key === 'Enter' && !taken && target.tagName === 'BUTTON') this.fire('click', { target, detail: 0 })
+    await this.settle()
+  }
+
+  /** Another choice in a menu, or a tick. */
+  async change(selector: string, to: string | boolean): Promise<void> {
+    const target = this.find(selector)
+    this.fire('change', { target: Object.assign(target, typeof to === 'string' ? { value: to } : { checked: to }) })
     await this.settle()
   }
 

@@ -1,10 +1,10 @@
 // The Bot Trace panel: an HTML page Orca draws in the sidebar, so the graph can be an inline SVG.
 // It only asks this plugin's own worker for data (`trace.list`, `trace.detail`, `trace.refresh`,
-// and `metrics.get`, `metrics.refresh`, `metrics.data` and `github.get` while the Metrics tab shows; what is long comes in
+// `metrics.get`, `metrics.refresh`, `metrics.data` and `github.get` while the Metrics tab shows, and `timeline.get` while the Timeline does; what is long comes in
 // pieces, `answer.piece`) and, when the user presses
 // the button for it, to open an item or a bot in Orca (`item.open`, `bot.open`) or to send the numbers to a new chat or
 // to a bot (`analyze.send`), or to switch on or off that the worker asks GitHub (`github.turn`); it keeps its tab, filters and selection in the plugin's storage.
-// Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts, news-view.ts
+// Everything it shows is built by the pure functions in view.ts, timeline-view.ts, metrics-view.ts, analyze-view.ts, news-view.ts
 // and graph.ts; this file puts the HTML on the page and turns clicks into state.
 import './protocol'
 import { analysisData, analysisText, type AnalysisData } from './analyze'

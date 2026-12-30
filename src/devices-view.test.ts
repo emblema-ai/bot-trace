@@ -63,7 +63,7 @@ const young = (mac: string, readings: number, every = MINUTE) => {
 
 test('the tab has its name in one place, and the panel opens it again', () => {
   const html = show(five())
-  assert.equal([...html.matchAll(/role="tab"/g)].length, 4)
+  assert.equal([...html.matchAll(/role="tab"/g)].length, 5)
   assert.match(html, new RegExp(`data-tab="devices" aria-selected="true"[^>]*>${TABS.devices}</button>`))
   assert.equal(normalizeUi({ tab: 'devices' }).tab, 'devices')
   assert.equal(normalizeUi({ tab: 'toString' }).tab, 'graph')
