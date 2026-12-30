@@ -151,7 +151,7 @@ export type StuckItem = {
   kind: StuckKind
   /** Short name of the kind: "Permission prompt", "Usage limit", ... */
   label: string
-  /** The whole reason in plain words, with the error, prompt or mail problem when known. */
+  /** The whole reason in plain words, with the error, the tool a prompt is for or the mail problem when known. */
   reason: string
   /** The task the worker was on, as Orca named it. */
   task: string | null
@@ -506,8 +506,12 @@ function taskOf(body: string): string | null {
   return m ? clip(m[1], 200) : null
 }
 
+/** What a permission prompt asks about: "Allow Bash?", with the name of the tool alone. The command behind it is in the same mail,
+ * and can hold a password or a key: nothing of it is kept, shown or written. */
+const promptOf = (text: string): string | null => /:\s*(Allow [A-Za-z][\w-]{0,59}\?)(?=[\s.]|$)/.exec(text)?.[1] ?? null
+
 /**
- * The specific problem behind an escalation, in Orca's own words: the prompt a worker waits on,
+ * The specific problem behind an escalation, in Orca's own words: the tool a prompt is for,
  * the error it stopped on, why mail did not arrive. Bodies are read here and never leave the
  * worker: only this short extract goes to the panel.
  */
@@ -515,12 +519,8 @@ function escalationDetail(kind: StuckKind, subject: string, body: string, p: Obj
   const error = str(p.error)
   const detail = str(p.detail)
   switch (kind) {
-    case 'permission': {
-      const ask = /:\s*(Allow [^?\n]{1,60}\?)/.exec(body)?.[1] ?? null
-      const command = /"command":\s*"((?:[^"\\]|\\.){1,400})/.exec(body)?.[1]?.replace(/\\"/g, '"') ?? null
-      if (ask && command) return clip(`${ask} ${command}`, 240)
-      return ask
-    }
+    case 'permission':
+      return promptOf(body)
     case 'usage-limit':
       return error && detail ? clip(`${error} ${detail}`, 240) : (error ?? detail)
     case 'error':
@@ -1143,12 +1143,14 @@ function sentence(text: string): string {
   return text.replace(/[\s.]+$/, '')
 }
 
+const PROMPT_WAITS = 'Waits for someone to answer a permission prompt'
+
 /** The reason a worker is stuck, in full and in plain words. */
 export function stuckReason(kind: StuckKind, detail: string | null, subject: string): string {
   const more = detail ? `: ${sentence(detail)}` : ''
   switch (kind) {
     case 'permission':
-      return `Waits for someone to answer a permission prompt${more}.`
+      return detail ? `${PROMPT_WAITS}: ${detail}` : `${PROMPT_WAITS}.`
     case 'usage-limit':
       return `Hit its usage limit and stopped working${more}.`
     case 'stopped':
@@ -1161,6 +1163,9 @@ export function stuckReason(kind: StuckKind, detail: string | null, subject: str
       return `Reported itself blocked: ${sentence(detail ?? subject)}.`
   }
 }
+
+/** The reason of a prompt as an older version stored it, without the command that it had there. */
+export const withoutCommand = (reason: string): string => (reason.startsWith(PROMPT_WAITS) ? stuckReason('permission', promptOf(reason), '') : reason)
 
 const LINK_TYPES = new Set(['handoff', 'question'])
 

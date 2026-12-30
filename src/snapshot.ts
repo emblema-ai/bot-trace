@@ -19,7 +19,8 @@ import {
   type Window,
   type WorkItem,
   type WorkLists,
-  oldestOf
+  oldestOf,
+  withoutCommand
 } from './model'
 import type { WorkTimes } from './worktime'
 import { byName, plural } from './parts'
@@ -266,7 +267,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     .map((s) => ({
       kind: s.kind as StuckItem['kind'],
       label: text(s.label, String(s.kind)),
-      reason: text(s.reason, text(s.label, String(s.kind))),
+      reason: withoutCommand(text(s.reason, text(s.label, String(s.kind)))),
       task: textOrNull(s.task),
       traceId: textOrNull(s.traceId),
       lane: text(s.lane),

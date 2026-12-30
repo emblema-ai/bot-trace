@@ -580,7 +580,7 @@ Apart from that chat and that message it changes nothing: it sends no other mail
 and changes no items, bots, terminals or workspaces.
 
 It stores the list it last showed: subjects, item titles and questions, and for stuck workers a short
-reason (an error message, or the command a permission prompt asks about). For live workers it stores
+reason (an error message, or the tool a permission prompt asks about, and never the command). For live workers it stores
 the title of their task, since when they are open, their pull request and the numbers, titles and states of
 their items, for items in progress without a worker the same, and for a bot's own chat at work its title
 and when it began. For each server it stores the readings of the last 5 hours: the load, the part of the
