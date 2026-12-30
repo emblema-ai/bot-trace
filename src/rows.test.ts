@@ -1,4 +1,4 @@
-// What the five layouts after Circle must keep to: Lines, Closer to you, Timeline, Threads and Hubs.
+// What the five layouts after Circle must keep to: Lines, Closer to you, Over time, Threads and Hubs.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, type CrowdOptions } from '../test/crowd'
 import { YOU, buildGraph, isQuiet, markBoxes, overlap, pairId, type Box, type Graph } from './graph'
@@ -8,7 +8,7 @@ import { textWidth } from './parts'
 import { inRing, newRing, type Ring } from './ring'
 import { dotOf } from './rows'
 import type { Snapshot } from './snapshot'
-import { ticksOf } from './timeline'
+import { ticksOf } from './over-time'
 
 const NAMES = ['lines', 'closer', 'timeline', 'threads', 'hubs'] as const
 const ROWS = ['lines', 'timeline', 'threads', 'hubs'] as const
@@ -199,7 +199,7 @@ test('Hubs: all the mail of a busy bot is in its column, and that of another bot
   })
 })
 
-test('Timeline: a bar goes from when the longest wait began up to now, and a message stands at its time', () => {
+test('Over time: a bar goes from when the longest wait began up to now, and a message stands at its time', () => {
   each(['timeline'], (d) => {
     const guide = new RegExp(`class="guide" d="M${NUMBER},[^H]*H${NUMBER}"`).exec(d.svg)!
     const [start, end] = [Number(guide[1]), Number(guide[2])]
@@ -223,7 +223,7 @@ test('Timeline: a bar goes from when the longest wait began up to now, and a mes
   })
 })
 
-test('Timeline: the hours and days are those of the user, also when the clock changes', () => {
+test('Over time: the hours and days are those of the user, also when the clock changes', () => {
   const at = (iso: string) => Date.parse(iso)
   const day = 24 * HOUR
   const hours = ticksOf(at('2026-12-13T16:00:00Z'), at('2026-12-14T16:00:00Z'), 400, 46, 'Asia/Kolkata')

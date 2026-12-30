@@ -1,4 +1,4 @@
-// What the layouts with a row for each bot share (Lines, Threads, Hubs and Timeline): the order of
+// What the layouts with a row for each bot share (Lines, Threads, Hubs and Over time): the order of
 // the rows, a bot's dot and name in one, what it asks beside it, and the quiet bots below them all.
 import { YOU, edgeGroup, isQuiet, markBoxes, n1, nodeDot, nodeGroup, nodeMarks, type Graph, type GraphEdge, type GraphNode, type Pen, type Placed } from './graph'
 import type { NeedsYouItem } from './model'

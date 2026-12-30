@@ -115,11 +115,11 @@ keeps the one you pick.
 | **Circle**, the default | In a circle around You: bots that write to each other most sit side by side, and those without mail at the bottom. A ring around each fills up with the time it worked. Only the bots with something going on; the quiet ones are named under it. See [The Circle](#the-circle). |
 | **Lines** | One row for each bot: on the left bows for the mail between them, on the right what each asks you. |
 | **Closer to you** | You are the bar, and the longer a bot waits for you, the closer it stands. |
-| **Timeline** | One row for each bot, with time from left to right: how long each item waits, and when each message went. |
+| **Over time** | One row for each bot, with time from left to right: how long each item waits, and when each message went. |
 | **Threads** | One row for each bot, and an upright line for each two that wrote to each other, the newest next to the names. |
 | **Hubs** | One row for each bot, and a column with all the mail of each of the busiest ones: circles in place of lines. |
 
-In Lines, Timeline, Threads and Hubs the bots that need you are at the top, the longest wait first. In
+In Lines, Over time, Threads and Hubs the bots that need you are at the top, the longest wait first. In
 Circle a bot keeps its place in the order while mail comes in, and in Closer to you its row; at most once a day
 the order is worked out again. All but the Circle show every bot: the quiet ones small, after the others.
 
@@ -947,7 +947,7 @@ The listing images in `media/` show the demo in `test/demo.ts`: the same made-up
 nine bots, five items in Needs you and one stuck worker, with some more workers and a third server that
 has room. The panel's own `src/view.ts` drew them, in a browser with the colours of Orca's dark theme;
 the cover leaves out the lists below the graph. `live.png` has the list of what is live beside the
-graph, and `devices.png` the tab Devices twice: as it opens, with its details, and after a click on another device. `layouts.png` puts the graphs of the six layouts beside each other, the Timeline over 24 hours
+graph, and `devices.png` the tab Devices twice: as it opens, with its details, and after a click on another device. `layouts.png` puts the graphs of the six layouts beside each other, Over time with 24 hours
 and the rest over 7 days. The picture of the Metrics tab shows the numbers and bots of
 `test/demo-metrics.ts`.
 

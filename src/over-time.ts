@@ -1,4 +1,4 @@
-// The Timeline layout: a row for each bot over the picked period, up to now at the right, where You
+// The layout Over time: a row for each bot over the picked period, up to now at the right, where You
 // are. What a bot asks is a bar from when it began to wait; a message is a thin upright line.
 import { YOU, edgeGroup, levelOf, n1, nodeDot, nodeGroup, nodeMarks, pairId, penFor, svgOf, type Graph, type GraphEdge, type Level, type Pen } from './graph'
 import type { LayoutInput } from './layouts'
@@ -31,7 +31,7 @@ export function ticksOf(from: number, to: number, pixels: number, room: number, 
   }
 }
 
-export function drawTimeline(g: Graph, input: LayoutInput): string {
+export function drawOverTime(g: Graph, input: LayoutInput): string {
   const pen = penFor(g, input)
   const width = widthOf(input.width, 1100)
   const x = 8 + ROW_R + 8

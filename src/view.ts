@@ -173,7 +173,7 @@ export type ViewInput = {
   analysis?: AnalysisData | null
   /** While What's new shows: up to which version the user knew it before they came. */
   newsSince?: string | null
-  /** For the hours of the Timeline and of the night; this computer's own time zone when left out. */
+  /** For the hours of the layout Over time, of the tab Timeline and of the night; this computer's own time zone when left out. */
   timeZone?: string
 }
 

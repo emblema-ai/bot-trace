@@ -11,13 +11,13 @@ import { drawLines } from './lines'
 import type { Ring } from './ring'
 import { drawThreads } from './threads'
 import type { BotTime } from './time'
-import { drawTimeline } from './timeline'
+import { drawOverTime } from './over-time'
 
 export const LAYOUTS = {
   circle: 'Circle',
   lines: 'Lines',
   closer: 'Closer to you',
-  timeline: 'Timeline',
+  timeline: 'Over time',
   threads: 'Threads',
   hubs: 'Hubs'
 } as const
@@ -31,7 +31,7 @@ export function isLayout(value: unknown): value is LayoutName {
 }
 
 /**
- * `length`: how long the picked period is. `timeZone`: for the hours of the Timeline. `ring`: the order
+ * `length`: how long the picked period is. `timeZone`: for the hours of Over time. `ring`: the order
  * of the bots. `times`: how long each bot worked in the period; null while nothing is counted yet.
  */
 export type LayoutInput = DrawOptions & { width: number; length: number; timeZone: string; macs: readonly string[]; ring: () => Ring; times?: ReadonlyMap<string | null, BotTime> | null }
@@ -45,7 +45,7 @@ export function drawLayout(name: LayoutName, g: Graph, input: LayoutInput): stri
     case 'closer':
       return drawCloser(g, input)
     case 'timeline':
-      return drawTimeline(g, input)
+      return drawOverTime(g, input)
     case 'threads':
       return drawThreads(g, input)
     case 'hubs':

@@ -511,7 +511,7 @@ test('Open chat says beside its own button that it is opening, then a short line
 const menu = (html: string) => /<select data-filter="layout"[^>]*>(.*?)<\/select>/.exec(html)?.[1]
 
 test('Layout is the last choice of the filter row, on the Graph tab only, and Circle is the default', () => {
-  const ORDER = ['Circle', 'Lines', 'Closer to you', 'Timeline', 'Threads', 'Hubs']
+  const ORDER = ['Circle', 'Lines', 'Closer to you', 'Over time', 'Threads', 'Hubs']
   const names = [...menu(view())!.matchAll(/<option value="([^"]*)"( selected)?>([^<]*)</g)].map((m) => ({ value: m[1], picked: m[2] !== undefined, label: m[3] }))
   assert.deepEqual(names.map((n) => n.label), ORDER)
   assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
