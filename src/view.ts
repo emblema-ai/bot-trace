@@ -245,7 +245,7 @@ function markChips(graph: Graph, moving: number, listed: boolean, layout: Layout
 
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
-  circle: 'The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server. Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the bots are put in a new order. Quiet bots have no place in it: those without mail and work in the period, with no open worker, and with nothing that needs you or is stuck. The line under the Circle counts them, and a click on it names them.',
+  circle: 'The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server. Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the bots are put in a new order. Quiet bots have no place in it: those without mail and with hardly any work in the period, with no open worker, no chat at work, and nothing that needs you or is stuck. Hardly any work is less than 10 minutes, and less than 2% of the time of the bot that worked most. The line under the Circle counts them, and a click on it names them.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
   timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
@@ -708,7 +708,7 @@ function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[]
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
     chatNote(chat) +
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
-    (quiet.includes(node) ? `<p class="worked">${esc(`Quiet in ${PERIOD_LABEL[ui.window]}, so it has no place in the Circle.`)}</p>` : '') +
+    (quiet.includes(node) ? `<p class="worked">${esc(`Quiet in ${PERIOD_LABEL[ui.window]}: no mail and ${worked ? 'hardly any' : 'no'} work, so it has no place in the Circle.`)}</p>` : '') +
     (times ? workedLine(worked, [PERIOD_LABEL[ui.window], countedSince(times, ui.window, now)]) : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +

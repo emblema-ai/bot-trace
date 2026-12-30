@@ -136,14 +136,19 @@ you see Circle now. The tab keeps its name.
 Every bot with something going on is a dot with one ring around it.
 
 **Quiet bots take no place in it**, so the others have more room. A bot is quiet when all of this holds for the
-last 24 hours or 7 days, whichever you picked: no handoff or question with another bot, no working time, no open
-worker and no chat at work, nothing that needs you, and nothing stuck.
+last 24 hours or 7 days, whichever you picked: no handoff or question with another bot, hardly any working time, no
+open worker and no chat at work, nothing that needs you, and nothing stuck.
+
+Hardly any working time is less than 10 minutes, and also less than 2% of the time of the bot that worked most: one
+mail to all your bots gives each of them a few minutes. Where all bots work only a few minutes, they all stay, and
+half an hour always counts, also beside a bot that ran all day.
 
 - One line under the Circle counts them, such as "16 quiet bots", and is not there when nobody is quiet. Click it
   for their names, each with the colour of its server, and click a name for the details of that bot, or double
   click it for its chat. Bot Trace remembers if you left the names open.
-- As soon as a quiet bot does something, it is back in the Circle, and the others keep their order. Details that are
-  open stay open when their bot becomes quiet.
+- As soon as a quiet bot does something, it is back in the Circle, and the others keep their order. If it only
+  worked for a few minutes, it leaves again after that. Details that are open stay open when their bot becomes quiet,
+  and still say how long it worked.
 - The row **Bots** above the graph still counts all bots, also the quiet ones.
 - The bot you pick in the filter always shows. So does one with a worker on a server that cannot be reached now, if
   the worker ran when Bot Trace last heard of it.

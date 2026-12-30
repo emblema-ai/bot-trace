@@ -1,4 +1,4 @@
-// The bots with nothing going on in the picked period take no place in the Circle, so that the others have the
+// The bots with next to nothing going on in the picked period take no place in the Circle, so that the others have the
 // room. One line under it says how many they are, and a click on it names them. Pure.
 import { HOST_COLORS, isQuiet, runningBots, type Graph, type GraphNode } from './graph'
 import { deviceDot } from './live-view'
@@ -12,15 +12,29 @@ import type { BotTime } from './time'
 const KNOWN_AFTER = 1 * HOUR
 
 /**
+ * Hardly any work counts as none, as one mail to all bots gives each of them some minutes of it: less than FEW in the
+ * period, and less than this part of the time of the bot that worked most. Both have to hold. With the first alone
+ * the Circle would be empty where every bot works a few minutes a day; with the second alone half an hour would be
+ * nothing beside a bot that ran all day.
+ */
+const FEW = 10 * 60_000
+const FEW_OF_LONGEST = 0.02
+const hardlyAny = (time: number, longest: number) => time === 0 || (time < FEW && time < FEW_OF_LONGEST * longest)
+
+/**
  * The graph without the quiet bots, and these, by the device they live on and then by name. Quiet is who has no
- * mail with another bot and no working time in the period, no open worker and no chat at work, nothing that needs
- * the user and nothing stuck. A worker on a server that cannot be reached now counts as open. No line is lost, as
- * a bot with a line is not quiet. `picked`: the bot of the filter, which stays, as it is the one asked for.
+ * mail with another bot and hardly any working time in the period, no open worker and no chat at work, nothing that
+ * needs the user and nothing stuck. A worker on a server that cannot be reached now counts as open. No line is lost,
+ * as a bot with a line is not quiet. The bot that worked most is the one of this graph, whose ring is full: it always
+ * stays, so the Circle is never empty while one of its bots worked. `picked`: the bot of the filter, which stays, as
+ * it is the one asked for.
  */
 export function withoutQuiet(g: Graph, snap: Snapshot, times: ReadonlyMap<string | null, BotTime> | null, picked: string): { graph: Graph; quiet: GraphNode[] } {
   if (!times || !snap.workTimes || snap.workTimes.since > g.now - KNOWN_AFTER) return { graph: g, quiet: [] }
   const running = runningBots(snap)
-  const isOut = (n: GraphNode) => isQuiet(n) && !running.has(n.id) && !times.has(n.id) && n.id !== picked
+  const timeOf = (n: GraphNode) => times.get(n.id)?.all ?? 0
+  const longest = Math.max(...g.nodes.map(timeOf))
+  const isOut = (n: GraphNode) => isQuiet(n) && !running.has(n.id) && hardlyAny(timeOf(n), longest) && n.id !== picked
   return { graph: { ...g, nodes: g.nodes.filter((n) => !isOut(n)) }, quiet: g.nodes.filter(isOut).sort((a, b) => colorOf(a, snap.macs) - colorOf(b, snap.macs)) }
 }
 
@@ -39,7 +53,7 @@ export function renderQuiet(quiet: readonly GraphNode[], of: { graph: Graph; ope
     (of.graph.nodes.some((n) => n.kind === 'bot') ? '' : `<p class="nobody">${esc(`No bot was active in ${period}.`)}</p>`) +
     (quiet.length === 0
       ? ''
-      : `<div class="quiet-line"><button class="quiet" data-action="quiet-bots" aria-expanded="${open}"${open ? ' aria-controls="quiet-bots"' : ''}${attr('title', `No mail, no work, and nothing that needs you or is stuck in ${period}. ${open ? 'Hide' : 'Show'} their names`)}>${plural(quiet.length, 'quiet bot')}${icon('down')}</button></div>` +
+      : `<div class="quiet-line"><button class="quiet" data-action="quiet-bots" aria-expanded="${open}"${open ? ' aria-controls="quiet-bots"' : ''}${attr('title', `No mail, hardly any work, and nothing that needs you or is stuck in ${period}. ${open ? 'Hide' : 'Show'} their names`)}>${plural(quiet.length, 'quiet bot')}${icon('down')}</button></div>` +
         (open ? `<ul class="quiet-bots" id="quiet-bots" aria-label="Quiet bots">${quiet.map(name).join('')}</ul>` : ''))
   )
 }

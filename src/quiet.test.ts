@@ -58,6 +58,75 @@ test('a bot with only one thing going on stays in the Circle; one with nothing i
   }
 })
 
+/** Bots without anything but these minutes of work in the last 24 hours, in their own chats, by their number. */
+function working(...minutes: number[]): { snap: Snapshot; names: string[] } {
+  const snap = silent(minutes.length)
+  return { snap: { ...snap, workTimes: workTimes(snap.botHomes.map((b, i) => [b.name, b.mac, minutes[i], 0] as const).filter(([, , own]) => own > 0)) }, names: snap.botHomes.map((b) => b.name) }
+}
+
+test('hardly any work counts as none: under 10 minutes, and under 2% of the bot that worked most', () => {
+  /** Whether the first of these bots stays. */
+  const stays = (...minutes: number[]) => {
+    const { snap, names: bots } = working(...minutes)
+    const html = view(snap, { quietBots: true })
+    assert.notEqual(inPicture(html).includes(bots[0]), names(html).includes(bots[0]), 'in one of the two places')
+    assert.ok(inPicture(html).length > 0, 'the one that worked most is always there')
+    return inPicture(html).includes(bots[0])
+  }
+  const cases: [minutes: number, longest: number, stays: boolean][] = [
+    [4, 31 * 60, false], [4, 30, true], [30, 31 * 60, true],
+    // The two limits themselves are enough work: 10 minutes, and 2% of the longest.
+    [9, 31 * 60, false], [10, 31 * 60, true], [4, 201, false], [4, 200, true], [9, 450, true], [1, 1, true]
+  ]
+  for (const [minutes, longest, want] of cases) assert.equal(stays(minutes, longest), want, `${minutes} minutes beside ${longest}`)
+  // Where every bot works a few minutes a day the Circle has them all, and only who did nothing is quiet.
+  const small = view(working(1, 2, 3, 4, 5, 0).snap)
+  assert.deepEqual([inPicture(small).length, line(small)], [5, '1 quiet bot'])
+})
+
+test('a few minutes and one other thing going on: the bot stays', () => {
+  const { snap, names: [bot, busy, other] } = working(4, 31 * 60, 4)
+  const mac = snap.botHomes[0].mac
+  const some = crowd({ bots: 8, items: 1, pairs: 0 })
+  const cases: [string, Partial<Snapshot>][] = [
+    ['one mail', { links: [mail(busy, bot)] }],
+    ['an open worker', { liveWorkers: [liveRow(bot, mac, { doing: 'resting' })] }],
+    ['a chat at work', { ownChats: [{ bot, mac, title: 'Home', since: NOW - 60_000 }] }],
+    ['a question for the person', { items: [{ ...some.items[0], bot, mac }] }],
+    ['something stuck', { stuck: [{ ...some.stuck[0], bot, mac }] }]
+  ]
+  for (const [what, part] of cases) {
+    const html = view({ ...snap, ...part }, { quietBots: true })
+    assert.deepEqual([inPicture(html).sort(), names(html)], [[bot, busy].sort(), [other]], what)
+  }
+})
+
+test('the bot that worked most is the one of the graph that shows, as for the rings', () => {
+  // On the Laptop the longest worked 30 minutes, on Build Box 31 hours; and a worker of an unknown bot counts for nobody.
+  const base = silent(5)
+  const homes = base.botHomes.map((b, i) => ({ ...b, mac: i < 2 ? 'Laptop' : 'Build Box' }))
+  const [few, half, long] = homes.map((b) => b.name)
+  const times = [[few, 'Laptop', 4, 0], [half, 'Laptop', 30, 0], [long, 'Build Box', 31 * 60, 0]] as const
+  const snap = { ...base, botHomes: homes, workTimes: workTimes(times) }
+  assert.deepEqual([inPicture(view(snap)).sort(), inPicture(view(snap, { mac: 'Laptop' })).sort()], [[half, long].sort(), [few, half].sort()])
+  const unknown = { ...snap, workTimes: workTimes([...times.slice(0, 2), [null, 'Build Box', 0, 31 * 60]]) }
+  assert.deepEqual(inPicture(view(unknown)).sort(), [few, half].sort())
+})
+
+test('of 36 bots 16 are quiet, ten of them with a few minutes of their own chat: 20 are in the Circle', () => {
+  const base = thirtySix()
+  const bots = base.botHomes.map((b) => b.name)
+  const few = bots.slice(20, 30)
+  const minutes = workTimes([[bots[13], 'Build Box', 60, 30 * 60], ...few.map((name, i) => [name, 'Build Box', 1 + (i % 5), 0] as const)])
+  const snap = { ...base, workTimes: { ...minutes, bots: [...base.workTimes!.bots.filter((b) => b.bot !== bots[13]), ...minutes.bots] } }
+  const html = view(snap, { quietBots: true })
+  assert.deepEqual([inPicture(html).sort(), line(html), names(html).sort()], [bots.slice(0, 20).sort(), '16 quiet bots', bots.slice(20).sort()])
+  // The details of one of them still say how long it worked, and why it has no dot.
+  const picked = view(snap, { selection: { kind: 'node', id: few[3] } })
+  assert.ok(picked.includes('<p class="worked">Quiet in the last 24 hours: no mail and hardly any work, so it has no place in the Circle.</p>'))
+  assert.ok(picked.includes('<b>Worked 4m</b> in the last 24 hours: 4m in its own chats. All on Build Box.'))
+})
+
 test('it goes by the picked period, for the mail and for the time', () => {
   const snap = silent(4)
   const [a, b, c, d] = snap.botHomes.map((h) => h.name)
@@ -67,8 +136,8 @@ test('it goes by the picked period, for the mail and for the time', () => {
   const past = { ...snap, links: [mail(a, b, 30 * HOUR)], workTimes: times }
   const show = (window: Window) => view(past, { window, quietBots: true })
   assert.deepEqual([inPicture(show('24h')), inPicture(show('7d')).sort(), names(show('7d'))], [[], [a, b, c].sort(), [d]])
-  assert.match(show('24h'), /title="No mail, no work, and nothing that needs you or is stuck in the last 24 hours\./)
-  assert.match(show('7d'), /title="No mail, no work, and nothing that needs you or is stuck in the last 7 days\./)
+  assert.match(show('24h'), /title="No mail, hardly any work, and nothing that needs you or is stuck in the last 24 hours\./)
+  assert.match(show('7d'), /title="No mail, hardly any work, and nothing that needs you or is stuck in the last 7 days\./)
 })
 
 /** The way from each bot to the next one round the ring. */
@@ -174,7 +243,7 @@ test('the counts over the graph stay those of all bots, and only the Circle leav
     assert.equal(over(other), over(html), layout)
   }
   // Explain says who is left out, for the Circle only.
-  assert.match(view(snap, { explain: true }), /Quiet bots have no place in it: those without mail and work in the period, with no open worker, and with nothing that needs you or is stuck\./)
+  assert.match(view(snap, { explain: true }), /Quiet bots have no place in it: those without mail and with hardly any work in the period, with no open worker, no chat at work, and nothing that needs you or is stuck\. Hardly any work is less than 10 minutes, and less than 2% of the time of the bot that worked most\./)
   assert.ok(!view(snap, { explain: true, layout: 'lines' }).includes('Quiet bots have no place'))
 })
 
@@ -231,7 +300,7 @@ test('a click on a name does what one on its dot does: its details open, and the
   const at = { kind: 'node', id: bot } as const
   const picked = view(snap, { quietBots: true, selection: at })
   const details = (html: string) => /<section class="block pick">[^]*?<\/section>/.exec(html)![0]
-  const note = '<p class="worked">Quiet in the last 24 hours, so it has no place in the Circle.</p>'
+  const note = '<p class="worked">Quiet in the last 24 hours: no mail and no work, so it has no place in the Circle.</p>'
   assert.ok(details(picked).includes(`<h2>${bot}</h2>`) && details(picked).includes(note))
   assert.equal(details(picked).replace(note, ''), details(view(snap, { layout: 'lines', selection: at })))
   assert.match(details(picked), new RegExp(`data-action="open-chat"[^>]*data-name="${bot}"`), 'a double click finds its chat')
