@@ -67,7 +67,7 @@ export const NEWS_CSS = `
 .news h3 { margin: 0; font-size: inherit; font-weight: 400; color: inherit; }
 .news button { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 8px 12px; font: inherit; text-align: left; border: 0; border-radius: 8px; background: none; color: var(--orca-foreground); cursor: pointer; }
 .news button:hover { background: var(--bt-raise); }
-.news b { min-width: 46px; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.news b { flex: none; min-width: 46px; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .news time { order: 1; flex: none; margin-left: auto; font-size: 12px; color: var(--orca-muted-foreground); }
 .news .icon { order: 2; align-self: center; margin-left: auto; color: var(--orca-muted-foreground); }
 .news time ~ .icon { margin-left: 0; }

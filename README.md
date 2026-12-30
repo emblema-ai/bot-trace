@@ -666,12 +666,6 @@ picked above it.
 **New in 0.21.1: when a number is only the start value.** In `now.json`, `how` in `oneWorker` can also be `few`: the start
 value, as too few workers ran there to learn more. The text says it in words.
 
-**Changed in 0.24.0: the same numbers on every device.** The number of a server is now by its **real use**, its **load** or
-its **memory**: in the text, "75% busy with one more (real use)", and in `now.json`, `by` in `busyWithOneMore`, where the
-first two were `processors`. Where only the load is known, the text says "at most" before the number and "maybe" before
-"busy" or "full". In `now.json` that is `atMost` in `busyWithOneMore`, and `maybe` for the server, and `noRealUse` says why
-the real use is not known. `processors` is now there for each server that tells it, and no longer for one only.
-
 **New in 0.23.0: how busy each server is.** In the text, each line of the block begins with it: how busy the server would be
 with one more worker, and what that is by. The
 least busy server is first now, where it was the one with the most room. In `now.json`, each server in `roomForNewWorker` has
@@ -682,6 +676,12 @@ some, and what ends the room, as in "limit: memory". Both are still in `now.json
 **New in 0.22.0: how many workers rest.** In the text, the line of a server says "6 open workers, 2 at rest" if some do, and
 "with 0 to 6 workers at work" where it said "with 0 to 6 workers". In `now.json`, each server in `roomForNewWorker` has
 `atRest`, and `workersSeen` has `which`: `at work`, or `open` where only the memory was learned.
+
+**Changed in 0.24.0: the same numbers on every device.** The number of a server is now by its **real use**, its **load** or
+its **memory**: in the text, "75% busy with one more (real use)", and in `now.json`, `by` in `busyWithOneMore`, where the
+first two were `processors`. Where only the load is known, the text says "at most" before the number and "maybe" before
+"busy" or "full". In `now.json` that is `atMost` in `busyWithOneMore`, and `maybe` for the server, and `noRealUse` says why
+the real use is not known. `processors` is now there for each server that tells it, and no longer for one only.
 
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
