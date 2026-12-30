@@ -35,21 +35,6 @@ function traceWith(model: Model, subject: string) {
   return { summary: t, detail: model.details.get(t.id)! }
 }
 
-test('7-day counts per type tally every message once, and leave out older mail', () => {
-  const tally: Record<string, number> = { status: 140, worker_done: 63, handoff: 43, escalation: 30, question: 18, merge_ready: 1 }
-  const messages: Record<string, unknown>[] = []
-  let i = 0
-  for (const [type, n] of Object.entries(tally))
-    for (let k = 0; k < n; k++, i++) messages.push({ id: `m${i}`, type, created_at: new Date(NOW - ((i * 7919) % 160) * HOUR - 60_000).toISOString() })
-  // Mail from eight and nine days ago stays in the inbox but outside both periods.
-  for (let k = 0; k < 40; k++) messages.push({ id: `old${k}`, type: k % 2 ? 'status' : 'handoff', created_at: new Date(NOW - (8 * 24 + k) * HOUR).toISOString() })
-  const model = buildModel([box({ messages, runs: [], workers: [], worktrees: [] })], NOW)
-  assert.deepEqual(model.counts['7d'][BOX], tally)
-  assert.deepEqual(model.counts['7d'].all, model.counts['7d'][BOX])
-  const day = Object.values(model.counts['24h'][BOX]).reduce((a, b) => a + b, 0)
-  assert.ok(day > 0 && day < 295, `24h holds part of the mail, got ${day}`)
-})
-
 test('the release trace waits on you only while its item is in Needs you', () => {
   const model = buildModel([box({ items: serverHost().items })], NOW)
   const { summary, detail } = traceWith(model, 'Item 41: build the v2.4.0')
@@ -116,7 +101,7 @@ test('a worker on its usage limit is stuck until it mails again', () => {
   assert.notEqual(traceWith(later, 'Worker is still on its usage limit').summary.state, 'stuck')
 })
 
-test('a question with an answer hands the ball back to the worker', () => {
+test('a question with an answer hands the work back to the worker', () => {
   const model = buildModel([box()], NOW)
   const summary = model.traces.find((t) => t.id === 'tr_msg_q1')!
   const detail = model.details.get(summary.id)!
@@ -202,8 +187,6 @@ test('a message in two inboxes counts once, from its real run', () => {
     { mac: BOX, local: false, fetchedAt: NOW, messages: [{ ...raw, run_id: 'run_real', to_handle: 'run:run_real' }], runs: [{ id: 'run_real', objective: 'Item 1' }], workers: [], worktrees: [], bots: [], items: [], errors: [] }
   ]
   const model = buildModel(hosts, NOW)
-  assert.equal(model.counts['7d'].all.worker_done, 1)
-  assert.equal(model.counts['7d'][LOCAL_NAME].worker_done, 1)
   assert.equal(model.traces.length, 1)
   assert.deepEqual(model.traces[0].macs, [BOX])
 })

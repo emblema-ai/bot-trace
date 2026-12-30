@@ -30,8 +30,8 @@ test('demo: nine made-up bots on two of three made-up Orcas, five items, one stu
   assert.ok(graph.edges.some((e) => e.from === 'Design Desk' && e.to === 'Infra Keeper'), 'a line between the two Orcas')
 })
 
-test('demo: the graph, a selected bot, the list of what is live, Who has the ball and the release trace all draw', () => {
-  const shows: Record<string, string> = { graph: 'class="bt-graph circle"', selected: 'class="idle-note"', live: '<h2>Live 7</h2>', ball: 'Who has the ball (', trace: 'class="swimlane"', devices: 'Start the next worker on' }
+test('demo: the graph, a selected bot, the list of what is live, Devices, What\'s new and the release trace all draw', () => {
+  const shows: Record<string, string> = { graph: 'class="bt-graph circle"', selected: 'class="idle-note"', live: '<h2>Live 7</h2>', trace: 'class="swimlane"', devices: 'Start the next worker on', news: '>Installed<' }
   for (const [name, ui] of Object.entries(demoViews())) {
     const html = renderApp({
       answer: demoList(),

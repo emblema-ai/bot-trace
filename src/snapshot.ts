@@ -69,7 +69,6 @@ export type Snapshot = {
   workTimes: WorkTimes | null
   /** Handoffs and questions between bots in the last 7 days. */
   links: BotLink[]
-  counts: Model['counts']
   macs: string[]
   bots: string[]
   hosts: Model['hosts']
@@ -153,7 +152,6 @@ export function toSnapshot(model: Model, now: number, work: WorkLists = new Map(
     workingBots: model.workingBots,
     workTimes,
     links: model.links.filter((l) => l.at >= since),
-    counts: model.counts,
     macs: model.macs,
     bots: model.bots,
     hosts: model.hosts
@@ -315,8 +313,6 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
       // 0.10.0 and older did not store it: nothing counts as open until the worker's first answer.
       open: l.open === true
     }))
-  const counts = isObj(raw.counts) ? raw.counts : {}
-  const window = (w: Window) => (isObj(counts[w]) ? (counts[w] as Snapshot['counts'][Window]) : {})
   return {
     generatedAt: raw.generatedAt,
     newestFrom: numOrNull(raw.newestFrom),
@@ -342,7 +338,6 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     workingBots: texts(raw.workingBots),
     workTimes: workTimesOf(raw.workTimes),
     links,
-    counts: { '24h': window('24h'), '7d': window('7d') },
     macs: texts(raw.macs),
     bots: texts(raw.bots),
     hosts: rows(raw.hosts)
@@ -421,8 +416,6 @@ export function itemsByBot(items: readonly NeedsYouItem[]): { bot: string; mac: 
   }
   return [...by.values()].sort((a, b) => b.count - a.count || a.bot.localeCompare(b.bot))
 }
-
-export const ACTIVE: readonly TraceState[] = ['stuck', 'waiting', 'moving']
 
 export const STATE_LABEL: Record<TraceState, string> = {
   stuck: 'Stuck',

@@ -216,7 +216,6 @@ export type TraceSummary = {
   bots: string[]
   refs: string[]
   count: number
-  counts: Record<string, number>
   stuck: StuckKind[]
   /** Keys of the Needs you items this trace carries (`<mac>:<number>`). */
   items: string[]
@@ -328,8 +327,6 @@ export type Model = {
   chatStates: ChatState[]
   /** Handoffs and questions from one bot to another, newest last (7 days). */
   links: BotLink[]
-  /** Messages per type, by window and then by Orca (`all` counts each message once). */
-  counts: Record<Window, Record<string, Record<string, number>>>
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
@@ -1161,8 +1158,8 @@ export function isReply(m: Pick<BotMail, 'id' | 'thread' | 'at' | 'from' | 'noti
   return m.thread === ask.id && m.id !== ask.id && m.at >= ask.at && m.from !== ask.from && !m.notice
 }
 
-/** Every Orca's mail and who is who in it: `all` as each inbox has it, `msgs` one copy of each. */
-function readMail(hosts: HostData[]): { dir: Directory; all: Msg[]; msgs: Msg[] } {
+/** Every Orca's mail, one copy of each message, and who is who in it. */
+function readMail(hosts: HostData[]): { dir: Directory; msgs: Msg[] } {
   const dir = new Directory(hosts)
   const all: Msg[] = []
   for (const host of hosts)
@@ -1175,26 +1172,12 @@ function readMail(hosts: HostData[]): { dir: Directory; all: Msg[]; msgs: Msg[] 
   for (const m of all) if (!m.dispatch) m.dispatch = dir.dispatchOfHandle(m.from, m.mac) ?? dir.dispatchOfHandle(m.to, m.mac)
   dir.inferCoordinators(all)
   dir.assignWorkerBots(all)
-  return { dir, all, msgs: dedupe(all, dir) }
+  return { dir, msgs: dedupe(all, dir) }
 }
 
 /** `work`: the bots' lists of work as last read, for which bot each worker is of. */
 export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveWorkspace[] = [], work: WorkLists = new Map()): Model {
-  const counts: Model['counts'] = { '24h': { all: {} }, '7d': { all: {} } }
-  const bump = (bucket: Record<string, number>, type: string) => {
-    bucket[type] = (bucket[type] ?? 0) + 1
-  }
-  const count = (mac: string, m: Msg) => {
-    for (const w of Object.keys(WINDOWS) as Window[])
-      if (m.at >= now - WINDOWS[w]) bump((counts[w][mac] ??= {}), m.type)
-  }
-  for (const host of hosts) {
-    counts['24h'][host.mac] = {}
-    counts['7d'][host.mac] = {}
-  }
-  const { dir, all, msgs } = readMail(hosts)
-  for (const m of all) count(m.mac, m)
-  for (const m of msgs) count('all', m)
+  const { dir, msgs } = readMail(hosts)
   const threads = new Map<string, Msg[]>()
   for (const m of msgs) if (m.thread) threads.set(m.thread, [...(threads.get(m.thread) ?? []), m])
   // A reply to a bot on another Orca may be on that Orca only: without its mail nobody can tell. A
@@ -1231,9 +1214,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     const analysis = analyze(trace, dir, now, carried.length > 0)
     const lanes = new Map<string, Lane>()
     const events: TraceEvent[] = []
-    const typeCounts: Record<string, number> = {}
     for (const m of trace) {
-      bump(typeCounts, m.type)
       const from = dir.lane(m.from, m.mac)
       const to = dir.lane(m.to, m.mac)
       for (const lane of [from, to]) {
@@ -1272,7 +1253,6 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       bots,
       refs: refs.slice(0, 6),
       count: trace.length,
-      counts: typeCounts,
       stuck: analysis.open.map((o) => o.kind),
       items: carried
     }
@@ -1353,7 +1333,6 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     ...chats,
     chatStates: chatStatesOf(hosts, open, endedBot),
     links,
-    counts,
     macs: hosts.map((h) => h.mac),
     bots: [...new Set([...botNames, ...botMac.keys()])].sort(),
     hosts: hosts.map((h) => ({

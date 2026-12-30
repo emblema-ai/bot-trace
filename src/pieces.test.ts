@@ -50,7 +50,8 @@ test('with full inboxes on five Orcas the panel gets everything, each piece one 
   assert.throws(() => fits(snapshot), /objects/)
   // The panel's own check of the shape takes nothing away.
   assert.deepEqual(normalizeSnapshot(snapshot), snapshot)
-  assert.match(renderApp({ answer: { snapshot, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, tab: 'ball', window: '7d' }, now: MUCH_NOW, width: 400 }), /more; pick a bot/)
+  const bot = { kind: 'node', id: snapshot.traces[0].bots[0] } as const
+  assert.match(renderApp({ answer: { snapshot, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, selection: bot, window: '7d' }, now: MUCH_NOW, width: 400 }), /and \d+ more in this period\./)
 })
 
 test('every other answer and event stays small too, and so does what is stored', async () => {

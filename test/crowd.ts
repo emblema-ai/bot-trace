@@ -111,7 +111,6 @@ export function crowd({ bots, items = 0, pairs = bots, full = false, worked }: C
     workingBots: [],
     workTimes: worked ? workTimes(names.map((name, i) => [name, home(name), Math.round(worked(i) / 5), Math.round(worked(i)) - Math.round(worked(i) / 5)] as const).filter(([, , own, workers]) => own + workers > 0)) : null,
     links,
-    counts: { '24h': { all: {} }, '7d': { all: {} } },
     macs: ['Laptop', 'Build Box'],
     bots: [...names].sort(),
     hosts: ['Laptop', 'Build Box'].map((mac) => readOrca(mac, { local: mac === 'Laptop' }))

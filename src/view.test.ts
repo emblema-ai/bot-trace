@@ -1,5 +1,5 @@
-// The panel's HTML for the fixtures: the graph first, Who has the ball second, a trace as a
-// swimlane, and the Stuck and Waiting on you lists. The panel script only puts this on the page.
+// The panel's HTML for the fixtures: the graph first, a trace as a swimlane, and the Stuck and
+// Waiting on you lists. The panel script only puts this on the page.
 import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
 import { CROWD_NOW, crowd, liveRow, workTimes } from '../test/crowd'
@@ -51,8 +51,7 @@ const key = (html: string) => /<details class="legend" data-legend(?: open)?><su
 
 test('the panel opens on the graph, with filters, counts, the legend and what waits', () => {
   const html = view()
-  assert.match(html, /<button role="tab" class="tab" data-tab="graph" aria-selected="true">Graph<\/button>/)
-  assert.match(html, /data-tab="ball" aria-selected="false">Who has the ball</)
+  assert.match(html, /<button role="tab" class="tab" id="tab-graph" data-tab="graph" aria-selected="true"[^>]*>Graph<\/button>/)
   assert.ok(html.indexOf('class="bt-graph circle"') > 0 && html.indexOf('class="bt-graph circle"') < html.indexOf('data-section="waiting"'), 'the graph comes before the lists')
   for (const filter of ['mac', 'bot', 'window']) assert.ok(html.includes(`data-filter="${filter}"`))
   assert.match(html, /<select data-filter="mac" aria-label="Server" title="Server"><option value="all" selected>Every server<\/option><option value="Laptop">Laptop<\/option><option value="Build Box">Build Box<\/option>/)
@@ -143,10 +142,6 @@ test('the legend is two short rows above the graph until it is opened', () => {
   const spare = renderLegend(false, { devices: devicesOf(snap, buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, FIXTURE_NOW)), width: 400, period: 'the last 24 hours' })
   assert.equal(count(spare, '<i class="key-dot mac-0"></i><span class="dev-name">Spare Box</span><b><u>×</u>0</b>'), 2)
   assert.match(spare, /<i class="key-dot mac-1"><\/i><span class="dev-name">Laptop/)
-  // Where there is no graph, it explains the states only.
-  const ball = view({ tab: 'ball' })
-  assert.match(ball, /<summary><span>What the states mean<\/span>/)
-  assert.ok(!ball.includes('On the graph'))
 })
 
 test('the counts over the graph follow the filters; a zero stays, dimmed', () => {
@@ -162,11 +157,6 @@ test('the counts over the graph follow the filters; a zero stays, dimmed', () =>
   assert.match(desk, /<span class="chip m-idle" title="Idle until you answer: Support Desk">/)
   assert.match(key(desk), /<span class="dev zero"[^>]*><i class="key-dot mac-0"><\/i><span class="dev-name">Laptop<\/span><b><u>×<\/u>0<\/b><\/span>/)
   assert.ok(!key(desk).includes('class="bar"'))
-  // Who has the ball has no marks to explain: it counts the items and workers of its lists.
-  const ball = view({ tab: 'ball' })
-  assert.match(ball, /<button class="chip s-waiting" data-jump="waiting" title="10 items from 6 bots in Needs you\. Go to the list">10 waiting on you<\/button>/)
-  assert.match(ball, /<button class="chip s-stuck" data-jump="stuck"[^>]*>2 stuck<\/button>/)
-  assert.ok(!ball.includes('class="chips marks"'))
 })
 
 test('the live number is the live workers and the chats at work the graph draws, under every filter', () => {
@@ -207,16 +197,15 @@ test('the server filter shows only with more than one Orca, and a server no long
   assert.match(gone, /<option value="all" selected>Every server<\/option>/)
 })
 
-test('Who has the ball lists stuck workers, items and the traces by state', () => {
-  const html = view({ tab: 'ball' })
-  assert.ok(!html.includes('class="bt-graph'))
+test('the stuck workers and the items are under the graph, and a picked bot has its traces with their state', () => {
+  const html = view()
   assert.match(html, /<h2>Stuck <span class="n">2<\/span><\/h2>/)
   assert.match(html, /Hit its usage limit and stopped working: Weekly limit reached\. Resets Dec 13 at 5am\./)
-  assert.match(html, /Who has the ball \(\d+\)/)
   const id = fixtureTraceId('Item 41')
-  assert.match(html, new RegExp(`data-trace="${id}"[^>]*><div><span class="state s-waiting">Waiting on you</span>`))
-  assert.match(html, /item 41/)
-  assert.match(html, /Done or quiet \(\d+\)/)
+  assert.match(html, new RegExp(`data-trace="${id}" title="Show the messages behind this">Trace<`))
+  const bot = view({ selection: { kind: 'node', id: 'Release Desk' } })
+  assert.match(bot, new RegExp(`data-trace="${id}"[^>]*><div><span class="state s-waiting">Waiting on you</span>[^]*?item 41`))
+  assert.match(bot, /<span class="state s-(done|quiet)">/)
 })
 
 test('a stuck entry shows the worker, its bot and server, the reason in full, since when and the task', () => {
@@ -356,7 +345,6 @@ test('text read from Orca is escaped everywhere', () => {
   const pages = [
     view({}, { answer }),
     view({ explain: true }, { answer, folds: new Set([...snap.items, ...snap.stuck].map(foldKey)) }),
-    view({ tab: 'ball' }, { answer }),
     view({ selection: { kind: 'node', id: evil } }, { answer }),
     view({ selection: { kind: 'edge', id: edgeId('Design Desk', 'Infra Keeper') } }, { answer }),
     view({ trace: id }, { answer, detail: { ...detail, label: evil, holderLabel: evil, events: detail.events.map((e) => ({ ...e, subject: evil })) } })
@@ -371,8 +359,8 @@ test('text read from Orca is escaped everywhere', () => {
 test('the remembered UI state falls back to defaults for anything unknown', () => {
   assert.deepEqual(normalizeUi(null), DEFAULT_UI)
   assert.deepEqual(normalizeUi({ tab: 'nope', window: 'year', selection: { kind: 'x', id: 1 }, explain: 'yes', known: DEFAULT_UI.known }), DEFAULT_UI)
-  assert.deepEqual(normalizeUi({ tab: 'ball', mac: BOX, bot: 'Release Desk', window: '7d', selection: { kind: 'edge', id: 'a→b' }, trace: 'tr_1', showStatus: true, explain: true }), {
-    tab: 'ball',
+  assert.deepEqual(normalizeUi({ tab: 'metrics', mac: BOX, bot: 'Release Desk', window: '7d', selection: { kind: 'edge', id: 'a→b' }, trace: 'tr_1', showStatus: true, explain: true }), {
+    tab: 'metrics',
     mac: BOX,
     bot: 'Release Desk',
     window: '7d',
@@ -528,8 +516,7 @@ test('Layout is the last choice of the filter row, on the Graph tab only, and Ci
   assert.deepEqual(names.map((n) => n.label), ORDER)
   assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
   assert.deepEqual([...view().matchAll(/data-filter="(\w+)"/g)].map((m) => m[1]).slice(-1), ['layout'])
-  assert.equal(menu(view({ tab: 'ball' })), undefined)
-  assert.equal(menu(view({ tab: 'metrics' })), undefined)
+  for (const tab of ['metrics', 'devices', 'news'] as const) assert.equal(menu(view({ tab })), undefined, tab)
 })
 
 test('who has not picked a layout sees Circle: with nothing stored, and with what 0.11.0 stored', () => {
@@ -548,7 +535,7 @@ test('who still has the removed layout "graph" stored sees Circle, picked in the
   assert.deepEqual([...menu(view(ui))!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
   assert.ok(!menu(view(ui))!.includes('"graph"'))
   // The tab keeps its name.
-  assert.match(view(ui), /data-tab="graph" aria-selected="true">Graph<\/button>/)
+  assert.match(view(ui), /data-tab="graph" aria-selected="true"[^>]*>Graph<\/button>/)
 })
 
 test('who had picked "Working time", which is a part of the Circle now, sees the Circle, picked in the menu, and keeps all the rest', () => {
@@ -639,9 +626,9 @@ test('a trace that names items gets an Open item button for each', () => {
   assert.match(html, /<li class="trace-row link" data-trace="tr_demo"[^>]*>.*data-action="open-item" data-key="Laptop:17"[^>]*>Open item #17<svg/s)
   assert.match(html, /data-action="open-item" data-key="Build Box:41"[^>]*>Open item #41<svg/)
   assert.equal(count(html, 'data-action="open-item"'), 2)
-  // Drawn through the whole panel: the Who has the ball tab lists the item with its button.
+  // Drawn through the whole panel: the list under the graph has the item with its button.
   const answer: ListAnswer = { snapshot: snap, refreshing: false, error: null }
-  const ball = view({ tab: 'ball' }, { answer, opens: { [`${LOCAL_NAME}:17`]: { state: 'failed', error: 'timed out' } } })
-  assert.ok(ball.includes('data-key="Laptop:17"'))
-  assert.ok(ball.includes('Could not open the item: timed out'))
+  const page = view({}, { answer, opens: { [`${LOCAL_NAME}:17`]: { state: 'failed', error: 'timed out' } } })
+  assert.ok(page.includes('data-key="Laptop:17"'))
+  assert.ok(page.includes('Could not open the item: timed out'))
 })

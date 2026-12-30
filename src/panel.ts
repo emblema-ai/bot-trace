@@ -4,7 +4,7 @@
 // pieces, `answer.piece`) and, when the user presses
 // the button for it, to open an item or a bot in Orca (`item.open`, `bot.open`) or to send the numbers to a new chat or
 // to a bot (`analyze.send`), or to switch on or off that the worker asks GitHub (`github.turn`); it keeps its tab, filters and selection in the plugin's storage.
-// Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts
+// Everything it shows is built by the pure functions in view.ts, metrics-view.ts, analyze-view.ts, news-view.ts
 // and graph.ts; this file puts the HTML on the page and turns clicks into state.
 import './protocol'
 import { analysisData, analysisText, type AnalysisData } from './analyze'
@@ -14,7 +14,7 @@ import { mergedFor, type GitHubStatus } from './merged'
 import type { TraceDetail } from './model'
 import { normalizeMetrics } from './metrics'
 import { VERSION, isNewer } from './news'
-import type { OpenNews } from './news-view'
+import { openAtFirst } from './news-view'
 import { canSend, unpack, type Packed } from './pieces'
 import type { ListAnswer, MetricsStatus, PackedList } from './protocol'
 import type { HomeChat, SendRequest, SendTargets } from './send'
@@ -24,7 +24,7 @@ import { edgeId, standsOut } from './graph'
 import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
 import { isLayout } from './layouts'
 import { keepRing } from './ring'
-import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, isTab, normalizeUi, renderApp, selectionAfterFilter, showingBot, type OpenState, type UiState } from './view'
+import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, isTab, normalizeUi, renderApp, selectionAfterFilter, showingBot, tabAfter, type OpenState, type UiState } from './view'
 
 const UI_KEY = 'ui'
 const TIMEOUT = { timeoutMs: 120_000 }
@@ -57,8 +57,8 @@ let drawing = false
 const folds = new Set<string>()
 /** The device in the large card of the Devices tab, forgotten too. Null: the one that should take the next worker. */
 let device: string | null = null
-/** Where What's new is open; shut again when the panel closes. */
-let news: OpenNews = null
+/** While the user is in What's new: up to which version they knew it before, so that the marks stay until they leave. */
+let newsSince: string | null = null
 
 const style = document.createElement('style')
 style.textContent = PANEL_CSS
@@ -107,9 +107,30 @@ function typing(): boolean {
 /** How far the boxes that scroll by themselves are scrolled, by their name. */
 const scrolled = () => new Map(Array.from(root.querySelectorAll<HTMLElement>('[data-scroll]'), (el) => [el.dataset.scroll, [el.scrollTop, el.style.height] as const]))
 
+/** The panel has a size: Orca shows it, also while its window is behind another one. */
+const isOpen = () => root.getBoundingClientRect().width > 0
+
+/** What is new is known in this version, and stays so if an older one is installed again. */
+const knowNews = (): Partial<UiState> => ({ known: isNewer(ui.known, VERSION) ? ui.known : VERSION })
+
+/**
+ * Who comes to What's new, in whatever way, has read it; and the visit ends when they go to another tab or close the
+ * panel. A panel that starts on that tab while nobody can see it waits with this, or an update would pass unnoticed.
+ */
+function visitNews(): void {
+  if (ui.tab !== 'news' || ui.trace || !isOpen()) newsSince = null
+  else if (newsSince === null && showing()) {
+    newsSince = ui.known
+    for (const key of openAtFirst(newsSince)) folds.add(key)
+    ui = { ...ui, ...knowNews() }
+    save()
+  }
+}
+
 function render(): void {
   late = typing()
   if (late) return
+  visitNews()
   width = pageWidth()
   if (answer?.snapshot) {
     const ring = keepRing(answer.snapshot, ui.ring, Date.now())
@@ -127,7 +148,7 @@ function render(): void {
     const f = filtersOf(ui)
     const only = data ? pickedOnly(data, f) : null
     analysis = analyze.step === 'preview' && data && only ? analysisData(reportFor(data, f, TIME_ZONE), only, mergedFor(metrics.github, f.window, only.server !== null || only.bot !== null)) : null
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, news, metrics, analyze, analysis, timeZone: TIME_ZONE })
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, newsSince, metrics, analyze, analysis, timeZone: TIME_ZONE })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -515,14 +536,11 @@ async function copyCommand(text: string): Promise<void> {
   if (status) status.textContent = says
 }
 
-/** Opens What's new where it was asked for, or shuts it. Either way the line after an update has done its work, and
- * does not come back for this version, nor for an older one that is installed again. */
-function showNews(next: OpenNews): void {
-  const atFoot = (next ?? news)?.at === 'foot'
-  news = next
-  update({ known: isNewer(ui.known, VERSION) ? ui.known : VERSION })
-  // The button that had the focus is gone, but for the one at the foot.
-  if (!atFoot) root.querySelector<HTMLElement>(next ? '.news-box .news' : '.tab[aria-selected="true"]')?.focus({ preventScroll: true })
+/** The line after an update leads to What's new, or is closed. Either way it has done its work and is gone, with the
+ * button that had the focus: the tab that shows gets it. */
+function leaveNewsLine(next: Partial<UiState>): void {
+  update(next)
+  root.querySelector<HTMLElement>('.tab[aria-selected="true"]')?.focus({ preventScroll: true })
 }
 
 /** Goes to the Stuck or Waiting on you list, which a selected bot or line hides. */
@@ -546,8 +564,8 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'device-details') update({ deviceDetails: !ui.deviceDetails })
   else if (data.action === 'quiet-bots') update({ quietBots: !ui.quietBots })
   else if (data.action === 'copy') void copyCommand(data.text ?? '')
-  else if (data.action === 'news') showNews(data.at === 'top' ? { at: 'top', since: ui.known } : news?.at === 'foot' ? null : { at: 'foot' })
-  else if (data.action === 'news-close') showNews(null)
+  else if (data.action === 'news') leaveNewsLine({ tab: 'news' })
+  else if (data.action === 'news-close') leaveNewsLine(knowNews())
   else if (data.action === 'github') void turnGitHub(data.on === 'yes')
   else if (data.action === 'analyze') void toggleAnalyzeMenu()
   else if (data.action === 'analyze-chat') void showAnalyzePreview({ kind: 'chat' })
@@ -600,6 +618,13 @@ root.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && menuOpen()) {
     setAnalyze({ step: 'shut' })
     root.querySelector<HTMLElement>('.analyze-open')?.focus()
+    return
+  }
+  const { tab } = (event.target as HTMLElement).dataset
+  const to = isTab(tab) ? tabAfter(tab, event.key) : null
+  if (to) {
+    event.preventDefault()
+    root.querySelector<HTMLElement>(`[data-tab="${to}"]`)?.focus()
     return
   }
   if (event.key !== 'Enter' && event.key !== ' ') return
@@ -697,11 +722,13 @@ orca.plugin.on('trace.updated', (event) => {
 // but hides has no size; a hidden window is not visible.
 let shown: boolean | null = null
 function showing(): boolean {
-  return document.visibilityState === 'visible' && root.getBoundingClientRect().width > 0
+  return document.visibilityState === 'visible' && isOpen()
 }
 function reportSeen(always = false): void {
   const now = showing()
   if (!always && now === shown) return
+  // Seeing What's new counts, and so does closing it.
+  if (now !== shown && ui.tab === 'news') render()
   shown = now
   void orca.plugin.request('panel.seen', { visible: now }, { timeoutMs: 10_000 }).catch(() => undefined)
 }

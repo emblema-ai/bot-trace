@@ -60,11 +60,10 @@ const young = (mac: string, readings: number, every = MINUTE) => {
   return readOrca(mac, { usage: { ...u, readings: u.readings.map((r, i) => ({ ...r, at: NOW - (readings - 1 - i) * every })) } })
 }
 
-test('the tab is the fourth, its name stands in one place, and the panel opens it again', () => {
-  assert.deepEqual(Object.values(TABS), ['Graph', 'Who has the ball', 'Metrics', 'Devices'])
+test('the tab has its name in one place, and the panel opens it again', () => {
   const html = show(five())
   assert.equal([...html.matchAll(/role="tab"/g)].length, 4)
-  assert.ok(html.includes(`data-tab="devices" aria-selected="true">${TABS.devices}</button>`))
+  assert.match(html, new RegExp(`data-tab="devices" aria-selected="true"[^>]*>${TABS.devices}</button>`))
   assert.equal(normalizeUi({ tab: 'devices' }).tab, 'devices')
   assert.equal(normalizeUi({ tab: 'toString' }).tab, 'graph')
 })

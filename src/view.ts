@@ -12,14 +12,13 @@ import type { MetricsData } from './metrics'
 import { METRICS_CSS, NO_METRICS, PERIOD, metricsFilters, metricsWarnings, pickedOnly, renderMetricsTab, type MetricsState } from './metrics-view'
 import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span, type OpenState, type OpenableBot } from './parts'
 import { VERSION, knownVersion } from './news'
-import { NEWS_CSS, newsFoot, newsTop, type OpenNews } from './news-view'
+import { NEWS_CSS, newsLine, renderNewsTab } from './news-view'
 import type { ListAnswer } from './protocol'
 import { QUIET_CSS, renderQuiet, withoutQuiet } from './quiet-view'
 import { countedSince, hours, notRead, partsOf, stuckDot, timeByBot, timeDot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
-  ACTIVE,
   ALL,
   LEGEND,
   STATE_LABEL,
@@ -35,10 +34,28 @@ import {
   type TraceRow
 } from './snapshot'
 
-export type Tab = 'graph' | 'ball' | 'metrics' | 'devices'
+export type Tab = 'graph' | 'metrics' | 'devices' | 'news'
 /** The tabs in their order, with their names: only here. */
-export const TABS: Record<Tab, string> = { graph: 'Graph', ball: 'Who has the ball', metrics: 'Metrics', devices: 'Devices' }
+export const TABS: Record<Tab, string> = { graph: 'Graph', metrics: 'Metrics', devices: 'Devices', news: "What's new" }
 export const isTab = (v: unknown): v is Tab => typeof v === 'string' && Object.hasOwn(TABS, v)
+
+/** The tab a key of the tab row goes to from this one: the arrows go round the ends. Null: not one of its keys. */
+export function tabAfter(tab: Tab, key: string): Tab | null {
+  const all = Object.keys(TABS) as Tab[]
+  const at = all.indexOf(tab)
+  switch (key) {
+    case 'ArrowRight':
+      return all[(at + 1) % all.length]
+    case 'ArrowLeft':
+      return all.at(at - 1)!
+    case 'Home':
+      return all[0]
+    case 'End':
+      return all.at(-1)!
+    default:
+      return null
+  }
+}
 
 /** What the panel remembers between openings (plugin storage). */
 export type UiState = {
@@ -154,8 +171,8 @@ export type ViewInput = {
   /** Analyze it: how far the user is with it, and the numbers that would go along. */
   analyze?: AnalyzeState
   analysis?: AnalysisData | null
-  /** Where What's new is open. */
-  news?: OpenNews
+  /** While What's new shows: up to which version the user knew it before they came. */
+  newsSince?: string | null
   /** For the hours of the Timeline and of the night; this computer's own time zone when left out. */
   timeZone?: string
 }
@@ -339,18 +356,17 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
 }
 
 /**
- * The legend, closed until asked for. Over the graph its head has the Orcas' colours, with how many bots
- * and workers each has, as the chips above it have the marks; elsewhere it only names what it explains.
+ * The legend over the graph, closed until asked for. Its head has the Orcas' colours, with how many bots and
+ * workers each has, as the chips above it have the marks.
  */
-export function renderLegend(open: boolean, on: { devices: readonly Device[]; width: number; period: string; layout?: LayoutName; more?: string } | null = null): string {
-  const line = on ? deviceRows(on.devices, on.width) : '<span>What the states mean</span>'
-  const [lines, aLine] = on?.layout === 'hubs' ? ['circles and squares', 'a circle or square'] : ['lines', 'a line']
+export function renderLegend(open: boolean, on: { devices: readonly Device[]; width: number; period: string; layout?: LayoutName; more?: string }): string {
+  const [lines, aLine] = on.layout === 'hubs' ? ['circles and squares', 'a circle or square'] : ['lines', 'a line']
   const states = LEGEND.map((l) => `<dt><span class="state s-${l.state}">${esc(STATE_LABEL[l.state])}</span></dt><dd>${esc(l.text)}</dd>`).join('')
   return (
-    `<details class="legend" data-legend${open ? ' open' : ''}><summary>${line}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
-    (on ? `<h3>On the graph</h3>${graphKey(on.devices, on.period, on.layout ?? DEFAULT_LAYOUT, on.more ?? '')}` : '') +
+    `<details class="legend" data-legend${open ? ' open' : ''}><summary>${deviceRows(on.devices, on.width)}<span class="more">Explain ${icon('down')}</span></summary><div class="legend-body">` +
+    `<h3>On the graph</h3>${graphKey(on.devices, on.period, on.layout ?? DEFAULT_LAYOUT, on.more ?? '')}` +
     `<h3>What the states mean</h3><dl class="states">${states}</dl>` +
-    (on ? `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work. Click live for a list of them: a worker can have several items, and Orca does not say which of them it works on this minute. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` : '') +
+    `<p class="muted">The numbers after × count the bots on the graph, but needs you counts items, live counts workers and bots' own chats at work, and moving counts pieces of work. Click live for a list of them: a worker can have several items, and Orca does not say which of them it works on this minute. Point at a bot to see only its ${lines}. Click a bot for its items, workers and traces, or ${aLine} for the messages between two bots. Double click a bot to open its chat.</p>` +
     '</div></details>'
   )
 }
@@ -362,11 +378,15 @@ function titleRow(read: string, busy: boolean, title: string): string {
   )
 }
 
+/** One stop for the Tab key, and the arrow keys go from tab to tab (`tabAfter`). They only move the focus, as opening
+ * a tab can read a lot: Enter or Space opens it. While a trace has the panel, none of them shows. */
 function tabBar(ui: UiState): string {
   return (
-    '<nav class="tabs" role="tablist">' +
-    (Object.keys(TABS) as Tab[]).map((t) => `<button role="tab" class="tab" data-tab="${t}" aria-selected="${ui.tab === t && !ui.trace}">${TABS[t]}</button>`).join('') +
-    '</nav>'
+    '<div class="tabs" role="tablist" aria-label="Bot Trace">' +
+    (Object.keys(TABS) as Tab[])
+      .map((t) => `<button role="tab" class="tab" id="tab-${t}" data-tab="${t}" aria-selected="${ui.tab === t && !ui.trace}"${ui.trace ? '' : ' aria-controls="tab-page"'} tabindex="${ui.tab === t ? 0 : -1}">${esc(TABS[t])}</button>`)
+      .join('') +
+    '</div>'
   )
 }
 
@@ -395,7 +415,7 @@ function metricsHeader(v: ViewInput, m: MetricsState): string {
     (known ? filterBar(known, { ...filtersOf(v.ui), mac: known.mac, bot: known.bot }) : '') +
     (m.error ? `<div class="callout danger">${esc(`The last read failed: ${m.error}`)}</div>` : '') +
     (m.data ? metricsWarnings(m.data) : '') +
-    newsTop(v.ui.known, v.news ?? null) +
+    newsLine(v.ui.known) +
     '</header>'
   )
 }
@@ -413,28 +433,19 @@ function renderHeader(v: ViewInput, snap: Snapshot | null, graph: Graph | null):
   const f = filtersOf(ui)
   const read = snap ? `read ${span(now - snap.generatedAt)} ago` : ''
   const out = [titleRow(v.busy ? 'reading…' : read, v.busy, 'Read every Orca now, items included'), tabBar(ui)]
-  // The devices are always all of them, as they are now: no filter, and each says itself what is wrong with it.
-  if (snap && !ui.trace && ui.tab !== 'devices') {
-    out.push(filterBar(snap, f, graph && ui.layout))
+  // Only the graph has the filters here: the devices are always all of them, as they are now, and each says itself
+  // what is wrong with it; and what is new goes by nothing that was read.
+  if (snap && graph) {
+    out.push(filterBar(snap, f, ui.layout))
     for (const h of snap.hosts.filter((h) => !h.ok))
       out.push(`<div class="callout warn"><b>${esc(h.mac)}</b> was not fully read: ${esc(h.errors.slice(0, 2).join(' · '))}</div>`)
     if (snap.newestFrom !== null && inWindow(snap.newestFrom, f.window, now))
       out.push(`<div class="callout warn">This is not all: there is too much mail to show. You see what happened since ${hhmm(snap.newestFrom, now)} UTC, and everything that waits for you or is stuck.</div>`)
-    const items = filterItems(snap.items, f)
-    const moving = filterMoving(snap.traces, f, now).length
-    out.push(
-      graph
-        ? markChips(graph, moving, ui.selection?.kind === 'live', ui.layout)
-        : '<div class="chips">' +
-            `<button class="chip s-waiting" data-jump="waiting"${attr('title', itemsFrom(items))}>${items.length} waiting on you</button>` +
-            `<button class="chip s-stuck" data-jump="stuck" title="Go to the stuck workers">${filterStuck(snap.stuck, snap.traces, f, now).length} stuck</button>` +
-            `<span class="chip s-moving">${moving} moving</span>` +
-            '</div>'
-    )
+    out.push(markChips(graph, filterMoving(snap.traces, f, now).length, ui.selection?.kind === 'live', ui.layout))
   }
   if (v.requestError) out.push(`<div class="callout danger">${esc(v.requestError)}</div>`)
   if (v.answer?.error) out.push(`<div class="callout danger">${esc(v.answer.error)}</div>`)
-  if (!ui.trace) out.push(newsTop(ui.known, v.news ?? null))
+  if (!ui.trace && ui.tab !== 'news') out.push(newsLine(ui.known))
   return `<header class="top">${out.join('')}</header>`
 }
 
@@ -613,12 +624,12 @@ export function renderTraceRows(rows: readonly TraceRow[], now: number, opens: O
           '</li>'
       )
       .join('') +
-    (rows.length > MAX_ROWS ? `<li class="muted">and ${rows.length - MAX_ROWS} more; pick a bot to narrow it.</li>` : '') +
+    (rows.length > MAX_ROWS ? `<li class="muted">and ${rows.length - MAX_ROWS} more in this period.</li>` : '') +
     '</ul>'
   )
 }
 
-function section(title: string, body: string, cls = ''): string {
+function section(title: string, body: string, cls: string): string {
   return `<section class="block ${cls}"><h2>${esc(title)}</h2>${body}</section>`
 }
 
@@ -766,29 +777,6 @@ export function validSelection(graph: Graph, sel: NonNullable<Selection>): boole
 }
 
 // ---------------------------------------------------------------------------------------------
-// Who has the ball
-
-export function renderBallTab(snap: Snapshot, ui: UiState, now: number): string {
-  const f = filtersOf(ui)
-  const rows = filterTraces(snap.traces, f, now)
-  const active = rows.filter((t) => ACTIVE.includes(t.state))
-  const finished = rows.filter((t) => !ACTIVE.includes(t.state))
-  const counts = snap.counts[f.window][f.mac === ALL ? ALL : f.mac] ?? {}
-  const countRows = Object.entries(counts)
-    .sort((a, b) => b[1] - a[1])
-    .map(([type, n]) => `<div class="kv"><span>${esc(TYPE_LABEL[type] ?? type)}</span><b>${n}</b></div>`)
-    .join('')
-  return (
-    renderLegend(ui.explain) +
-    stuckSection(snap, f, now) +
-    waitingSection(snap, f, now) +
-    section(`Who has the ball (${active.length})`, renderTraceRows(active, now)) +
-    `<details class="block"><summary>Done or quiet (${finished.length})</summary>${renderTraceRows(finished, now)}</details>` +
-    `<details class="block"><summary>${esc(`Mail in ${PERIOD_LABEL[ui.window]}${f.mac === ALL ? '' : ` on ${f.mac}`}`)}</summary>${countRows || '<p class="muted">No mail.</p>'}</details>`
-  )
-}
-
-// ---------------------------------------------------------------------------------------------
 // One trace as a swimlane
 
 /** The lanes to draw: the holder and the busiest lanes, in order of first appearance. */
@@ -866,7 +854,7 @@ export function renderTrace(d: TraceDetail | null | undefined, snap: Snapshot | 
   const stuck = (snap?.stuck ?? []).filter((s) => s.traceId === d.id).map((s) => ({ ...s, traceId: null }))
   const items = (snap?.items ?? []).filter((i) => d.items.includes(i.key)).map((i) => ({ ...i, traceIds: i.traceIds.filter((id) => id !== d.id) }))
   const kv = [
-    ['Has the ball', d.holderLabel],
+    ['Now with', d.holderLabel],
     ['Since', `${hhmm(d.heldSince, now)} UTC`],
     ['Bots', d.bots.join(', ') || '—'],
     ['Runs', d.runs.map((r) => r.objective).join(' · ') || '—'],
@@ -895,23 +883,24 @@ export function renderApp(input: ViewInput): string {
   const gone = snap !== null && input.ui.mac !== ALL && !snap.macs.includes(input.ui.mac)
   const v: ViewInput = gone ? { ...input, ui: { ...input.ui, mac: ALL } } : input
   current = openContext(snap, v.opens, v.folds)
-  const foot = v.ui.trace ? '' : newsFoot(v.news ?? null)
+  const page = (head: string, body: string) =>
+    `<div class="bt">${head}<main>${v.ui.trace ? body : `<div id="tab-page" role="tabpanel" aria-labelledby="tab-${v.ui.tab}">${body}</div>`}</main></div>`
   try {
     if (input.ui.tab === 'metrics' && !input.ui.trace) {
       const state = input.metrics ?? NO_METRICS
       const filters = filtersOf(input.ui)
       const { analyze: a = NO_ANALYSIS, analysis, folds = new Set<string>(), timeZone = HERE } = input
       const analyze = { button: analyzeButton(a), preview: state.data && analysis ? analyzePreview(a, analysis, analyzedPart(state.data, filters), folds.has(DATA_FOLD)) : '' }
-      return `<div class="bt">${metricsHeader(input, state)}<main>${renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, now: input.now, analyze })}</main>${foot}</div>`
+      return page(metricsHeader(input, state), renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, now: input.now, analyze }))
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
-    const head = renderHeader(v, snap, graph)
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
+    else if (v.ui.tab === 'news') body = renderNewsTab(v.newsSince ?? v.ui.known, current.folds)
     else if (!snap) body = v.answer || v.requestError ? '<p class="muted">Nothing to show yet.</p>' : '<p class="muted">Reading the bots\' mail…</p>'
-    else if (v.ui.tab === 'devices') body = renderDevicesTab(snap, v.now, { folds: current.folds, details: v.ui.deviceDetails, picked: v.device, nowFile: v.answer?.nowFile })
-    else body = graph ? renderGraphTab(snap, graph, v) : renderBallTab(snap, v.ui, v.now)
-    return `<div class="bt">${head}<main>${body}</main>${foot}</div>`
+    else if (graph) body = renderGraphTab(snap, graph, v)
+    else body = renderDevicesTab(snap, v.now, { folds: current.folds, details: v.ui.deviceDetails, picked: v.device, nowFile: v.answer?.nowFile })
+    return page(renderHeader(v, snap, graph), body)
   } finally {
     current = NO_OPENS
   }
@@ -952,8 +941,8 @@ h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); f
 .btn:disabled { opacity: .6; cursor: default; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--orca-muted-foreground); padding-left: 0; }
 .tabs { display: flex; gap: 2px; margin: 10px 0 8px; border-bottom: 1px solid var(--orca-border); }
-.tab { font: inherit; font-weight: 600; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
-@media (max-width: 380px) { .tab { font-size: 12px; padding: 6px 4px; white-space: nowrap; } }
+.tab { font: inherit; font-weight: 600; white-space: nowrap; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
+@media (max-width: 360px) { .tab { padding-inline: 6px; } }
 .tab[aria-selected="true"] { color: var(--orca-foreground); border-bottom-color: var(--orca-primary); }
 .filters { display: flex; gap: 6px; font-size: 12px; }
 .filters select { font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius, 6px); padding: 2px 4px; flex: 1 1 0; min-width: 0; height: 26px; }
@@ -1003,7 +992,6 @@ button.chip:hover { filter: brightness(1.2); }
 .callout.warn { background: color-mix(in srgb, #f59e0b 14%, transparent); }
 .callout.danger { background: color-mix(in srgb, #ef4444 14%, transparent); }
 .block { margin: 14px 0; }
-details.block > summary { cursor: pointer; font-weight: 600; }
 .block.stuck > h2, .stuck .n { color: var(--bt-red); }
 .block.waiting > h2, .waiting .n { color: var(--bt-amber); }
 .block-head { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 8px; }

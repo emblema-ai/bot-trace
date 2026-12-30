@@ -1,5 +1,5 @@
 // What changed for the people who use Bot Trace: an entry for each version, the newest first, in plain
-// text. It is written only here. The panel shows it (news-view.ts), and tools/changelog.ts makes CHANGELOG.md
+// text. It is written only here. The tab What's new shows it (news-view.ts), and tools/changelog.ts makes CHANGELOG.md
 // and the text of a release from it. Pure.
 export type Entry = {
   version: string
@@ -9,6 +9,17 @@ export type Entry = {
 }
 
 export const NEWS: readonly Entry[] = [
+  {
+    version: '0.24.0',
+    date: null,
+    lines: [
+      'New tab "What\'s new", the last one: every version with its date and what changed in it, the newest first. The version you have is open, and a click opens any other.',
+      'After an update, what came since the version you knew is marked as new there, once. The line that says so after an update leads to it.',
+      'The tab with the list of all pieces of work is gone, and with it the count of mail by kind. What is stuck and what waits for you is under the Graph, and a click on a bot or a line there shows its work.',
+      'The small line at the bottom of each tab is gone too, as the new tab says which version you have.',
+      'The arrow keys go from tab to tab now, and Enter opens the one you are on.'
+    ]
+  },
   {
     version: '0.23.0',
     date: '2026-12-30',

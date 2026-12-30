@@ -28,7 +28,7 @@ const FOLDS = ['metrics answers', 'metrics done', 'metrics load', 'metrics uncha
 
 test('shut, the tab says what waits, what got done, where the load sits and what stands still, one main number a group', async () => {
   const html = tab({ data: await rows() })
-  assert.match(html, /data-tab="metrics" aria-selected="true">Metrics</)
+  assert.match(html, /data-tab="metrics" aria-selected="true"[^>]*>Metrics</)
   assert.match(words(html), /read 5m ago/)
   assert.deepEqual([...html.matchAll(/data-metric="(\w+)"/g)].map((m) => m[1]), GROUPS)
   assert.equal(part(html, 'answers'), '1 item waiting for you the oldest for 1d Analyze it Typical wait 1h down from 2h in the 7 days before By day and at night, slowest quarter')

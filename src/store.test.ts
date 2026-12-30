@@ -114,7 +114,7 @@ test('a stored snapshot that is old, partial or from another write is not read',
 
 test('writing removes the old snapshot key and the parts of a longer earlier snapshot', async () => {
   const snap = fixtureList().snapshot!
-  const { storage, data } = cappedStorage({ ui: { tab: 'ball' }, snapshot: { generatedAt: 1 } })
+  const { storage, data } = cappedStorage({ ui: { tab: 'devices' }, snapshot: { generatedAt: 1 } })
   // A first, longer write (small parts), then the next refresh's.
   for (const [key, value] of packSnapshot(snap, 4_000)) await storage.set(key, value as never)
   const before = [...data.keys()].filter((k) => k.startsWith(`${HEAD_KEY}.`)).length
@@ -142,10 +142,8 @@ test('an old-shaped snapshot draws instead of throwing; anything else counts as 
   assert.deepEqual(snap.links, [])
   assert.deepEqual(snap.traces[0].items, [])
   assert.equal(snap.stuck[0].reason, 'Waiting for permission')
-  for (const tab of ['graph', 'ball'] as const) {
-    const html = renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, tab, window: '7d' }, now, width: 380 })
-    assert.ok(html.includes('<p class="stuck-reason">Waiting for permission</p>'), tab)
-  }
+  const html = renderApp({ answer: { snapshot: snap, refreshing: false, error: null }, busy: false, requestError: null, detail: undefined, ui: { ...DEFAULT_UI, window: '7d' }, now, width: 380 })
+  assert.ok(html.includes('<p class="stuck-reason">Waiting for permission</p>'))
   // 0.10.0 did not store which questions are open: none counts as open, so lines go by time alone.
   const link = { key: 'k', at: now - 7 * 3600_000, type: 'question', from: 'Docs Bot', to: 'Release Desk', mac: 'Build Box', subject: 's', traceId: 't1' }
   assert.deepEqual([link, { ...link, open: 'yes' }, { ...link, open: true }].map((l) => normalizeSnapshot({ ...old, links: [l] })?.links[0].open), [false, false, true])

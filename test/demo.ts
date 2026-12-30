@@ -123,14 +123,14 @@ export function demoTraceId(labelStart: string): string {
 }
 
 /** The panel states the listing images show. */
-export function demoViews(): Record<'graph' | 'selected' | 'live' | 'ball' | 'trace' | 'devices', UiState> {
+export function demoViews(): Record<'graph' | 'selected' | 'live' | 'trace' | 'devices' | 'news', UiState> {
   const base: UiState = { ...DEFAULT_UI, window: '7d' }
   return {
     graph: base,
     selected: { ...base, selection: { kind: 'node', id: 'Release Desk' } },
     live: { ...base, selection: { kind: 'live', id: '' } },
-    ball: { ...base, tab: 'ball' },
     trace: { ...base, trace: demoTraceId('Item 41') },
-    devices: { ...base, tab: 'devices' }
+    devices: { ...base, tab: 'devices' },
+    news: { ...base, tab: 'news' }
   }
 }

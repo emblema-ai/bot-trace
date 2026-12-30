@@ -34,8 +34,7 @@ stuck worker at once.
 
 It also says **which workers are stuck, and why** (a permission prompt, a usage limit, an error, a
 worker that stopped without reporting, mail that did not arrive, or a worker that says it is
-blocked), and **who has the ball**: for each piece of bot work, who was handed it last, and since
-when.
+blocked), and for each piece of a bot's work **who it is with now**, and since when.
 
 And it counts, over the last 24 hours or 7 days and beside the period before: **how long your answers
 take, what got done, which bots get asked most, and what stands still**.
@@ -82,22 +81,23 @@ A sidebar panel, **Bot Trace**, with four tabs:
   their lists. Under them are two rows of your servers: **Bots**, by where each bot lives, the quiet ones too, and
   **Workers**, by where each live worker runs. **Explain** opens what every line, mark and state means
   in the layout you picked.
-- **Who has the ball**: the stuck workers, the items waiting on you, and every piece of work of the
-  last 24 hours or 7 days by state (Stuck, Waiting on you, Moving, Done, Quiet).
+  Under the graph are the stuck workers and the items waiting on you, until you pick a bot or a line: then its
+  details are there, with its pieces of work and the state of each (Stuck, Waiting on you, Moving, Done, Quiet).
 - **Metrics**: how many items wait for you and how long your answers take, what got done, who gets asked, and
   what stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
   of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
   your own agent or to one of your bots.
 - **Devices**: which of your computers should take the next worker, how busy each one is with one more, and how many
   more fit there. See [The devices](#the-devices).
+- **What's new**: what changed in each version. See [What's new](#whats-new).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
 unfold in place, **Open item** takes you to the item in Orca to answer it, **Open chat** to the chat
 of its bot, and **Trace** shows the messages behind it.
 
-Click any piece of work, or **Trace** on an item or a stuck worker, to see it as a swimlane: one
-column per bot, chat or worker, one row per message, with who holds it now. Filters pick the server,
+Click a piece of work of a bot, a message between two bots, or **Trace** on an item or a stuck worker, to see it as a
+swimlane: one column per bot, chat or worker, one row per message, with who holds it now. Filters pick the server,
 the bot and the period.
 
 A status bar item reads, for example, `Bots: 10 items need you · 1 stuck worker`; pressing it reads
@@ -402,12 +402,19 @@ stuck workers. A double click on a bot does the same. Its limits:
 
 ### What's new
 
-After an update, one quiet line says so: **Updated to 0.18.0 · What's new**. A click on it opens what changed in
-each version since the one you had, the newest first. Open it or close it, and it is gone until the next
-update. It stands under the number of what needs you, in every tab. If you are new to Bot Trace, there is no line.
+The last tab has every version with its date and what changed in it, the newest first. The version you have stands
+out at the top, and is open. Of the others you see how they begin, and a click opens them.
 
-The small line at the bottom of each tab says which version you have, and opens the same for all versions at any
-time. They are in [CHANGELOG.md](CHANGELOG.md) too.
+After an update, one quiet line says so: **Updated to 0.24.0 · What's new**. A click on it opens the tab. There the
+versions since the one you had are marked **New**, and up to three of the newest are open. The marks are there for that
+one visit: go to another tab or close the panel, and they are gone. So is the line, once you have opened the tab in any
+way or closed the line, until the next update. It stands under the number of what needs you, in every other tab. If you
+are new to Bot Trace, there is no line and no mark.
+
+The same text is in [CHANGELOG.md](CHANGELOG.md).
+
+**New in 0.24.0: one list less.** The tab with the list of all pieces of work is gone, and with it the count of mail by
+kind. If you had it open, you see the Graph after the update.
 
 ## What it asks for, and why
 
@@ -867,7 +874,8 @@ with eight bots, and this Orca, which Build Box calls "Laptop", with three. `tes
 makes up two inboxes full at 3000 messages each, with long subjects in many scripts, and the store
 tests check that every stored value stays under Orca's 256 KiB cap; for the Metrics tab it makes up
 9000 messages and 800 items. `test/much-mail.ts` makes up five Orcas with over 5,000 pieces of work, and the
-tests measure every answer to the panel as Orca does (`test/orca-limits.ts`). `test/fixtures/report.ts` makes up the mail and items for the metrics,
+tests measure every answer to the panel as Orca does (`test/orca-limits.ts`). `test/page.ts` is a page just large enough for
+the panel's own script, so the tests can click, press keys and redraw. `test/fixtures/report.ts` makes up the mail and items for the metrics,
 with the expected answer beside each, and `test/demo-metrics.ts` two weeks of numbers for the
 pictures of the tab. No test starts an agent: the sender is a stand-in, and a worker whose `orca` CLI
 is replaced can start nothing. No test asks GitHub either: `test/fixtures/github.ts` stands in for it, and such a
@@ -877,8 +885,8 @@ The picture for a bot goes to the folder whose `storage.json` has what the worke
 check or a test, whose storage is a stand-in, never writes one. Loaded from a folder, Bot Trace has its
 own: `plugins-data/local.bot-trace`.
 
-What is new in a version is written once, in `src/news.ts`, for the people who use Bot Trace. The panel shows
-it, `bun tools/changelog.ts` writes `CHANGELOG.md` from it, and `bun tools/changelog.ts 0.18.0` prints one
+What is new in a version is written once, in `src/news.ts`, for the people who use Bot Trace. The tab What's new
+shows it, `bun tools/changelog.ts` writes `CHANGELOG.md` from it, and `bun tools/changelog.ts 0.18.0` prints one
 entry as the text of its release. A test fails when the version in `orca-plugin.json` has no entry, or when
 the file and the panel differ.
 

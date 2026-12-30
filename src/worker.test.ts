@@ -426,7 +426,7 @@ test('Refresh lists the servers and reads the newest mail, items, runs, workers 
 test('an old snapshot in storage is never answered; the next refresh replaces it', async () => {
   // What 0.1.0 stored under `snapshot`: no Needs you items, so 0.2.0's panel threw on it.
   const old = { generatedAt: NOW - 3600_000, traces: [], stuck: [], counts: {}, macs: [], bots: [], hosts: [] }
-  const host = mockHost({ storage: { snapshot: old, ui: { tab: 'ball' } } })
+  const host = mockHost({ storage: { snapshot: old, ui: { tab: 'devices' } } })
   const w = await start([], undefined, host)
   const answer = await readList(w)
   assert.equal(answer.snapshot?.generatedAt, NOW)
