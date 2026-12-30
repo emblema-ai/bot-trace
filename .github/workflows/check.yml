@@ -1,0 +1,62 @@
+# The types, the tests and the check of the plugin on Windows and on macOS. They need Orca's own CLI, so this takes one
+# release of Orca, held to its checksum. Orca itself is not started. No secret, and the right to read this repository only.
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            file: orca-windows-setup.exe
+            sha256: 6a28720fcc6c147d77760b6a1737f7894b121107bdfa073e88977d9d0d021b80
+          - os: macos-latest
+            file: Orca-1.4.327-arm64-mac.zip
+            sha256: c9d136e08f01c492c7cd44b40cfca52fdec43487ee7faee6d12b5e516d53d1c3
+    env:
+      RELEASE: https://github.com/stablyai/orca/releases/download/v1.4.327
+      FILE: ${{ matrix.file }}
+      SHA256: ${{ matrix.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Orca
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o "$FILE" "$RELEASE/$FILE"
+          openssl dgst -sha256 "$FILE" | grep "$SHA256"
+      - name: Unpack Orca (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: |
+          $setup = Start-Process -Wait -PassThru -FilePath "$env:RUNNER_TEMP\$env:FILE" -ArgumentList '/S'
+          if ($setup.ExitCode -ne 0) { throw "The installer ended with $($setup.ExitCode)" }
+          Resolve-Path "$env:LOCALAPPDATA\Programs\Orca\resources\bin\orca.exe"
+          "$env:LOCALAPPDATA\Programs\Orca\resources\bin" >> $env:GITHUB_PATH
+      - name: Unpack Orca (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ditto -xk "$RUNNER_TEMP/$FILE" "$RUNNER_TEMP/orca"
+          echo "$RUNNER_TEMP/orca/Orca.app/Contents/Resources/bin" >> "$GITHUB_PATH"
+      - run: orca plugin types .
+      - run: npx --yes -p typescript@6.0.3 tsc -p .
+      - run: orca plugin test .
+      - run: orca plugin check .
