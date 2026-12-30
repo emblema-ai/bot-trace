@@ -1,6 +1,6 @@
 # What's new in Bot Trace
 
-## 0.22.0
+## 0.22.0 (2026-12-30)
 
 - In the Devices tab, what one worker takes of the processors is now learned from the workers at work, and no longer from all that are open. A device where many workers rested looked as if a worker took next to nothing, so it showed room for far too many.
 - Memory still goes by all open workers, as one at rest keeps its memory.
