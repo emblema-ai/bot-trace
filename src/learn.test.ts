@@ -99,6 +99,70 @@ test('where it was busier without the workers, other work hides them, and nothin
   assert.equal(t.memory.how, 'compared')
 })
 
+/** By night nothing runs there, and by day somebody works at the computer, builds and all, beside one or two workers. */
+const DESK: Device = { ...BOX, cores: 10, hours: 27, workers: (h) => (h % 24 < 12 ? 0 : 1 + (h % 2)), other: (h) => (h % 24 < 12 ? { load: 0.5, gb: 8 } : { load: 12 + (h % 5), gb: 40 }) }
+
+test('with few workers, what else runs there never makes one look bigger than the start value', () => {
+  const desk = run(DESK)
+  assert.deepEqual([desk.cores, desk.memory, desk.learnedFrom, desk.seen], [{ value: 2, how: 'few' }, { value: 8 * GB, how: 'few' }, 27 * HOUR, { least: 0, most: 2 }])
+  // The same where the real use of the processors is known.
+  assert.deepEqual(run({ ...DESK, busy: (load) => Math.min(1, load / 14) }).cores, { value: 2, how: 'few' })
+  // Whenever the workers come and whatever the rest does meanwhile, on a small device as on a large one.
+  let kept = 0
+  for (const [cores, gb] of [[2, 8], [10, 64], [64, 256]])
+    for (const most of [1, 2, 3])
+      for (let shift = 0; shift < 12; shift++) {
+        const other = (h: number) => 0.6 + 0.6 * Math.sin((h + shift) * 0.7) + ((h * 7 + shift) % 5 === 0 ? 0.8 : 0)
+        const t = run({ ...DESK, cores, gb, hours: 60, workers: (h) => Math.floor((h % 17) / 4) % (most + 1), each: { cores: cores / 20, gb: gb / 40 }, other: (h) => ({ load: other(h) * cores, gb: (other(h) * gb) / 3 }) })
+        const start = { cores: Math.min(2, cores / 2), memory: Math.min(8, gb / 4) * GB }
+        assert.ok(t.cores!.value <= start.cores && t.memory.value <= start.memory, `${JSON.stringify(t)} with 0 to ${most} on ${cores} cores`)
+        if (t.cores!.how === 'few') kept++
+      }
+  assert.ok(kept > 10, String(kept))
+})
+
+test('that a few workers take at most more than the start value says nothing; that they take at most less counts', () => {
+  for (const n of [1, 2, 3]) {
+    const t = run({ ...BOX, workers: () => n, other: () => ({ load: 9, gb: 40 }) })
+    assert.deepEqual([t.cores, t.memory], [{ value: 2, how: 'few' }, { value: 8 * GB, how: 'few' }], `${n} workers`)
+  }
+  const less = run({ ...BOX, workers: () => 2, each: { cores: 0.7, gb: 2 }, other: () => ({ load: 1, gb: 6 }) })
+  assert.deepEqual([less.cores?.how, less.memory.how], ['shared', 'shared'])
+  near(less.cores!.value, 1.2, 0.1)
+  near(less.memory.value / GB, 5, 0.1)
+  // Each number for itself: beside much memory of other programs, the cores of two workers can still be known.
+  const half = run({ ...DESK, other: (h) => ({ load: 0.5, gb: h % 24 < 12 ? 8 : 40 }), each: { cores: 1.2, gb: 3 } })
+  assert.deepEqual([half.cores?.how, half.memory.how], ['compared', 'few'])
+  near(half.cores!.value, 1.2, 0.15)
+})
+
+test('many workers that take more than the start value are learned, and so are a few or many that take less', () => {
+  const big = { ...BOX, cores: 32, gb: 256, workers: between(0, 9), other: () => ({ load: 3, gb: 20 }) }
+  const heavy = run({ ...big, each: { cores: 3.5, gb: 12 } })
+  assert.deepEqual([heavy.cores?.how, heavy.memory.how], ['compared', 'compared'])
+  near(heavy.cores!.value, 3.5, 0.4)
+  near(heavy.memory.value / GB, 12, 0.2)
+  // Never fewer than six, so there are no times with four less to compare.
+  const always = run({ ...big, workers: between(6, 9), each: { cores: 3.5, gb: 12 } })
+  near(always.cores!.value, 3.5, 0.6)
+  near(always.memory.value / GB, 12, 0.2)
+  for (const most of [2, 9]) {
+    const light = run({ ...big, workers: between(0, most), each: { cores: 0.8, gb: 2 } })
+    assert.deepEqual([light.cores?.how, light.memory.how], ['compared', 'compared'])
+    near(light.cores!.value, 0.8, 0.15)
+    near(light.memory.value / GB, 2, 0.1)
+  }
+})
+
+test('more than the start value needs some hours with 4 or more workers, not one', () => {
+  const grown = (more: number) => run({ ...DESK, hours: 27 + more, cores: 32, gb: 256, workers: (h) => (h >= 27 ? 4 : DESK.workers(h)), each: { cores: 5, gb: 14 }, other: (h) => (h >= 27 ? { load: 1, gb: 10 } : DESK.other(h)) })
+  assert.deepEqual([1, 2].map((more) => [grown(more).cores?.how, grown(more).memory.how]), [['few', 'few'], ['few', 'few']])
+  const enough = grown(4)
+  assert.deepEqual([enough.cores?.how, enough.memory.how], ['compared', 'compared'])
+  near(enough.cores!.value, 5, 0.6)
+  near(enough.memory.value / GB, 14, 1)
+})
+
 test('one heavy worker among light ones, single peaks and an odd hour do not move it', () => {
   const light = { ...BOX, each: { cores: 0.8, gb: 2 } }
   const usual = run(light).cores!.value
@@ -227,14 +291,14 @@ test('no single hour carries what is learned: neither "about", nor "at most"', (
     const { cores } = takesOf(box(from(0, 1, 4), hours), 2 * MINUTE, T0)
     return [cores?.how, Math.round(cores!.value * 10) / 10]
   }
-  const few = [30, 31, 32, 33, 34, 35].map((ago) => row(ago, 1, 3))
+  const few = [30, 31, 32, 33, 34, 35].map((ago) => row(ago, 1, 1.5))
   // Three workers were there for an hour and a half, most of it in one hour in which other programs worked.
-  assert.deepEqual(of([...few, row(2, 3, 60), row(3, 3, 6, 15)]), ['shared', 3])
+  assert.deepEqual(of([...few, row(2, 3, 60), row(3, 3, 3, 15)]), ['shared', 1.5])
   // In three full hours the odd one is one of three, wherever it stands.
-  for (const odd of [1, 2, 3]) assert.deepEqual(of([...few, ...[1, 2, 3].map((ago) => row(ago, 3, ago === odd ? 60 : 6))]), ['compared', 1.5])
+  for (const odd of [1, 2, 3]) assert.deepEqual(of([...few, ...[1, 2, 3].map((ago) => row(ago, 3, ago === odd ? 60 : 3.9))]), ['compared', 1.2])
   // Workers were open for 2 hours in all, and one of the hours has more than half of that.
-  assert.deepEqual(of([row(1, 1, 60), row(2, 1, 3, 20), row(3, 1, 3, 10)]), ['start', 2])
-  assert.deepEqual(of([row(1, 1, 60), row(2, 1, 3), row(3, 1, 3, 10)]), ['shared', 3])
+  assert.deepEqual(of([row(1, 1, 60), row(2, 1, 1.5, 20), row(3, 1, 1.5, 10)]), ['start', 2])
+  assert.deepEqual(of([row(1, 1, 60), row(2, 1, 1.5), row(3, 1, 1.5, 10)]), ['shared', 1.5])
 })
 
 test('hours that 0.19.0 stored from the time after a start count no more, and the good ones do', () => {
@@ -250,7 +314,7 @@ test('hours that 0.19.0 stored from the time after a start count no more, and th
   // The device Bot Trace runs on begins anew as soon as an hour has the real use; the memory goes on.
   const anew = read([...good, ...wrong, row(1, 1, 5, 0.3)])
   assert.deepEqual([anew.cores, anew.memory], [{ value: 2, how: 'start' }, { value: 3 * GB, how: 'compared' }])
-  assert.deepEqual(read([...good, ...wrong, ...[1, 2, 3, 4, 5].map((ago) => row(ago, 1, 5, 0.3))]).cores, { value: 3, how: 'shared' })
+  assert.deepEqual(read([...good, ...wrong, ...[1, 2, 3, 4, 5].map((ago) => row(ago, 1, 5, 0.15))]).cores, { value: 1.5, how: 'shared' })
 })
 
 test('a week of summaries stays small in storage', () => {

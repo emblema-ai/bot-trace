@@ -19,8 +19,8 @@ export type Now = {
   /** What each server can still take, the one that can take the most first: measured and estimated, for a
    * bot that decides itself. `word`: room, busy, full or not known, as `rule` says, and `why`: what it comes
    * from. `more`: how many more workers until the work there reaches 1x its cores (`fast`) and 2x (`slower`),
-   * and what ends there. `decidedBy`: whether that work is the load or the real use of the processors. `oneWorker`: what one takes, in cores and bytes; `how` it is known (compared, shared or
-   * start) `rule` says too. The other fields are those of `Room`; `usual` is to look at and decides nothing. */
+   * and what ends there. `decidedBy`: whether that work is the load or the real use of the processors. `oneWorker`: what one takes, in cores and bytes; `how` it is known (compared, shared,
+   * start, or few: the start value too, as too few workers ran there to learn more) `rule` says too. The other fields are those of `Room`; `usual` is to look at and decides nothing. */
   roomForNewWorker: {
     note: string
     rule: string
@@ -399,7 +399,7 @@ export function nowText(n: Now): string {
     '',
     'ROOM FOR A NEW WORKER, the server with the most room first',
     n.roomForNewWorker.note,
-    `Two numbers for each: how many more until the average work of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here. ${PROCESSORS_WORDS} ${LOAD_WORDS}`,
+    `Two numbers for each: how many more until the average work of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers, and a "start value" is assumed, not measured. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here. ${PROCESSORS_WORDS} ${LOAD_WORDS}`,
     ...n.roomForNewWorker.servers.map(({ oneWorker: one, ...s }) => `- ${s.server}: ${roomLine({ ...s, oneWorker: one && { cores: one.cores, memory: one.memory, learnedFrom: one.learnedFromHours * HOUR, seen: one.workersSeen }, readAt: s.readAt === null ? null : Date.parse(s.readAt), reachedAt: s.reachedAt === null ? null : Date.parse(s.reachedAt) }, made)}`),
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,

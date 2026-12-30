@@ -6,7 +6,7 @@
 //   How is it usually?     The last 5 hours, to look at. They decide nothing.
 // The rule and its words are here and nowhere else: now.txt, now.json and the Devices tab ask this file.
 // Pure. It only measures: Bot Trace starts, stops and moves nothing.
-import { LEARN, takesOf, type Learned, type Takes } from './learn'
+import { LEARN, isLearned, takesOf, type Learned, type Takes } from './learn'
 import type { Disk, Reading, Usage } from './model'
 import { hhmm, plural, span } from './parts'
 import type { Snapshot } from './snapshot'
@@ -126,6 +126,7 @@ export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fas
 export const LEARN_WORDS =
   `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: "about" compares times with few and with many workers; ` +
   `"at most" is everything in use divided by the workers, as there was nothing to compare; the start value is ${start.cores} cores and ${start.memory / GB} GB, or less on a small device, until workers were open for ${hours(LEARN.leastTime)} and no single hour decides. ` +
+  `More than the start value counts only if it shows with ${LEARN.forMore} or more workers: with fewer it can be what else runs there. ` +
   `The cores are learned from how busy the processors really were on the device that Bot Trace runs on, and from the load on the others. The first ${minutes(LEARN.settling)} after a restart teach nothing. ` +
   `It stays between ${limits.cores[0]} and ${limits.cores[1]} cores and between ${limits.memory[0] / GB} and ${limits.memory[1] / GB} GB.`
 /** Said wherever a bot reads the numbers. */
@@ -286,15 +287,17 @@ export const memoryForWords = (n: number): string => `its memory has room for ${
 export const limitWords = (m: More): string => `limit: ${m.fastLimit}${m.slowerLimit === m.fastLimit ? '' : `, then ${m.slowerLimit}`}`
 /** "about 1.8 cores and 3 GB" */
 export function takesWords({ cores, memory }: Takes): string {
-  const say = { compared: 'about ', shared: 'at most ', start: '' }
+  const say = { compared: 'about ', shared: 'at most ', start: '', few: '' }
   const part = (of: Learned, words: string, before: Learned | null = null) => `${before?.how === of.how ? '' : say[of.how]}${words}`
   const inMemory = part(memory, `${gb(memory.value)} GB`, cores)
   return cores ? `${part(cores, `${Math.round(cores.value * 10) / 10} cores`)} and ${inMemory}` : inMemory
 }
-/** "learned from 3 days" */
-export function learnedWords({ cores, memory, learnedFrom }: Takes): string {
-  if ((cores ?? memory).how === 'start') return 'start value, still learning'
-  return `learned from ${learnedFrom < 48 * HOUR ? hours(Math.round(learnedFrom / HOUR) * HOUR) : `${Math.round(learnedFrom / (24 * HOUR))} days`}`
+/** Where the numbers come from: "learned from 3 days", "start value, still learning", and each for itself where they
+ * differ. `seen`: goes with what was learned. */
+export function learnedWords({ cores, memory, learnedFrom }: Takes, seen = ''): string {
+  const time = learnedFrom < 48 * HOUR ? hours(Math.round(learnedFrom / HOUR) * HOUR) : `${Math.round(learnedFrom / (24 * HOUR))} days`
+  const from = (of: Learned) => (isLearned(of) ? `learned from ${time}${seen}` : `start value, ${of.how === 'few' ? `too few hours with ${LEARN.forMore} or more workers` : 'still learning'}`)
+  return cores && from(cores) !== from(memory) ? `cores: ${from(cores)}; memory: ${from(memory)}` : from(memory)
 }
 /** "with 0 to 6 workers" */
 export const seenWords = ({ seen }: Takes): string => (seen ? ` with ${seen.least === seen.most ? '' : `${seen.least} to `}${plural(seen.most, 'worker')}` : '')
@@ -322,7 +325,7 @@ export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: nu
   const away = openWorkers === null && r.reachedAt !== null
   const cores = size && plural(size.cores, 'core')
   const facts = [
-    oneWorker && `one worker ${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? 'counts as' : 'takes'} ${takesWords(oneWorker)} (${learnedWords(oneWorker)}${(oneWorker.cores ?? oneWorker.memory).how === 'start' ? '' : seenWords(oneWorker)})`,
+    oneWorker && `one worker ${isLearned(oneWorker.cores ?? oneWorker.memory) ? 'takes' : 'counts as'} ${takesWords(oneWorker)} (${learnedWords(oneWorker, seenWords(oneWorker))})`,
     [
       load ? `load ${timesWords(load.perCore)} its ${cores}${decides('load')}` : cores,
       // Before there is an average at all, the first word says so.

@@ -229,7 +229,7 @@ test('a device with nothing more to say has no details and no button for them, a
   assert.equal(card(html), 'Still measuring Laptop ? not known First number in about 2 minutes No workers there now')
   assert.ok(!html.includes('spot-details') && !html.includes('device-details'))
   // A few readings do not tell how it usually is.
-  assert.equal(words(details(show(only([young('Laptop', 4)])))), 'Load, last 5 minutes 0.4x its 10 cores Memory 32 of 64 GB free One worker takes 2 cores and 8 GB still learning')
+  assert.equal(words(details(show(only([young('Laptop', 4)])))), 'Load, last 5 minutes 0.4x its 10 cores Memory 32 of 64 GB free One worker takes 2 cores and 8 GB start value, still learning')
   has(words(details(show(only([young('Laptop', 5)])))), 'usually')
 })
 
@@ -237,7 +237,7 @@ test('the details have the rest of the numbers and who works there, each once', 
   const html = show(five(), {}, { device: 'Laptop' })
   assert.equal(
     words(details(html)),
-    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores the room goes by this Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free Disk 41 of 994 GB free One worker takes 2 cores and 8 GB still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
+    'Load by its cores: usually 0.6x , high 2.1x 1x 2x 4h 28m ago now Load, last 5 minutes 2.1x its 10 cores the room goes by this Processors, last 5 minutes 87% busy Memory 6.4 of 64 GB free Disk 41 of 994 GB free One worker takes 2 cores and 8 GB start value, still learning Working there now, 6 started or opened again in the last 15 minutes Voice Builder 6 Docs Bot 1 bot not known 1'
   )
   assert.ok(card(html).includes('8 workers there now'))
   // A limit that somebody set stands with the workers, and how sure the estimate is with it.
@@ -245,6 +245,9 @@ test('the details have the rest of the numbers and who works there, each once', 
   has(card(show(known)), '0 of at most 30 workers there now')
   has(words(details(show(known))), 'One worker takes about 1.8 cores and 3 GB learned from 4 days If slower is fine up to 7 more')
   assert.ok(!details(show(known)).includes('Working there'), 'the card says that there are none')
+  // One or two workers beside much other work: the cores keep the start value, and it says why.
+  const few = only([readOrca('Laptop', { usage: usage(steady(4, 40), 0.8, NOW, 0, learned(90, 1, 2, [1, 2]).map((h) => ({ ...h, load: 12 }))) })])
+  has(words(details(show(few))), 'One worker takes 2 cores and about 2 GB cores: start value, too few hours with 4 or more workers; memory: learned from 4 days If slower')
   // A peak in the newest reading shows in the average only.
   has(words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 76]) })]))), 'Load, last 5 minutes 2.8x')
   assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 76]) })]))).includes('7.6x'))

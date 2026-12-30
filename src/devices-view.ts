@@ -154,7 +154,6 @@ function workerChips(rows: readonly { bot: string | null; n: number }[], mac: st
 function detailsOf(room: Room, snap: Snapshot, now: number): string {
   const { mac, word, more, oneWorker, load, memory, processors, decidedBy, openWorkers, startedLately, disk, error } = room
   const fact = (name: string, value: string, note = '') => `<div><dt>${esc(name)}</dt><dd><b>${esc(value)}</b>${note ? ` <span>${esc(note)}</span>` : ''}</dd></div>`
-  const learned = oneWorker && learnedWords(oneWorker)
   // Where there are two of them, the one that decides comes first and says so.
   const decides = (by: Room['decidedBy']) => (processors && decidedBy === by ? 'the room goes by this' : '')
   const work = [
@@ -165,7 +164,7 @@ function detailsOf(room: Room, snap: Snapshot, now: number): string {
     ...(decidedBy === 'real use' ? work.reverse() : work),
     memory ? fact('Memory', memoryWords(memory)) : '',
     disk ? fact('Disk', diskWords(disk)) : '',
-    oneWorker ? fact('One worker takes', takesWords(oneWorker), learned?.startsWith('start') ? 'still learning' : (learned ?? '')) : '',
+    oneWorker ? fact('One worker takes', takesWords(oneWorker), learnedWords(oneWorker)) : '',
     word === 'room' && more && more.slower > more.fast ? fact('If slower is fine', `up to ${more.slower} more`) : ''
   ].join('')
   const workers = [...snap.liveWorkers, ...snap.liveUnknown.map((w) => ({ mac: w.mac, bot: null }))].filter((w) => w.mac === mac).map((w) => ({ bot: w.bot, n: 1 }))

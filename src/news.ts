@@ -10,6 +10,15 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.21.1',
+    date: null,
+    lines: [
+      'In the Devices tab, a device that only had a few workers at a time could look full because of what else ran on it, such as a build: Bot Trace took that for the work of the workers. That is fixed, and so are the numbers it had learned that way.',
+      'That a worker takes more than the start value (2 cores and 8 GB, or less on a small device) now counts only after some hours with 4 or more workers there. That it takes less is still learned from one or two.',
+      'The details of a device and the text for your bots now say when a number is only the start value and why, for the processors and the memory each.'
+    ]
+  },
+  {
     version: '0.21.0',
     date: '2026-12-29',
     lines: [

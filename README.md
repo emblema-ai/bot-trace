@@ -277,7 +277,9 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
    hours count less. On the device it runs on, it learns the cores from [how busy the processors
    were](#load-and-processors) and not from the load. **A restart teaches it nothing:** the first 30 minutes after
    one are left out. Of another device it does not know the restart, so there it leaves out loads of over 2 times
-   the cores in the first 30 minutes after a gap in its readings.
+   the cores in the first 30 minutes after a gap in its readings. **One or two workers teach it only how little one
+   takes:** beside them, a build or a browser looks like their work, and the device would look full. So more than the
+   start value counts only if it shows with 4 or more workers.
 2. **What is free now**: the cores and the memory, less the average use of the last 5 minutes, less what
    the workers take that have only just started or were just opened again, as this average does not have them
    yet. Once it has them, nothing more is taken off, so no worker counts twice.
@@ -288,9 +290,13 @@ How sure the first number is stands beside it, in the details:
 
 | It says | What it means |
 | --- | --- |
-| **about** 1.8 cores, learned from 3 days | Times with few and with many workers could be compared: one number at least 1.5 times the other, each for an hour or more, and not mostly in one single hour. |
-| **at most** 1.8 cores, learned from 3 days | There was nothing to compare, for example as the number of workers never changed. This is everything in use divided by the workers, so on a device with much other work it is too high, and the room too small. |
-| 2 cores and 8 GB, **still learning** | Workers were open there for less than 2 hours in all so far, or mostly in one single hour. On a small device it is less: at most half of the cores and a quarter of the memory. |
+| **about** 1.8 cores, learned from 3 days | Times with few and with many workers could be compared: one number at least 1.5 times the other, each for an hour or more, and not mostly in one single hour. More than the start value it says only if times with 4 or more workers show it too. |
+| **at most** 1.8 cores, learned from 3 days | There was nothing to compare, for example as the number of workers never changed. This is everything in use divided by the workers, so on a device with much other work it is too high, and the room too small. More than the start value it says only if 4 or more workers were open. |
+| 2 cores and 8 GB, **start value, still learning** | Workers were open there for less than 2 hours in all so far, or mostly in one single hour. On a small device it is less: at most half of the cores and a quarter of the memory. |
+| 2 cores and 8 GB, **start value, too few hours with 4 or more workers** | What was measured says more, but with too few workers to tell them from what else runs there. If they do take more, the room still shrinks as soon as they work, as the use of the last 5 minutes counts. |
+
+Where the two numbers do not come from the same, each says it for itself: "cores: start value, too few hours with 4 or
+more workers; memory: learned from 3 days".
 
 What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one worker.
 
@@ -576,6 +582,9 @@ is `null` for every one but the device Bot Trace runs on. The reason in the text
 too, and so has the line in the text. They are the bots that **idle** counts in the Circle while no server or bot is
 picked above it.
 
+**New in 0.21.1: when a number is only the start value.** In `now.json`, `how` in `oneWorker` can also be `few`: the start
+value, as too few workers ran there to learn more. The text says it in words.
+
 Ask a bot "what are the bots doing?", and it can answer from this. After every pass Bot Trace writes
 what the panel shows now to a file, and the bot reads it with one command. In the tab Devices, **Copy for a
 bot** copies it:
@@ -603,7 +612,7 @@ These are five parts of it, with made-up bots:
 ```text
 ROOM FOR A NEW WORKER, the server with the most room first
 Measured and estimated by Bot Trace, which knows no rules about what may run where. It can have changed since this was read: a new worker shows here about a minute after its start.
-Two numbers for each: how many more until the average work of the last 5 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers. What was measured more than 6 minutes before the time now is not known any more, whatever it says here. The work is how busy the processors really are, while that is known and under 85%, and else the load. How busy they are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. So the same device can look different from two computers. The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.
+Two numbers for each: how many more until the average work of the last 5 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers, and a "start value" is assumed, not measured. What was measured more than 6 minutes before the time now is not known any more, whatever it says here. The work is how busy the processors really are, while that is known and under 85%, and else the load. How busy they are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. So the same device can look different from two computers. The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.
 - Spare Box: room for 3 more, up to 9 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
 - Laptop: busy: processors, 82% busy; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.9x its 10 cores, processors 82% busy (this decides), memory 32 of 64 GB free, 2 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
 - Build Box: full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 2 started or opened again in the last 15 minutes, measured 16:00

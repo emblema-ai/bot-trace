@@ -360,9 +360,28 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
   assert.ok(!JSON.stringify(now.roomForNewWorker).includes('37'), 'the newest reading alone')
 })
 
+/** So many hours as 0.21.0 stored them, the newest first: none or one or two workers, and what else ran there. */
+const stored = (load: (n: number) => number, used: (n: number) => number) => Array.from({ length: 27 }, (_, i) => ({ at: NOW - (i + 1) * HOUR, workers: i % 3, readings: 30, load: load(i % 3), used: used(i % 3), busy: null }))
+/** The device as the plugin reads it from its storage, with nothing running there now. */
+const reopened = (hours: ReturnType<typeof stored>) => normalizeSnapshot(JSON.parse(JSON.stringify(snapOf({ 'Build Box': at(1, 0.8, 0, hours) }))))!
+
+test('a device that 0.21.0 called full after a few workers beside other work has room again after the update', () => {
+  // With one or two workers there, somebody also built things: 0.21.0 made 8 cores and 16 GB of that for each.
+  const [box] = roomsOf(reopened(stored((n) => (n ? 14 : 1), (n) => (n ? 45 : 10))), NOW)
+  assert.equal(says(box), 'room: room for 4 more, up to 5 more if slower is all right')
+  assert.ok(roomLine(box, NOW).includes('; one worker counts as 2 cores and 8 GB (start value, too few hours with 4 or more workers); load 0.1x'), roomLine(box, NOW))
+  // Where only one of the two is known, each says for itself where it comes from.
+  const line = (hours: ReturnType<typeof stored>) => roomLine(roomsOf(reopened(hours), NOW)[0], NOW).split('; one worker ')[1].split('; load')[0]
+  assert.equal(line(stored((n) => (n ? 14 : 1), (n) => 10 + 3 * n)), 'counts as 2 cores and about 3 GB (cores: start value, too few hours with 4 or more workers; memory: learned from 27 hours with 0 to 2 workers)')
+  assert.equal(line(stored((n) => 1 + 1.2 * n, (n) => (n ? 45 : 10))), 'takes about 1.2 cores and 8 GB (cores: learned from 27 hours with 0 to 2 workers; memory: start value, too few hours with 4 or more workers)')
+  // On the device Bot Trace runs on, the real use can be known for an hour only, and the memory for longer.
+  const fresh = stored((n) => 1 + n, (n) => 10 + 3 * n).map((h, i) => ({ ...h, busy: i === 1 ? 0.2 : null }))
+  assert.equal(line(fresh as typeof fresh & ReturnType<typeof stored>), 'counts as 2 cores and about 3 GB (cores: start value, still learning; memory: learned from 27 hours with 0 to 2 workers)')
+})
+
 test('the rule in words has the numbers of the rule', () => {
   for (const part of ['reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 2 readings', 'last 5 minutes', 'half of its speed', 'the work that runs or waits', 'processors are still partly idle', 'known and under 85%', 'only for the device that Bot Trace runs on', 'different from two computers']) assert.ok(RULE_WORDS.includes(part), part)
-  for (const part of ['last 7 days', '2 cores and 8 GB', 'open for 2 hours', 'between 0.5 and 8 cores', 'between 1 and 16 GB']) assert.ok(LEARN_WORDS.includes(part), part)
+  for (const part of ['last 7 days', '2 cores and 8 GB', 'open for 2 hours', 'between 0.5 and 8 cores', 'between 1 and 16 GB', 'only if it shows with 4 or more workers']) assert.ok(LEARN_WORDS.includes(part), part)
   const line = roomLine(room({ usage: usage(steady(1, 20), 0.0999) }), NOW)
   assert.ok(line.includes('memory 6.4 of 64 GB free'), line)
   const from = (hours: number) => learnedWords(room(at(4, 0.5, 0, learned(hours, 1, 2))).oneWorker!)

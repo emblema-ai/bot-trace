@@ -3,7 +3,8 @@
 // what it rises by is the workers', and what stays is everything else. Of the processors that is their real use
 // where it is measured, and else the load. As the number can stay the same for hours, a short summary of each hour
 // is kept for a week. Medians throughout, and enough hours for them, so that no single peak and no odd hour moves
-// it. A computer that has just been started teaches nothing. Pure.
+// it. More than the start value is learned from many workers only: beside one or two, a build looks like theirs.
+// A computer that has just been started teaches nothing. Pure.
 import { HOUR, type Hour, type Reading, type Usage } from './model'
 
 const GB = 2 ** 30
@@ -25,6 +26,11 @@ export const LEARN = {
    * between 9 and 10 workers the rest of the load says more than the tenth. */
   leastEach: HOUR,
   apart: 1.5,
+  /** More than the start value counts only if times with so many workers say so too: compared with those of so many
+   * less, or, with nothing to compare, by all that is in use. What else runs there is divided by them, so it must
+   * change by so many times the start value to look like theirs. And with a value that is too low the room still
+   * shrinks as soon as the next workers work, while one that is too high keeps them away, so nothing better is learned. */
+  forMore: 4,
   /** For both, no hour may have more than this part of the weight: then a median can't be that of one odd hour. */
   mostOfOne: 1 / 2,
   /** One worker, in cores and in bytes, before anything is learned: at most this part of the computer. */
@@ -35,11 +41,13 @@ export const LEARN = {
 } as const
 
 /** `compared`: from times with few and with many workers, so it is about this. `shared`: all that is in use
- * divided by the workers, as nothing could be compared, so it is at most this. `start`: not learned yet. */
-export type Learned = { value: number; how: 'compared' | 'shared' | 'start' }
+ * divided by the workers, as nothing could be compared, so it is at most this. `start`: not learned yet. `few`: the
+ * start value too, as what was measured says more, but with too few workers to tell them from the rest. */
+export type Learned = { value: number; how: 'compared' | 'shared' | 'start' | 'few' }
+export const isLearned = ({ how }: Learned): boolean => how === 'compared' || how === 'shared'
 /** What one worker takes: `cores` of the processor (null where nothing says how much they do) and `memory` in
  * bytes. `learnedFrom`: how long it was measured for that, in ms, and the numbers of workers seen meanwhile: of the
- * processors, and of the memory only where they cannot be measured. */
+ * processors, and of the memory where only that is learned or measured. */
 export type Takes = { cores: Learned | null; memory: Learned; learnedFrom: number; seen: { least: number; most: number } | null }
 
 const hourOf = (at: number) => Math.floor(at / HOUR) * HOUR
@@ -104,9 +112,10 @@ function ofManyHours(rows: readonly Row[]): boolean {
   return Math.max(...hours.values()) <= LEARN.mostOfOne * weightOf(rows)
 }
 
-function learn(rows: readonly Row[], start: number, [least, most]: readonly [number, number]): Learned {
-  const busy = rows.filter((r) => r.workers > 0)
-  if (busy.reduce((sum, r) => sum + r.time, 0) < LEARN.leastTime || !ofManyHours(busy)) return { value: start, how: 'start' }
+/** What the times with at least so many workers say, compared with those of at least so many less. Null: too little. */
+function estimate(rows: readonly Row[], workers: number, [least, most]: readonly [number, number]): Learned | null {
+  const busy = rows.filter((r) => r.workers >= workers)
+  if (busy.reduce((sum, r) => sum + r.time, 0) < LEARN.leastTime || !ofManyHours(busy)) return null
   const within = (value: number) => Math.min(most, Math.max(least, value))
   const shared = median(busy.map((r) => ({ value: r.use / r.workers, weight: r.weight })))
   const by = new Map<number, Row[]>()
@@ -118,12 +127,21 @@ function learn(rows: readonly Row[], start: number, [least, most]: readonly [num
   const rises = seen.flatMap((few, i) =>
     seen
       .slice(i + 1)
-      .filter((many) => many.workers >= LEARN.apart * few.workers)
+      .filter((many) => many.workers >= LEARN.apart * few.workers && many.workers - few.workers >= workers)
       .map((many) => ({ value: (many.use - few.use) / (many.workers - few.workers), weight: Math.min(few.weight, many.weight) * (many.workers - few.workers) }))
   )
   const rise = rises.length > 0 ? median(rises) : 0
   // Nothing to compare, or it was busier without them: other work hides what they take.
   return rise > 0 && rise < shared ? { value: within(rise), how: 'compared' } : { value: within(shared), how: 'shared' }
+}
+
+function learn(rows: readonly Row[], start: number, limits: readonly [number, number]): Learned {
+  const all = estimate(rows, 1, limits)
+  if (!all) return { value: start, how: 'start' }
+  if (all.value <= start) return all
+  const many = estimate(rows, LEARN.forMore, limits)
+  if (!many) return { value: start, how: 'few' }
+  return many.value < all.value ? many : all
 }
 
 /** `every`: how long one reading stands for. */
@@ -144,11 +162,14 @@ export function takesOf(usage: Usage, every: number, now: number): Takes {
   const { start, startPart, limits } = LEARN
   const inMemory = rows((h) => h.used * GB)
   const ofCores = usage.readings.every((r) => r.load === null && r.busy === undefined) ? null : rows(inUse)
-  const counts = (ofCores ?? inMemory).map((r) => r.workers)
+  const cores = ofCores && learn(ofCores, Math.min(start.cores, startPart.cores * usage.cores), limits.cores)
+  const memory = learn(inMemory, Math.min(start.memory, startPart.memory * usage.total), limits.memory)
+  const from = ofCores && cores && (isLearned(cores) || !isLearned(memory)) ? ofCores : inMemory
+  const counts = from.map((r) => r.workers)
   return {
-    cores: ofCores && learn(ofCores, Math.min(start.cores, startPart.cores * usage.cores), limits.cores),
-    memory: learn(inMemory, Math.min(start.memory, startPart.memory * usage.total), limits.memory),
-    learnedFrom: (ofCores ?? inMemory).reduce((sum, r) => sum + r.time, 0),
+    cores,
+    memory,
+    learnedFrom: from.reduce((sum, r) => sum + r.time, 0),
     seen: counts.length > 0 ? { least: Math.min(...counts), most: Math.max(...counts) } : null
   }
 }
