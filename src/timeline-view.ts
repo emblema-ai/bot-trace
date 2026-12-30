@@ -85,7 +85,7 @@ function sumsHtml(s: Sums): string {
 }
 
 /** What was true while they waited for their bot: facts beside it, and no reasons. The most of it, for the line, and all. */
-function besideWords({ seen, rest, work, peer, checks }: Sums['beside']): { short: string; all: string } {
+function besideWords({ all, seen, rest, work, peer, checks }: Sums['beside']): { short: string; all: string } {
   const part = (ms: number) => percent(ms, seen)
   if (seen <= 0) return { short: '', all: '' }
   const facts = [
@@ -96,7 +96,8 @@ function besideWords({ seen, rest, work, peer, checks }: Sums['beside']): { shor
     ...(part(checks) > 0 ? [`the checks of its pull request ran for ${part(checks)}%`] : [])
   ]
   const short = part(Math.max(rest, work)) === 0 ? '' : rest >= work ? `the bot rested too for ${part(rest)}% of it` : `the bot was at work for ${part(work)}% of it`
-  return { short, all: `Meanwhile: ${facts.join(', ')}.` }
+  // A wait that began before the recording was looked at from then on only.
+  return { short, all: `${seen < 0.95 * all ? `Meanwhile, in the ${hours(seen)} of it that Bot Trace looked` : 'Meanwhile'}: ${facts.join(', ')}.` }
 }
 
 /** One line for each of those they waited for, five at most. The reasons are inside: a click on one shows only its workers. */

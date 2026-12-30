@@ -65,6 +65,10 @@ test('the sums on top are those of the bars: the three states, whom they waited 
   assert.deepEqual(reasons(inside), s.groups.flatMap((g) => g.why.map((w) => w.what)))
   for (const { what, ms } of s.groups.flatMap((g) => g.why)) assert.ok(text(inside).includes(`${WHY[what].label} ${hours(ms)}`), what)
   assert.ok(text(inside).includes(`Meanwhile: its bot rested too for ${rested}% of it, its bot was at work for ${Math.round((100 * s.beside.work) / s.beside.seen)}%, `))
+  // Of a wait that began before anybody looked, the parts are of the time since then, and that is said.
+  const early = normalizeTimeline(timelineData(madeTimeline([madeRound({ dispatch: 'ctx_o', bot: 'Docs Bot', title: 'Long', from: 120, steps: [['wrote', 120, { rest: 0.25, work: 0.25 }]] })]), 8, DEMO_NOW))!
+  for (const r of early.rounds) for (const span of r.spans) span.unseen = HOUR
+  assert.ok(text(show(early, {}, {}, 820, OPEN)).includes('Meanwhile, in the 1h of it that Bot Trace looked: its bot rested too for 50% of it, its bot was at work for 50%.'))
   // The bots add up to the same, and each to its items.
   const bots = rowsByBot(lanes, { why: null, over: 0 })
   near(sum(bots.map((b) => b.still)), s.still)
