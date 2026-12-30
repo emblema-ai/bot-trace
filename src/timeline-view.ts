@@ -230,13 +230,32 @@ function rowHtml(row: Row, g: Draw, i: TimelineInput, lines: string): string {
   )
 }
 
-/** How many workers of a bot were open, and how many of them at work. */
+/** The outline of what lies between two heights, over the parts of the period where there is any: one step after the other, so
+ * that its edge is around it and not between its parts. */
+function areaPath(parts: readonly { low: number; high: number }[], most: number): string {
+  let path = ''
+  for (let i = 0; i < parts.length; i++) {
+    if (parts[i].high === parts[i].low) continue
+    const start = i
+    while (i < parts.length && parts[i].high > parts[i].low) i++
+    const run = parts.slice(start, i).map((p, n) => ({ ...p, x: start + n }))
+    path += `M${start} ${most - run[0].high}${run.map((p) => `V${most - p.high}H${p.x + 1}`).join('')}${[...run].reverse().map((p) => `V${most - p.low}H${p.x}`).join('')}z`
+  }
+  return path
+}
+
+const SHADES = ['work', 'command', 'still', 'blank'] as const
+/** How many workers of a bot were open, and in which state: the shades of the bars, one on the other. */
 function crowdHtml(b: BotLanes, g: Draw): string {
   const n = 120
   const crowd = crowdOf(b.rows.flatMap((r) => r.lanes), g.d.from, g.d.at, n)
-  const most = Math.max(1, ...crowd.map((c) => c.open))
-  const path = (of: 'open' | 'atWork') => crowd.map((c, x) => (c[of] > 0 ? `M${x} ${most - c[of]}h1V${most}h-1z` : '')).join('')
-  return `<svg viewBox="0 0 ${n} ${most}" preserveAspectRatio="none" role="img"${attr('aria-label', `Up to ${plural(most, 'worker')} open at once`)}><path class="tl-open" d="${path('open')}"/><path class="tl-busy" d="${path('atWork')}"/></svg>`
+  const most = Math.max(1, ...crowd.map((c) => SHADES.reduce((sum, s) => sum + c[s], 0)))
+  const paths = SHADES.map((shade, i) => {
+    const below = (c: (typeof crowd)[number]) => SHADES.slice(0, i).reduce((sum, s) => sum + c[s], 0)
+    const path = areaPath(crowd.map((c) => ({ low: below(c), high: below(c) + c[shade] })), most)
+    return path && `<path class="tl-${shade}" d="${path}"/>`
+  })
+  return `<svg viewBox="0 0 ${n} ${most}" preserveAspectRatio="none" role="img"${attr('aria-label', `Up to ${plural(most, 'worker')} open at once`)}>${paths.join('')}</svg>`
 }
 
 function botHtml(b: BotLanes, g: Draw, i: TimelineInput, lines: string): string {
@@ -369,9 +388,8 @@ export const TIMELINE_CSS = `
 .tl-name b, .tl-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-name small { grid-column: 3; font-size: 11.5px; color: var(--orca-muted-foreground); }
 .tl-crowd { height: 32px; }
-.tl-crowd svg { position: absolute; inset: 2px 0 0; width: 100%; height: calc(100% - 2px); }
-.tl-open { fill: var(--tl-edge); fill-opacity: .55; }
-.tl-busy { fill: var(--tl-work); }
+.tl-crowd svg { position: absolute; inset: 2px 0 1px; width: 100%; height: calc(100% - 3px); overflow: visible; }
+.tl-crowd path { vector-effect: non-scaling-stroke; }
 .tl-label { min-width: 0; padding: 3px 10px 3px 29px; font-size: 12.5px; display: grid; grid-template-columns: minmax(0, max-content) auto auto 1fr; gap: 0 5px; align-items: baseline; }
 .tl-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-label em { font-style: normal; font-size: 11.5px; white-space: nowrap; color: var(--orca-muted-foreground); }

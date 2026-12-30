@@ -100,9 +100,32 @@ test('a follow-up is on the line of its chat, a worker with several items stands
   assert.equal((html.match(/#57</g) ?? []).length, 1)
   assert.ok(text(html).includes('#57 +1 more item'))
   assert.equal((html.match(/class="tl-line"/g) ?? []).length, 1, 'a thin line between its two rounds only')
-  // The number of workers at once, and of those at work.
-  const crowd = crowdOf(release.rows.flatMap((r) => r.lanes), d.from, d.at, 48)
-  assert.ok(Math.max(...crowd.map((c) => c.open)) === 3 && crowd.every((c) => c.atWork <= c.open))
+})
+
+test('the small picture beside a bot is its bars added up: in the same shades, one on the other, to the height of all that were open', () => {
+  const d = demoTimeline()
+  const bots = rowsByBot(lanesOf(d, EVERY), { why: null, over: 0 })
+  const lanes = bots[0].rows.flatMap((r) => r.lanes)
+  const crowd = crowdOf(lanes, d.from, d.at, 48)
+  const all = crowd.map((c) => c.work + c.command + c.still + c.blank)
+  assert.equal(Math.max(...all), 3)
+  crowd.forEach((c, i) => {
+    const at = d.from + ((i + 0.5) * (d.at - d.from)) / 48
+    const isIn = (s: { from: number; to: number }) => s.from <= at && s.to > at
+    assert.equal(all[i], lanes.filter((l) => l.rounds.some(isIn)).length)
+    assert.equal(c.still, lanes.filter((l) => l.rounds.some(isIn) && l.spans.some((s) => isIn(s) && standsStill(s.what))).length)
+  })
+  const drawn = [...show(d).matchAll(/tl-crowd">[^]*?<svg viewBox="0 0 120 (\d+)"[^>]*>([^]*?)<\/svg>/g)]
+  assert.equal(drawn.length, bots.length)
+  // The first bot has all three and the dashed frame, by the names that the bars have too. No shade is of its own.
+  assert.deepEqual([...drawn[0][2].matchAll(/class="([\w-]+)"/g)].map((m) => m[1]), ['tl-work', 'tl-command', 'tl-still', 'tl-blank'])
+  const bars = new Set([...show(d).matchAll(/class="tl-lane"><svg[^]*?<\/svg>/g)].flatMap(([svg]) => [...svg.matchAll(/<path class="([\w-]+)"/g)].map((m) => m[1])))
+  for (const [, most, paths] of drawn) {
+    for (const name of [...paths.matchAll(/class="([\w-]+)"/g)].map((m) => m[1])) assert.ok(bars.has(name), name)
+    const ys = [...paths.matchAll(/(?:V|M\d+ )([\d.-]+)/g)].map((m) => Number(m[1]))
+    assert.ok(Math.min(...ys) === 0 && Math.max(...ys) === Number(most), paths)
+  }
+  assert.ok(!/tl-(open|busy)/.test(PANEL_CSS))
 })
 
 test('the filters: a server, a bot, one reason, and only those that stood still for over an hour', () => {

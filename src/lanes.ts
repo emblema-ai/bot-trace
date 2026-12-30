@@ -152,13 +152,19 @@ export function sumsOf(lanes: readonly Lane[]): Sums {
   }
 }
 
-/** How many workers were open, and how many of them at work, in each of `n` parts of the period. */
-export function crowdOf(lanes: readonly Lane[], from: number, to: number, n: number): { open: number; atWork: number }[] {
+/** How many workers were in each state, in each of `n` parts of the period. `blank`: open, and nobody recorded what they did. */
+export type Crowd = Record<'work' | 'command' | 'still' | 'blank', number>
+export function crowdOf(lanes: readonly Lane[], from: number, to: number, n: number): Crowd[] {
   const step = (to - from) / n
   return Array.from({ length: n }, (_, i) => {
     const at = from + (i + 0.5) * step
     const isIn = (s: { from: number; to: number }) => s.from <= at && s.to > at
-    const open = lanes.filter((l) => l.rounds.some(isIn))
-    return { open: open.length, atWork: open.filter((l) => l.spans.some((s) => isIn(s) && !standsStill(s.what))).length }
+    const crowd: Crowd = { work: 0, command: 0, still: 0, blank: 0 }
+    for (const l of lanes) {
+      if (!l.rounds.some(isIn)) continue
+      const what = l.spans.find(isIn)?.what
+      crowd[what === undefined ? 'blank' : what === 'work' || what === 'command' ? what : 'still']++
+    }
+    return crowd
   })
 }
