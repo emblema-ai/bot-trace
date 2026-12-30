@@ -7,12 +7,13 @@ import { DEMO_NOW, demoList } from '../test/demo'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
 import { LIVE_NOW, liveSizeHosts } from '../test/live-size'
 import { demoMetrics } from '../test/demo-metrics'
-import { exampleSnapshot } from '../test/now-example'
+import { exampleSnapshot, exampleWorkers } from '../test/now-example'
 import { itemsDone } from './metrics'
 import { HOUR, buildModel, type NeedsYouItem, type StuckItem } from './model'
 import { MOST, nowOf, nowText, type Counted } from './now'
 import { toSnapshot, type LiveRow, type Snapshot } from './snapshot'
 import { DEFAULT_UI, renderApp } from './view'
+import type { WorkerNow } from './waits'
 
 /** The made-up metrics as if they were counted at that time, and pull requests of which only 24 hours are counted yet. */
 const demoCounted = (at: number): Counted => ({
@@ -179,12 +180,15 @@ test('nothing to report is said, not left out', () => {
   ])
 })
 
-test('30 bots take under 13 KB on a busy day, and under 15 KB whatever they have', () => {
+test('30 bots take under 14 KB on a busy day, and under 16 KB whatever they have', () => {
   const all = busy()
   // Every bot has seven live workers and two chats at work there, and every title is longer than its line.
   const day: Snapshot = { ...all, items: all.items.slice(0, 15), stuck: all.stuck.slice(0, 8), workingBots: all.workingBots.slice(0, 10), noWorker: all.noWorker.slice(0, 5), ownChats: all.ownChats.slice(0, 10), liveWorkers: all.liveWorkers.slice(0, 40), links: crowd({ bots: 30, pairs: 60 }).links }
-  assert.ok(bytes(textOf(day)) < 13 * 1024, `${bytes(textOf(day))} bytes`)
-  assert.ok(bytes(textOf(all)) < 15 * 1024, `${bytes(textOf(all))} bytes`)
+  const long = 'A long title with ümlauts, 漢字 and → arrows, that goes on for longer than any line of a list should be'
+  const still = Array.from({ length: 40 }, (_, i): WorkerNow => ({ ...exampleWorkers()[2], bot: `Bot ${i}`, title: long, since: CROWD_NOW - i * HOUR }))
+  const textWith = (snap: Snapshot) => nowText(nowOf(snap, undefined, still))
+  assert.ok(bytes(textWith(day)) < 14 * 1024, `${bytes(textWith(day))} bytes, ${bytes(textOf(day))} without`)
+  assert.ok(bytes(textWith(all)) < 16 * 1024, `${bytes(textWith(all))} bytes`)
 })
 
 test('a list that is cut says how many more and whose, and the JSON has all of it', () => {
@@ -384,10 +388,40 @@ test('what got done, as the Metrics tab counted it: with its time, its cautions,
   assert.equal(nowText(nowOf(NOTHING, { items, merged })), nowText(nowOf(NOTHING)))
 })
 
+test('the five longest waits of now and whom each waits for; the JSON has all of them, and no command is in either', () => {
+  const [, command, note, wrote] = exampleWorkers()
+  const ago = (minutes: number) => CROWD_NOW - minutes * 60_000
+  const workers: WorkerNow[] = [
+    { ...command, words: 'Run every test', tool: 'Bash' },
+    wrote,
+    note,
+    { ...wrote, what: 'limit', since: ago(55), until: CROWD_NOW + 40 * 60_000, item: { key: 'x', number: 7, title: 'x' }, title: 'The "limit" one' },
+    { ...wrote, what: 'item', since: ago(300), from: ago(20), bots: null },
+    { ...wrote, what: 'stopped', since: null, bot: null, title: null },
+    { ...wrote, what: 'unknown', since: ago(2) },
+    { ...wrote, what: null }
+  ]
+  const n = nowOf(NOTHING, undefined, workers)
+  assert.deepEqual(section(nowText(n), 'STANDING STILL'), [
+    'STANDING STILL: 6 workers, the longest first: who has the next move, not why that takes long',
+    '- 5h: Release Desk, "Compare the two price pages": its item is in Needs you, since 15:40',
+    '- 3h 10m: Release Desk, "Compare the two price pages": it wrote to its bot last. Its bot is at work',
+    '- 1h 40m: Docs Bot, "Rename the first guide": it only sent its bot a note, which wakes no bot, so perhaps nobody goes on. Its bot is at rest',
+    `- 55m: Release Desk, "The 'limit' one" (item 7): its account has reached its limit. The limit lifts 16:40`,
+    '- 2m: Release Desk, "Compare the two price pages": why is not known',
+    'and 1 more'
+  ])
+  assert.equal(n.standingStill.length, 6)
+  assert.deepEqual(n.standingStill[3], { bot: 'Release Desk', server: 'Build Box', title: 'The "limit" one', item: 7, since: '2026-12-14T15:05:00.000Z', reason: 'limit', words: 'its account has reached its limit', reasonSince: null, limitLifts: '2026-12-14T16:40:00.000Z', botChats: 'at work' })
+  assert.ok(!/Run every test|Bash/.test(JSON.stringify(n.standingStill)))
+  // Nobody stands still: no word of it.
+  assert.ok(!nowText(nowOf(NOTHING, undefined, [command])).includes('STANDING STILL'))
+})
+
 test('the example in the README is what the code prints', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
-  const text = textOf(exampleSnapshot())
-  for (const heading of ['ROOM FOR A NEW WORKER', 'RUNNING', 'WORKING TIME', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
+  const text = nowText(nowOf(exampleSnapshot(), undefined, exampleWorkers()))
+  for (const heading of ['ROOM FOR A NEW WORKER', 'RUNNING', 'STANDING STILL', 'WORKING TIME', 'ITEMS IN PROGRESS', 'MOVING WORK']) assert.ok(readme.includes(`\n${section(text, heading).join('\n')}\n`), `${heading} in README.md`)
 })
 
 test('moving work is what is not known to be done, and handoffs with a reply are told apart', () => {

@@ -95,7 +95,8 @@ function thisRest(round: Round, since: number): Span[] {
 /** Where the new state begins, when it is not the one of the last span. `before`: the reading before, if it was at most a few minutes ago. */
 function startOf(round: Round, w: WorkerNow, what: What, before: number | null, now: number): number {
   const end = round.spans.at(-1)?.to
-  const since = Math.min(now, w.since ?? end ?? before ?? now)
+  // Where Orca does not say it and nobody looked, only that it is so now is known.
+  const since = Math.min(now, w.since ?? (before === null ? now : (end ?? before)))
   // The start of the work says nothing of a command that ran in the middle of it.
   if (what === 'work') return Math.max(end ?? since, since)
   if (what === 'command') return since
@@ -160,8 +161,11 @@ function beside(s: Span, w: WorkerNow, from: number, to: number): void {
 const CHUNK_BYTES = 60_000
 /** Of the rounds that are over; the head and this stay under what is left of Orca's limit for a plugin. */
 const CHUNKS_BYTES = 330_000
-/** An open round with more spans than this is cut in two, so that what is stored every minute stays small. */
+/** An open round with more spans than this is cut in two, so that what is stored every minute stays small; and with fewer, if
+ * all the open ones together would be too much for one value of Orca's storage. */
 const MOST_SPANS = 100
+const KEPT_SPANS = 10
+const OPEN_BYTES = 130_000
 
 const sizes = new WeakMap<Round, number>()
 const sizeOf = (r: Round): number => {
@@ -226,8 +230,9 @@ export function record(t: Timeline, hosts: readonly HostData[], m: Model, work: 
     add(round, w, follows(mac), at)
   }
 
+  const most = OPEN_BYTES / Math.max(1, t.open.size)
   for (const [dispatch, round] of [...t.open]) {
-    if (round.spans.length > MOST_SPANS) split(t, round)
+    if (round.spans.length > MOST_SPANS || (round.spans.length > KEPT_SPANS && jsonBytes(packRound(round)) > most)) split(t, round)
     if (now.has(dispatch) || !read.has(round.mac)) continue
     const last = round.spans.at(-1)?.to ?? round.from
     const ends = known.get(dispatch)?.ends ?? []
@@ -251,7 +256,7 @@ export function record(t: Timeline, hosts: readonly HostData[], m: Model, work: 
 
 /** The older part of an open round goes to the rounds that are over, and the bar goes on in the rest. */
 function split(t: Timeline, round: Round): void {
-  const older = round.spans.splice(0, round.spans.length - 20)
+  const older = round.spans.splice(0, round.spans.length - KEPT_SPANS)
   const at = round.spans[0].from
   close(t, { ...round, to: at, end: null, spans: older })
   round.from = at

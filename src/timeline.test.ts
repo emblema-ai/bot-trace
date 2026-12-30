@@ -235,6 +235,21 @@ test('a worker that goes on for days: its older spans go to the store of what is
   assert.deepEqual([spans[0][1], spans.at(-1)![2]], [-0.5, 699])
 })
 
+test('200 open workers with much behind each: what is stored every minute stays under the limit of one value', () => {
+  const t = newTimeline(min(0))
+  const [laptop, server] = box({ since: -9 })
+  const ids = Array.from({ length: 200 }, (_, i) => `w${i}`)
+  const chat = { children: [{ id: 'c', kind: 'command', state: 'working', description: 'Run every test of the sample app on all three devices' }], mainAgent: { state: 'done' } }
+  const items = ids.map((id, i) => item(100 + i, [link(id)], { title: `An item with a title that is as long as many are, number ${i}` }))
+  let most = 0
+  for (let at = 0; at < 60; at++) {
+    read(t, at, [laptop, { ...server, items, workers: ids.map((id) => worker(id)), worktrees: [home('Docs Bot'), ...ids.map((id) => place(id, 'working', min(at - 0.5), at % 2 ? chat : {}))] }])
+    most = Math.max(most, storedBytes(packTimeline(t).head))
+  }
+  assert.ok(most < 200_000, `${most} bytes`)
+  assert.equal(t.open.size, 200)
+})
+
 /** Storage that refuses what Orca refuses; `fails`: the keys it cannot write. */
 function storage(initial: Record<string, unknown> = {}, fails: (key: string) => boolean = () => false) {
   const data = new Map(Object.entries(initial))

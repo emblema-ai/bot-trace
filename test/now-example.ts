@@ -4,6 +4,7 @@
 // and no Bot Trace. A test holds the README to what the code prints of it.
 import { HOUR } from '../src/model'
 import type { LiveRow, Snapshot, TraceRow } from '../src/snapshot'
+import type { WorkerNow } from '../src/waits'
 import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, tells, usage, workItem, workTimes } from './crowd'
 
 const ago = (minutes: number) => CROWD_NOW - minutes * 60_000
@@ -55,3 +56,16 @@ export function exampleSnapshot(): Snapshot {
     ]
   }
 }
+
+const still = (bot: string, title: string | null, number: number | null, what: WorkerNow['what'], minutes: number, more: Partial<WorkerNow> = {}): WorkerNow => ({
+  dispatch: `ctx_${minutes}`, key: `chat_${minutes}`, bot, mac: HOME[bot], title, item: number === null ? null : { key: `${HOME[bot]}:${number}`, number, title: 'An item' }, more: 0, began: null,
+  what, since: ago(minutes), from: null, words: null, tool: null, until: null, bots: 'rest', peer: false, checks: false, ...more
+})
+
+/** What these workers do, and whom the two at rest wait for. */
+export const exampleWorkers = (): WorkerNow[] => [
+  still('Release Desk', 'Build the installer for v2.5.0', 41, 'work', 3),
+  still('Release Desk', 'Run every test on the release branch', null, 'command', 25, { words: 'Run every test' }),
+  still('Docs Bot', 'Rename the first guide', null, 'note', 100),
+  still('Release Desk', 'Compare the two price pages', null, 'wrote', 190, { bots: 'work' })
+]

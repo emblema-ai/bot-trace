@@ -399,10 +399,10 @@ export function nowText(n: Now): string {
 
   type Still = Now['standingStill'][number]
   const stillLine = (s: Still) =>
-    `${s.since === null ? 'since when is not known' : age(s.since)}: ${s.bot ?? UNKNOWN}, ${s.title === null ? 'no title' : quote(s.title, 50)}${s.item === null ? '' : ` (item ${s.item})`}: ${s.words}` +
+    `${s.since === null ? 'since when is not known' : span(made - Date.parse(s.since))}: ${s.bot ?? UNKNOWN}, ${s.title === null ? 'no title' : quote(s.title, 40)}${s.item === null ? '' : ` (item ${s.item})`}: ${s.words}` +
     (s.reasonSince === null ? '' : `, since ${clock(s.reasonSince)}`) +
     (s.limitLifts === null ? '' : `. The limit lifts ${clock(s.limitLifts)}`) +
-    (waitsForBot(s.reason) && s.botChats !== null ? `. The bot's own chats are ${s.botChats}` : '')
+    (waitsForBot(s.reason) && s.botChats !== null ? `. Its bot is ${s.botChats}` : '')
 
   const answered = n.moving.filter((t) => t.answered)
   const held = new Map<string, Now['moving']>()
@@ -465,8 +465,9 @@ export function nowText(n: Now): string {
     '',
     ...(n.standingStill.length > 0
       ? [
-          `STANDING STILL: ${plural(n.standingStill.length, 'worker')}, the longest first. It says who has the next move, not why that takes long.`,
-          ...rows(n.standingStill, MOST.still, stillLine, (s) => s.bot ?? UNKNOWN),
+          `STANDING STILL: ${plural(n.standingStill.length, 'worker')}, the longest first: who has the next move, not why that takes long`,
+          ...n.standingStill.slice(0, MOST.still).map((s) => `- ${stillLine(s)}`),
+          ...(n.standingStill.length > MOST.still ? [`and ${n.standingStill.length - MOST.still} more`] : []),
           ''
         ]
       : []),

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test, type MockHost, type TestWorker } from 'orca/testing'
 import { fakeGitHub, mergedIn, mergesEvery } from '../test/fixtures/github'
 import { LOCAL_NAME, SERVER, localBots, localItems, localWorktrees, openItems, sample, serverBots, serverItems, sessions, workLists, workerRows } from '../test/fixtures/sample'
-import { readDetail, readList } from '../test/whole'
+import { readDetail, readList, whole } from '../test/whole'
 import { hostsToRead, itemLink, mostSet, serverSettings, type Runner } from './cli'
 import { renderDevicesTab } from './devices-view'
 import type { GitHubStatus } from './merged'
@@ -15,6 +15,7 @@ import { nowOf, nowText, type Now } from './now'
 import { NOW_JSON, NOW_TEXT } from './now-file'
 import type { Cores } from './processors'
 import { normalizeSnapshot } from './snapshot'
+import { normalizeTimeline, type TimelineData } from './timeline'
 import { HEAD_KEY, STORAGE_VALUE_MAX, partKey, storedBytes } from './store'
 import * as main from './worker'
 
@@ -1224,6 +1225,80 @@ test('while the storage cannot be read nothing is counted, and that is logged on
   broken = false
   await pass(3)
   assert.equal((await times())?.since, 5)
+})
+
+test('the record of what each worker did grows with every read of the minute, goes on after a restart, and is read for the tab', async () => {
+  const host = mockHost()
+  const calls: Call[] = []
+  // The one that waits for a command of its own is at work for its chat, and for the other the mail says what stopped it.
+  const w = await start(calls, undefined, host, { atWork: new Map() })
+  const ask = async (of: TestWorker, hours = 8): Promise<TimelineData | null> => {
+    const packed = await of.request('timeline.get', { hours })
+    return packed && normalizeTimeline(await whole(of, packed))
+  }
+  assert.equal(await ask(w), null, 'nothing is recorded before the first read')
+  await readList(w)
+  const pass = async (minute: number) => {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  await w.request('panel.seen', { visible: false })
+  for (let minute = 1; minute <= 6; minute++) await pass(minute)
+  const before = calls.length
+  const day = (await ask(w))!
+  assert.equal(calls.length, before, 'the tab reads nothing')
+  const of = (d: TimelineData, dispatch: string) => d.rounds.find((r) => r.dispatch === dispatch)!
+  assert.deepEqual([day.at, day.since, day.from, day.gaps], [NOW + 6 * 60_000, NOW, NOW - 8 * 3_600_000 + 6 * 60_000, []])
+  assert.deepEqual([of(day, 'ctx_qst001').mac, of(day, 'ctx_qst001').bot, of(day, 'ctx_qst001').item?.number, of(day, 'ctx_qst001').spans.map((s) => s.what)], [BOX, 'Docs Bot', 63, ['command']])
+  assert.deepEqual(of(day, 'ctx_lim001').spans.map((s) => s.what), ['limit'])
+  assert.equal(of(day, 'ctx_lim001').spans[0].until, Date.parse('2026-12-13T05:00:00Z'))
+  // Another period than those it offers is the usual one.
+  assert.equal((await ask(w, 7))!.from, day.from)
+  assert.equal((await ask(w, 72))!.from, NOW + 6 * 60_000 - 72 * 3_600_000)
+  // The lists of the bots without a worker are read once for what was before, and not again after a restart.
+  const lists = () => calls.filter((a) => a[1] === 'work').length
+  assert.equal(lists(), 2 + 9)
+  await w.deactivate()
+
+  const stored = JSON.parse(JSON.stringify(host.data().storage))
+  calls.length = 0
+  const again = await start(calls, undefined, mockHost({ storage: stored }))
+  assert.equal((await ask(again))!.since, NOW, 'it is there before the first read')
+  await again.request('panel.seen', { visible: false })
+  for (const minute of [30, 31, 32]) await pass(minute)
+  assert.equal(lists(), 2)
+  const later = (await ask(again))!
+  assert.deepEqual([later.since, later.gaps.map((g) => [(g.from - NOW) / 60_000, (g.to - NOW) / 60_000])], [NOW, [[6, 30], [6, 30]]])
+  // Its chat does not say since when it rests, so nothing says that it rested all that time.
+  assert.deepEqual(of(later, 'ctx_lim001').spans.map((s) => [s.what, (s.from - NOW) / 60_000, (s.to - NOW) / 60_000]), [['limit', 0, 6], ['limit', 30, 32]])
+})
+
+test('a record that cannot be read is not begun anew over the old one, and that is logged once; a store of an older version begins one', async () => {
+  let broken = true
+  const host: MockHost = mockHost({
+    storage: { 'timeline.v1': { version: 1, since: 5, servers: [], gaps: [], open: [], merged: [], prs: [], cut: null, older: true, chunks: [] } },
+    results: {
+      'storage.get': ({ key }: { key: string }) => {
+        if (broken && key.startsWith('timeline')) throw new Error('disk is away')
+        return { value: host.data().storage[key] ?? null }
+      }
+    }
+  })
+  const w = await start([], undefined, host)
+  assert.equal((await readList(w)).error, null)
+  await w.request('panel.seen', { visible: false })
+  const pass = async (minute: number) => {
+    clock = NOW + minute * 60_000
+    await main.runDuePass()
+  }
+  await pass(1)
+  await pass(2)
+  assert.deepEqual(w.logs.filter((l) => l.includes('timeline')), ['could not read the timeline: disk is away'])
+  assert.equal((host.data().storage['timeline.v1'] as { since: number }).since, 5)
+  broken = false
+  await pass(3)
+  const packed = await w.request('timeline.get', { hours: 8 })
+  assert.equal(normalizeTimeline(await whole(w, packed!))?.since, 5)
 })
 
 test('GitHub is asked only once the user has switched it on, while the Metrics tab asks, and never by a pass', async () => {
