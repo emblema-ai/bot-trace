@@ -11,7 +11,7 @@ export type Entry = {
 export const NEWS: readonly Entry[] = [
   {
     version: '0.25.0',
-    date: null,
+    date: '2026-12-30',
     lines: [
       'New tab "Timeline", the second one: what each of your workers did, on lines from left to right, by bot and by item, over the last 3, 8 or 24 hours or 3 days. A bar has three shades: at work, a command runs, and stands still. The layout of that name in the Graph tab is now called "Over time".',
       'On top it says how long the workers stood still and whom they waited for: you, their bot, a limit, or perhaps nobody. That is who has the next move, not why it takes long. Click a line for its reasons, a reason for its workers, and a bar for its waits.',
