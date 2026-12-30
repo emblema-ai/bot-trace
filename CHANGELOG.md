@@ -2,11 +2,11 @@
 
 ## 0.25.0
 
-- New tab "Timeline", the second one: what each of your workers did, on lines from left to right, by bot and by item, over the last 3, 8 or 24 hours or 3 days. A bar has three shades: at work, a command runs, and stands still.
-- On top it says how long the workers stood still and whom they waited for: you, their bot, a limit, or perhaps nobody. That is who has the next move, not why it takes long. What was true meanwhile, such as that the bot was at rest too, stands beside it. Click a reason for its workers, and a bar for its waits.
+- New tab "Timeline", the second one: what each of your workers did, on lines from left to right, by bot and by item, over the last 3, 8 or 24 hours or 3 days. A bar has three shades: at work, a command runs, and stands still. The layout of that name in the Graph tab is now called "Over time".
+- On top it says how long the workers stood still and whom they waited for: you, their bot, a limit, or perhaps nobody. That is who has the next move, not why it takes long. Click a line for its reasons, a reason for its workers, and a bar for its waits.
 - Orca keeps none of this, so Bot Trace writes it down once a minute from now on, for 3 days, on your computer. Of what ran before, it shows only the start and the end. It keeps titles, times and reasons, and never a message or a command.
 - The text for your bots has a short new part: the five workers that stand still the longest, and whom each waits for.
-- The layout "Timeline" in the Graph tab is now called "Over time", as the new tab has that name. It works as before, and stays picked if you had picked it.
+- A permission prompt is shown with its tool, no longer with the command.
 
 ## 0.24.1 (2026-12-30)
 

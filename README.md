@@ -267,25 +267,26 @@ shades:
   whom it waits for, if there is room.
 
 **On top is the sum of what shows**: how much of the time each state took, and for how much of the commands the checks of the
-worker's own pull request ran. Then whom they waited for while they stood still, the longest first:
+worker's own pull request ran. Then whom they waited for while they stood still, the longest first, on five lines at most.
+Click one for the reasons in it:
 
-| Reason | When |
+| Line | Its reasons |
 | --- | --- |
+| Its bot | The worker asked a question or for help, it wrote to its bot last, its bot has not read that yet, it stopped on an error, or it stopped without a report. |
 | You | A prompt in its chat waits for an answer, or its item is in Needs you. |
-| Its bot | It asked a question or for help, it wrote to its bot last, its bot has not read that yet, it stopped on an error, or it stopped without a report. |
-| Perhaps nobody | It only sent its bot a status message that answers none. Orca wakes no bot for that. |
-| The limit of its account | With the time it lifts, if Orca says it. |
-| A message it has not begun with | It came 2 minutes ago or more, and the chat still rests. |
+| Perhaps nobody | It only sent its bot a status message that answers none, and Orca wakes no bot for that. Or a message for it came 2 minutes ago or more, and it has not begun with it. |
+| A limit | Its account has reached its limit. A click on the bar says when it lifts, if Orca does. |
 | Not known | Nothing in Orca's data says it. |
 
-**This says who has the next move, and not why that takes long.** What was true meanwhile stands beside it as a fact: how
-long the bot rested too or was at work, and whether another worker of the item was at work. Whether a bot has read a message is
-known only from the Orca the bot lives on; if that does not say it, the reason is that the worker wrote last.
+**This says who has the next move, and not why that takes long.** What was true meanwhile stands beside it as a fact: for how
+much of the time the bot rested too or was at work, and inside the line whether another worker of the item was at work. Whether
+a bot has read a message is known only from the Orca the bot lives on; if that does not say it, the reason is that the worker
+wrote last.
 
 Click a reason to see only the workers that waited for it, and a bar for its longest waits and commands with their times. The
-filters pick the server, the bot and the period: 3, 8 or 24 hours, or 3 days. **Only workers that stood still for over 1
-hour** leaves out the rest. A green diamond is a merged pull request and a red cross a worker that failed. The small
-picture beside a bot shows how many of its workers were open, and in the full shade how many of them were at work. Follow-ups
+filters pick the server, the bot and the period: 3, 8 or 24 hours, or 3 days. **Only those that stood still over 1 hour**
+leaves out the rest. A green diamond is a merged pull request and a red cross a worker that failed. The small picture beside
+a bot is its bars added up, in the same three shades one on the other: its height is how many of its workers were open. Follow-ups
 in the same chat are on one line, and a worker with several items stands once, with the first it was seen with.
 
 **Orca keeps none of this, so Bot Trace writes it down**, once a minute, from what it reads anyway. So:
@@ -294,9 +295,10 @@ in the same chat are on one line, and a worker with several items stands once, w
   looks them up once, in the list of work of each bot.
 - When a state began is as exact as Orca says it. When a worker ended is exact if it sent a report. The rest is exact to
   about a minute, and what takes less than a minute can be missed.
-- While Orca is closed, the computer sleeps or a server does not answer, nothing is written down. The tab says for how long. A
+- While Orca is closed, the computer sleeps or a server does not answer, nothing is written down. The tab says when. A
   worker that rested all that time still counts, as its chat says since when it does.
-- Workers that are done while their chat is still open do not count, and the tab says how many those are.
+- Workers that are done while their chat is still open do not count. How many those are stands below the bars, and so does
+  since when it records.
 
 **What it keeps**, for 3 days, in Bot Trace's own storage on your computer: when each round of a worker began and ended, its
 title, its bot, its server, the number and title of its item, what it did from when to when, and whom it waited for. Of a command it
