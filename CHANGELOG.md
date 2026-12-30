@@ -1,6 +1,6 @@
 # What's new in Bot Trace
 
-## 0.24.0
+## 0.24.0 (2026-12-30)
 
 - In the Devices tab, a device now has the same number on all your devices, and the list has the same order. Before, each one knew the real use of its processors only for itself and went by the load of the others, which can be several times higher: so each took itself for free and the others for full.
 - For that, every device needs this version, so update Bot Trace on each. It writes a line of numbers about its device into its own log every 2 minutes, with no name and no text in it, and those on your other devices read it. This needs no new permission.
