@@ -372,8 +372,13 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     explain: true,
     deviceDetails: true,
     quietBots: false,
+    hours: 8,
+    longWaits: false,
     known: NEWS[1].version
   })
+  // The Timeline has a period of its own, and only those it offers.
+  for (const [hours, is] of [[24, 24], ['24', 8], [5, 8], [undefined, 8]]) assert.equal(normalizeUi({ hours }).hours, is)
+  assert.deepEqual([normalizeUi({ longWaits: true }).longWaits, normalizeUi({ longWaits: 'yes' }).longWaits], [true, false])
   // 0.6.0 stored its legend open for everybody: that is not somebody who asked for this one.
   assert.equal(normalizeUi({ legend: true }).explain, false)
 })
@@ -516,21 +521,21 @@ test('Layout is the last choice of the filter row, on the Graph tab only, and Ci
   assert.deepEqual(names.map((n) => n.label), ORDER)
   assert.deepEqual(names.filter((n) => n.picked).map((n) => n.value), ['circle'])
   assert.deepEqual([...view().matchAll(/data-filter="(\w+)"/g)].map((m) => m[1]).slice(-1), ['layout'])
-  for (const tab of ['metrics', 'devices', 'news'] as const) assert.equal(menu(view({ tab })), undefined, tab)
+  for (const tab of ['timeline', 'metrics', 'devices', 'news'] as const) assert.equal(menu(view({ tab })), undefined, tab)
 })
 
 test('who has not picked a layout sees Circle: with nothing stored, and with what 0.11.0 stored', () => {
   assert.deepEqual([DEFAULT_LAYOUT, DEFAULT_UI.layout, normalizeUi(null).layout, normalizeUi({}).layout], ['circle', 'circle', 'circle', 'circle'])
   // All that 0.11.0 kept, which had no layouts: the rest stays as the user left it.
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
-  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true, quietBots: false, known: NEWS[1].version })
+  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true, quietBots: false, hours: 8, longWaits: false, known: NEWS[1].version })
   assert.match(view(normalizeUi(old)), /<option value="circle" selected>/)
 })
 
 test('who still has the removed layout "graph" stored sees Circle, picked in the menu, and keeps all the rest', () => {
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'graph', ring: null, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
   const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
-  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true, quietBots: false, known: NEWS[1].version })
+  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true, quietBots: false, hours: 8, longWaits: false, known: NEWS[1].version })
   assert.equal(view(ui), view({ ...ui, layout: 'circle' }))
   assert.deepEqual([...menu(view(ui))!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
   assert.ok(!menu(view(ui))!.includes('"graph"'))
@@ -540,7 +545,7 @@ test('who still has the removed layout "graph" stored sees Circle, picked in the
 
 test('who had picked "Working time", which is a part of the Circle now, sees the Circle, picked in the menu, and keeps all the rest', () => {
   const ring = { talk: ['Release Desk', 'Docs Bot'], quiet: ['Test Bench'], at: FIXTURE_NOW }
-  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'time', ring, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true, deviceDetails: false, quietBots: true, known: NEWS[1].version }
+  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'time', ring, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true, deviceDetails: false, quietBots: true, hours: 72, longWaits: true, known: NEWS[1].version }
   const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
   assert.deepEqual(ui, { ...old, layout: 'circle' })
   const snapshot: Snapshot = { ...fixtureList().snapshot!, workTimes: workTimes([['Release Desk', BOX, 30, 90]]) }

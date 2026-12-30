@@ -17,6 +17,8 @@ import type { ListAnswer } from './protocol'
 import { QUIET_CSS, renderQuiet, withoutQuiet } from './quiet-view'
 import { countedSince, hours, notRead, partsOf, stuckDot, timeByBot, timeDot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
+import { HOURS_LABEL, NO_TIMELINE, TIMELINE_CSS, isTimelineHours, renderTimelineTab, type TimelineHours, type TimelineState } from './timeline-view'
+import { TIMELINE_HOURS } from './timeline'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
 import {
   ALL,
@@ -34,9 +36,9 @@ import {
   type TraceRow
 } from './snapshot'
 
-export type Tab = 'graph' | 'metrics' | 'devices' | 'news'
+export type Tab = 'graph' | 'timeline' | 'metrics' | 'devices' | 'news'
 /** The tabs in their order, with their names: only here. */
-export const TABS: Record<Tab, string> = { graph: 'Graph', metrics: 'Metrics', devices: 'Devices', news: "What's new" }
+export const TABS: Record<Tab, string> = { graph: 'Graph', timeline: 'Timeline', metrics: 'Metrics', devices: 'Devices', news: "What's new" }
 export const isTab = (v: unknown): v is Tab => typeof v === 'string' && Object.hasOwn(TABS, v)
 
 /** The tab a key of the tab row goes to from this one: the arrows go round the ends. Null: not one of its keys. */
@@ -77,6 +79,10 @@ export type UiState = {
   deviceDetails: boolean
   /** The names of the quiet bots under the Circle: closed until somebody opens them. */
   quietBots: boolean
+  /** The period of the Timeline tab, which is a shorter one than that of the others, and whether it shows only the workers that
+   * stood still for over an hour. */
+  hours: TimelineHours
+  longWaits: boolean
   /** Up to which version the user knows what is new (news.ts). */
   known: string
 }
@@ -94,6 +100,8 @@ export const DEFAULT_UI: UiState = {
   explain: false,
   deviceDetails: true,
   quietBots: false,
+  hours: 8,
+  longWaits: false,
   known: VERSION
 }
 
@@ -116,6 +124,8 @@ export function normalizeUi(value: unknown): UiState {
     // What a version before 0.17.1 stored does not have it.
     deviceDetails: v.deviceDetails !== false,
     quietBots: v.quietBots === true,
+    hours: isTimelineHours(v.hours) ? v.hours : DEFAULT_UI.hours,
+    longWaits: v.longWaits === true,
     known: knownVersion(value)
   }
 }
@@ -168,6 +178,8 @@ export type ViewInput = {
   folds?: ReadonlySet<string>
   /** What the Metrics tab shows, and whether the worker reads it anew. */
   metrics?: MetricsState
+  /** What the Timeline tab shows. */
+  timeline?: TimelineState
   /** Analyze it: how far the user is with it, and the numbers that would go along. */
   analyze?: AnalyzeState
   analysis?: AnalysisData | null
@@ -390,17 +402,32 @@ function tabBar(ui: UiState): string {
   )
 }
 
-/** `layout`: how the bots are drawn, only where they are. */
-function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters, layout: LayoutName | null = null): string {
+/** `layout`: how the bots are drawn, only where they are. `period`: another choice of periods. */
+function filterBar(of: { macs: readonly string[]; bots: readonly string[] }, f: Filters, layout: LayoutName | null = null, period: string | null = null): string {
   return (
     '<div class="filters">' +
     (of.macs.length > 1 ? `<select data-filter="mac" aria-label="Server" title="Server">${options(of.macs, f.mac, 'Every server')}</select>` : '') +
     `<select data-filter="bot" aria-label="Bot" title="Bot">${options(of.bots, f.bot, 'Every bot')}</select>` +
-    `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${f.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${f.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>` +
+    (period ?? `<select data-filter="window" aria-label="Period" title="Period"><option value="24h"${f.window === '24h' ? ' selected' : ''}>Last 24 hours</option><option value="7d"${f.window === '7d' ? ' selected' : ''}>Last 7 days</option></select>`) +
     (layout
       ? `<select data-filter="layout" aria-label="Layout" title="Layout">${(Object.keys(LAYOUTS) as LayoutName[]).map((l) => `<option value="${l}"${l === layout ? ' selected' : ''}>${LAYOUTS[l]}</option>`).join('')}</select>`
       : '') +
     '</div>'
+  )
+}
+
+/** The Timeline has its own period: what one looks for there is hours old and not days. */
+function timelineHeader(v: ViewInput, snap: Snapshot | null, error: string | null): string {
+  const { ui, now } = v
+  const select = `<select data-filter="hours" aria-label="Period" title="Period">${TIMELINE_HOURS.map((h) => `<option value="${h}"${h === ui.hours ? ' selected' : ''}>${HOURS_LABEL[h]}</option>`).join('')}</select>`
+  return (
+    '<header class="top">' +
+    titleRow(v.busy ? 'reading…' : snap ? `read ${span(now - snap.generatedAt)} ago` : '', v.busy, 'Read every Orca now, items included') +
+    tabBar(ui) +
+    (snap ? filterBar(snap, filtersOf(ui), null, select) : '') +
+    [v.requestError, v.answer?.error, error].filter((e) => !!e).map((e) => `<div class="callout danger">${esc(String(e))}</div>`).join('') +
+    newsLine(ui.known) +
+    '</header>'
   )
 }
 
@@ -893,6 +920,11 @@ export function renderApp(input: ViewInput): string {
       const analyze = { button: analyzeButton(a), preview: state.data && analysis ? analyzePreview(a, analysis, analyzedPart(state.data, filters), folds.has(DATA_FOLD)) : '' }
       return page(metricsHeader(input, state), renderMetricsTab({ state, filters, timeZone, opens: input.opens ?? {}, folds, now: input.now, analyze }))
     }
+    if (v.ui.tab === 'timeline' && !v.ui.trace) {
+      const state = v.timeline ?? NO_TIMELINE
+      const { mac, bot, longWaits: long } = v.ui
+      return page(timelineHeader(v, snap, state.error), renderTimelineTab({ state, mac, bot, long, width: v.width, timeZone: v.timeZone ?? HERE, macs: snap?.macs ?? [], bots: current.bots, opens: current.states, folds: current.folds }))
+    }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     let body: string
     if (v.ui.trace) body = renderTrace(v.detail, snap, v.ui, v.now, v.earlier ?? 0)
@@ -942,7 +974,9 @@ h3 { font-size: 12px; margin: 12px 0 4px; color: var(--orca-muted-foreground); f
 .btn.ghost { background: transparent; border-color: transparent; color: var(--orca-muted-foreground); padding-left: 0; }
 .tabs { display: flex; gap: 2px; margin: 10px 0 8px; border-bottom: 1px solid var(--orca-border); }
 .tab { font: inherit; font-weight: 600; white-space: nowrap; padding: 6px 10px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--orca-muted-foreground); cursor: pointer; }
-@media (max-width: 360px) { .tab { padding-inline: 6px; } }
+@media (max-width: 420px) { .tab { padding-inline: 6px; } }
+@media (max-width: 370px) { .tabs { gap: 0; } .tab { padding-inline: 3px; } }
+@media (max-width: 330px) { .tab { padding-inline: 2px; font-size: 11.5px; } }
 .tab[aria-selected="true"] { color: var(--orca-foreground); border-bottom-color: var(--orca-primary); }
 .filters { display: flex; gap: 6px; font-size: 12px; }
 .filters select { font: inherit; color: var(--orca-foreground); background: var(--orca-background); border: 1px solid var(--orca-input); border-radius: var(--orca-radius, 6px); padding: 2px 4px; flex: 1 1 0; min-width: 0; height: 26px; }
@@ -1153,4 +1187,4 @@ button.chip:hover { filter: brightness(1.2); }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
-${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}${NEWS_CSS}${QUIET_CSS}`
+${LAYOUT_CSS}${TIMELINE_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}${NEWS_CSS}${QUIET_CSS}`

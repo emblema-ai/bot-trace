@@ -23,6 +23,9 @@ import { readMetrics, readSnapshot } from './store'
 import { edgeId, standsOut } from './graph'
 import { NO_METRICS, pickedOnly, reportFor, type MetricsState } from './metrics-view'
 import { isLayout } from './layouts'
+import { normalizeTimeline } from './timeline'
+import { NO_TIMELINE, isTimelineHours, type TimelineState } from './timeline-view'
+import { WHATS } from './waits'
 import { keepRing } from './ring'
 import { DEFAULT_UI, PAGE, PANEL_CSS, filtersOf, isTab, normalizeUi, renderApp, selectionAfterFilter, showingBot, tabAfter, type OpenState, type UiState } from './view'
 
@@ -43,6 +46,7 @@ let earlier = 0
 let width = 0
 let opens: Record<string, OpenState> = {}
 let metrics: MetricsState = NO_METRICS
+let timeline: TimelineState = NO_TIMELINE
 let analyze: AnalyzeState = NO_ANALYSIS
 /** The numbers the preview shows, so that what is sent is what the user saw. */
 let analysis: AnalysisData | null = null
@@ -148,7 +152,7 @@ function render(): void {
     const f = filtersOf(ui)
     const only = data ? pickedOnly(data, f) : null
     analysis = analyze.step === 'preview' && data && only ? analysisData(reportFor(data, f, TIME_ZONE), only, mergedFor(metrics.github, f.window, only.server !== null || only.bot !== null)) : null
-    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, newsSince, metrics, analyze, analysis, timeZone: TIME_ZONE })
+    root.innerHTML = renderApp({ answer, busy, requestError, detail, ui, now: Date.now(), width, earlier, opens, folds, device, newsSince, metrics, timeline, analyze, analysis, timeZone: TIME_ZONE })
   } catch (err) {
     // Never a blank panel: say what failed and keep Refresh, which asks the worker anew.
     const text = message(err).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -299,6 +303,22 @@ async function loadGitHub(ask: () => Promise<GitHubStatus>): Promise<void> {
 async function turnGitHub(on: boolean): Promise<void> {
   await loadGitHub(() => orca.plugin.request('github.turn', { on }, TIMEOUT))
   if (document.activeElement === document.body) root.querySelector<HTMLElement>('[data-action="github"]')?.focus({ preventScroll: true })
+}
+
+const onTimeline = () => ui.tab === 'timeline' && !ui.trace
+
+/** What the worker recorded, for the period that shows. It reads nothing for this. */
+async function loadTimeline(): Promise<void> {
+  const { hours } = ui
+  try {
+    const packed = await orca.plugin.request('timeline.get', { hours }, TIMEOUT)
+    const data = packed && normalizeTimeline(await whole(packed))
+    // The user may have picked another period meanwhile, which has its own answer.
+    if (hours === ui.hours) timeline = { ...timeline, data, error: null }
+  } catch (err) {
+    timeline = { ...timeline, error: message(err) }
+  }
+  if (onTimeline()) render()
 }
 
 async function loadDetail(id: string): Promise<void> {
@@ -497,6 +517,13 @@ function reveal(el: Element | null | undefined, block: ScrollLogicalPosition): v
 function showTab(tab: UiState['tab']): void {
   update({ tab, trace: null })
   if (tab === 'metrics') void loadMetrics()
+  if (tab === 'timeline') void loadTimeline()
+}
+
+/** A bar whose waits show below it, or the reason that the bars are for. */
+function pickInTimeline(next: Partial<TimelineState>): void {
+  timeline = { ...timeline, ...next }
+  render()
 }
 
 /** Folds a card open or shut. Shutting a long one keeps its top in view. */
@@ -563,6 +590,8 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'device-details') update({ deviceDetails: !ui.deviceDetails })
   else if (data.action === 'quiet-bots') update({ quietBots: !ui.quietBots })
+  else if (data.action === 'timeline-pick') pickInTimeline({ lane: data.lane === timeline.lane ? null : (data.lane ?? null) })
+  else if (data.action === 'timeline-why') pickInTimeline({ why: data.why === timeline.why ? null : (WHATS.find((w) => w === data.why) ?? null) })
   else if (data.action === 'copy') void copyCommand(data.text ?? '')
   else if (data.action === 'news') leaveNewsLine({ tab: 'news' })
   else if (data.action === 'news-close') leaveNewsLine(knowNews())
@@ -642,12 +671,16 @@ root.addEventListener('change', (event) => {
     update({ showStatus: (el as HTMLInputElement).checked })
     return
   }
+  if (el.dataset.action === 'timeline-long') return update({ longWaits: (el as HTMLInputElement).checked })
   if (el.dataset.field === 'analyze-workspace') return setAnalyze({ workspace: el.value })
   if (el.dataset.field === 'analyze-show') return setAnalyze({ show: (el as HTMLInputElement).checked })
   const filter = el.dataset.filter
   if (filter === 'mac' || filter === 'bot') update({ [filter]: el.value, selection: keptSelection() })
   else if (filter === 'window') update({ window: el.value === '7d' ? '7d' : '24h' })
-  else if (filter === 'layout' && isLayout(el.value)) update({ layout: el.value })
+  else if (filter === 'hours' && isTimelineHours(Number(el.value))) {
+    update({ hours: Number(el.value) as UiState['hours'] })
+    void loadTimeline()
+  } else if (filter === 'layout' && isLayout(el.value)) update({ layout: el.value })
 })
 
 root.addEventListener('input', (event) => {
@@ -707,6 +740,7 @@ orca.plugin.on('github.updated', (status) => {
 // After each pass: reload what changed, or only move "read … ago" on (unless the last reload
 // failed, so what is shown may be old).
 orca.plugin.on('trace.updated', (event) => {
+  if (onTimeline()) void loadTimeline()
   const snap = answer?.snapshot
   if (event?.changed === false && snap && answer && !requestError) {
     answer = { ...answer, snapshot: { ...snap, generatedAt: event.generatedAt } }
@@ -752,6 +786,7 @@ async function start(): Promise<void> {
   render()
   if (ui.trace) void loadDetail(ui.trace)
   if (onMetrics()) void loadMetrics()
+  if (onTimeline()) void loadTimeline()
   await loadList()
 }
 

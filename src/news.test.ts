@@ -114,8 +114,8 @@ test('the tab needs nothing that was read: no filter, no counts, and it shows be
   }
 })
 
-test('the four tabs in their order, one stop for the Tab key, named for a screen reader', () => {
-  assert.deepEqual(Object.values(TABS), ['Graph', 'Metrics', 'Devices', "What's new"])
+test('the five tabs in their order, one stop for the Tab key, named for a screen reader', () => {
+  assert.deepEqual(Object.values(TABS), ['Graph', 'Timeline', 'Metrics', 'Devices', "What's new"])
   for (const at of Object.keys(TABS) as Tab[]) {
     const html = show({ tab: at })
     const row = /<div class="tabs" role="tablist" aria-label="Bot Trace">(.*?)<\/div>/.exec(html)![1]
@@ -128,9 +128,11 @@ test('the four tabs in their order, one stop for the Tab key, named for a screen
   // Over a trace no tab shows, so there is no page of one; the keyboard still gets to the tabs.
   const trace = show({ trace: 'tr_1' })
   assert.ok(!/tabpanel|aria-controls="tab-page"|aria-selected="true"/.test(trace) && trace.includes('tabindex="0">Graph<'))
-  // In one line at 340 px and at 300: 6 px at each side of a name, and 2 between two of them.
-  const row = Object.values(TABS).reduce((sum, name) => sum + textWidth(name, 13) + 12, 3 * 2)
-  assert.ok(row <= 300 - 24, `${row} px`)
+  // In one line at 340 px, with 3 px at each side of a name, and at 300 in smaller letters with 2.
+  for (const [width, size, side] of [[340, 13, 3], [300, 11.5, 2]]) {
+    const row = Object.values(TABS).reduce((sum, name) => sum + textWidth(name, size) + 2 * side, 0)
+    assert.ok(row <= width - 24, `${row} px at ${width}`)
+  }
 })
 
 test('the tab that is gone is named nowhere: not in the panel, the README, the store or the text for the bots', () => {

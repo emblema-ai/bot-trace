@@ -19,7 +19,7 @@ const marked = (p: Page) => heads(p, '>New<')
 const unfolded = (p: Page) => heads(p, 'aria-expanded="true"')
 
 test('a stored setting with the tab that is gone opens the Graph, and everything else in it is kept', async () => {
-  const old = { tab: 'ball', mac: 'Build Box', bot: 'Docs Bot', window: '7d', layout: 'lines', ring: null, selection: { kind: 'node', id: 'Docs Bot' }, trace: null, showStatus: true, explain: true, deviceDetails: false, quietBots: true, known: NEWS[1].version }
+  const old = { tab: 'ball', mac: 'Build Box', bot: 'Docs Bot', window: '7d', layout: 'lines', ring: null, selection: { kind: 'node', id: 'Docs Bot' }, trace: null, showStatus: true, explain: true, deviceDetails: false, quietBots: true, hours: 24, longWaits: true, known: NEWS[1].version }
   const p = await open(old)
   assert.equal(tabOf(p), 'graph')
   assert.ok(p.html.includes('<h2>Docs Bot</h2>') && p.html.includes('<option value="lines" selected>'))
@@ -44,7 +44,7 @@ test('the line after an update leads to What\'s new, which marks what came since
   assert.equal(storedKnown(p), VERSION)
   for (let i = 0; i < 3; i++) await p.pass(5)
   assert.deepEqual(marked(p), versions(0, 2), 'a redraw is no new visit')
-  for (const tab of ['graph', 'metrics', 'devices']) {
+  for (const tab of ['graph', 'timeline', 'metrics', 'devices']) {
     await p.click(`[data-tab="${tab}"]`)
     assert.ok(!p.html.includes(LINE), tab)
   }
@@ -140,11 +140,11 @@ test('the arrow keys go along the tabs and only Enter opens one', async () => {
   const p = await open(after(VERSION))
   p.find('[data-tab="graph"]').focus()
   const [draws, seen] = [p.draws, [] as (string | undefined)[]]
-  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'Home', 'End']) {
+  for (const key of ['ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'Home', 'End']) {
     await p.press(key)
     seen.push(p.focused.dataset.tab)
   }
-  assert.deepEqual(seen, ['metrics', 'devices', 'news', 'graph', 'news', 'graph', 'news'])
+  assert.deepEqual(seen, ['timeline', 'metrics', 'devices', 'news', 'graph', 'news', 'graph', 'news'])
   assert.deepEqual([p.draws, tabOf(p)], [draws, 'graph'], 'passing a tab reads nothing')
   await p.pass(1)
   assert.equal(p.focused.dataset.tab, 'news', 'a redraw leaves the focus there')

@@ -1,0 +1,157 @@
+// What the Timeline tab shows of the record (timeline.ts): the rounds of one chat on one line, the lines by item and the
+// items by bot, all of it for the picked period, and the sums over it. Pure.
+import type { Round, RoundItem, Span, TimelineData } from './timeline'
+import { byName } from './parts'
+import { ALL } from './snapshot'
+import { standsStill, waitsForBot, type What } from './waits'
+
+/** One chat of a worker with all its rounds in the period. `rounds`: when each ran, with a line between them. */
+export type Lane = {
+  key: string
+  bot: string | null
+  mac: string
+  title: string | null
+  item: RoundItem | null
+  /** How many items more it has than the one it stands with. */
+  more: number
+  from: number
+  /** Null: it is still open. */
+  to: number | null
+  end: Round['end']
+  /** Where it began, also before the period. */
+  began: number
+  rounds: { from: number; to: number }[]
+  spans: Span[]
+  still: number
+}
+export type Row = { key: string; item: RoundItem | null; lanes: Lane[]; still: number }
+export type BotLanes = { bot: string | null; rows: Row[]; still: number; open: number; atWork: number }
+
+const COUNTS = ['rest', 'work', 'peer', 'checks', 'unseen'] as const
+export const lengthOf = (s: { from: number; to: number }): number => s.to - s.from
+
+/** The part of a span between these two times; what was counted beside it goes by the part. */
+function within(s: Span, from: number, to: number): Span | null {
+  const cut = { ...s, from: Math.max(s.from, from), to: Math.min(s.to, to) }
+  if (cut.to <= cut.from) return null
+  const part = lengthOf(cut) / lengthOf(s)
+  for (const k of COUNTS) cut[k] = s[k] * part
+  return cut
+}
+
+const timeIn = (spans: readonly Span[], is: (what: What) => boolean): number => spans.reduce((sum, s) => sum + (is(s.what) ? lengthOf(s) : 0), 0)
+
+/** The rounds that the server and the bot of the filter leave, by chat. A chat that worked for two bots has a lane with each. */
+export function lanesOf(d: TimelineData, only: { mac: string; bot: string }): Lane[] {
+  const by = new Map<string, Round[]>()
+  for (const r of d.rounds) {
+    if ((only.mac !== ALL && r.mac !== only.mac) || (only.bot !== ALL && r.bot !== only.bot) || r.from >= d.at || (r.to ?? d.at) <= d.from) continue
+    const key = `${r.bot ?? ''} ${r.key}`
+    by.set(key, [...(by.get(key) ?? []), r])
+  }
+  return [...by].map(([key, rounds]): Lane => {
+    rounds.sort((a, b) => a.from - b.from)
+    const last = rounds.reduce((a, b) => ((b.to ?? Infinity) >= (a.to ?? Infinity) ? b : a))
+    const items = new Map(rounds.flatMap((r) => (r.item ? [[r.item.key, r.item] as const] : [])))
+    const [first] = items.values()
+    const spans = rounds.flatMap((r) => r.spans.flatMap((s) => within(s, d.from, d.at) ?? []))
+    const runs: Lane['rounds'] = []
+    for (const r of rounds) {
+      const run = { from: Math.max(d.from, r.from), to: Math.min(d.at, r.to ?? d.at) }
+      const before = runs.at(-1)
+      if (before && run.from <= before.to) before.to = Math.max(before.to, run.to)
+      else if (run.to > run.from) runs.push(run)
+    }
+    return {
+      key,
+      bot: last.bot,
+      mac: last.mac,
+      title: last.title ?? rounds.find((r) => r.title !== null)?.title ?? null,
+      item: first ?? null,
+      more: Math.max(items.size - 1, ...rounds.map((r) => r.more)),
+      from: runs[0]?.from ?? d.from,
+      to: last.to,
+      end: last.end,
+      began: rounds[0].from,
+      rounds: runs,
+      spans,
+      still: timeIn(spans, standsStill)
+    }
+  })
+}
+
+/** By bot, and by item: those that stood still longest are first, as they are what one looks for. `why`: the time for that reason
+ * alone counts, and who never waited for it is left out. */
+export function rowsByBot(lanes: readonly Lane[], of: { why: What | null; over: number }): BotLanes[] {
+  const stood = (l: Lane) => (of.why === null ? l.still : timeIn(l.spans, (w) => w === of.why))
+  const bots = new Map<string | null, Map<string, Row>>()
+  for (const l of lanes) {
+    const still = stood(l)
+    if (still < of.over || (of.why !== null && still === 0)) continue
+    const rows = bots.get(l.bot) ?? new Map<string, Row>()
+    bots.set(l.bot, rows)
+    const key = l.item ? `item ${l.item.key}` : `worker ${l.key}`
+    const row = rows.get(key) ?? { key, item: l.item, lanes: [], still: 0 }
+    rows.set(key, row)
+    row.lanes.push(l)
+    row.still += still
+  }
+  const longest = (a: { still: number }, b: { still: number }) => b.still - a.still
+  return [...bots]
+    .map(([bot, rows]) => {
+      const all = [...rows.values()]
+      for (const r of all) r.lanes.sort((a, b) => a.from - b.from)
+      const open = all.flatMap((r) => r.lanes).filter((l) => l.to === null)
+      return {
+        bot,
+        rows: all.sort((a, b) => longest(a, b) || a.lanes[0].from - b.lanes[0].from),
+        still: all.reduce((sum, r) => sum + r.still, 0),
+        open: open.length,
+        atWork: open.filter((l) => l.spans.length > 0 && !standsStill(l.spans.at(-1)!.what)).length
+      }
+    })
+    .sort((a, b) => longest(a, b) || Number(a.bot === null) - Number(b.bot === null) || byName(a.bot ?? '', b.bot ?? ''))
+}
+
+/** All that was recorded in the period, added up; what is not recorded is in none of it. In ms. */
+export type Sums = {
+  all: number
+  work: number
+  command: number
+  /** Of the commands: while the checks of the worker's own pull request ran. */
+  checks: number
+  still: number
+  /** The reasons, the longest first. */
+  why: { what: What; ms: number }[]
+  /** Of the time in which its bot had the next move, as far as anybody looked: what was true beside it. */
+  beside: { all: number; seen: number; rest: number; work: number; peer: number; checks: number }
+}
+
+export function sumsOf(lanes: readonly Lane[]): Sums {
+  const spans = lanes.flatMap((l) => l.spans)
+  const by = new Map<What, number>()
+  for (const s of spans) if (standsStill(s.what)) by.set(s.what, (by.get(s.what) ?? 0) + lengthOf(s))
+  const bots = spans.filter((s) => waitsForBot(s.what))
+  const sum = (of: readonly Span[], value: (s: Span) => number) => of.reduce((all, s) => all + value(s), 0)
+  const all = sum(bots, lengthOf)
+  return {
+    all: sum(spans, lengthOf),
+    work: timeIn(spans, (w) => w === 'work'),
+    command: timeIn(spans, (w) => w === 'command'),
+    checks: sum(spans.filter((s) => s.what === 'command'), (s) => s.checks),
+    still: timeIn(spans, standsStill),
+    why: [...by].map(([what, ms]) => ({ what, ms })).sort((a, b) => b.ms - a.ms),
+    beside: { all, seen: all - sum(bots, (s) => s.unseen), rest: sum(bots, (s) => s.rest), work: sum(bots, (s) => s.work), peer: sum(bots, (s) => s.peer), checks: sum(bots, (s) => s.checks) }
+  }
+}
+
+/** How many workers were open, and how many of them at work, in each of `n` parts of the period. */
+export function crowdOf(lanes: readonly Lane[], from: number, to: number, n: number): { open: number; atWork: number }[] {
+  const step = (to - from) / n
+  return Array.from({ length: n }, (_, i) => {
+    const at = from + (i + 0.5) * step
+    const isIn = (s: { from: number; to: number }) => s.from <= at && s.to > at
+    const open = lanes.filter((l) => l.rounds.some(isIn))
+    return { open: open.length, atWork: open.filter((l) => l.spans.some((s) => isIn(s) && !standsStill(s.what))).length }
+  })
+}
