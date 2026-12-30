@@ -7,7 +7,7 @@ import { ITEMS_DONE_WORDS, type DoneIn, type ItemsDone, type Periods } from './m
 import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
 import type { Takes } from './learn'
 import { hhmm, plain, plural, span } from './parts'
-import { CAN_CHANGE, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
+import { BUSY_WORDS, CAN_CHANGE, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 import { hours, notRead, timeByBot, type BotTime } from './time'
 
@@ -17,8 +17,9 @@ export type Now = {
   /** `error`: why it could not be read, or not all of it, in the last pass. `openWorkers`: which workers
    * have an open session, read more often than the rest of `workers`. */
   servers: { name: string; error: string | null; mail: string | null; items: string | null; workers: string | null; openWorkers: string | null; chats: string | null }[]
-  /** What each server can still take, the one that can take the most first: measured and estimated, for a
-   * bot that decides itself. `word`: room, busy, full or not known, as `rule` says, and `why`: what it comes
+  /** How busy each server is and what it can still take, the least busy first: measured and estimated, for a
+   * bot that decides itself. `busyWithOneMore`: how busy it would be with one more worker, in `percent`, and whether that
+   * is `by` its processors or its memory; null where it is not known. `word`: room, busy, full or not known, as `rule` says, and `why`: what it comes
    * from. `more`: how many more workers until the work there reaches 1x its cores (`fast`) and 2x (`slower`),
    * and what ends there. `decidedBy`: whether that work is the load or the real use of the processors. `oneWorker`: what one takes, in cores and bytes; `how` it is known (compared, shared,
    * start, or few: the start value too, as too few workers ran there to learn more) `rule` says too. `workersSeen`: how many
@@ -399,9 +400,9 @@ export function nowText(n: Now): string {
       return `- ${s.name}: ${s.error === null ? '' : `NOT FULLY READ NOW (${why(s.error)}), so what is below of it can be old: `}${parts}`
     }),
     '',
-    'ROOM FOR A NEW WORKER, the server with the most room first',
+    'ROOM FOR A NEW WORKER, the least busy server first',
     n.roomForNewWorker.note,
-    `Two numbers for each: how many more until the average work of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers (for the cores at work, for the memory open), "at most" is all in use divided by them, and a "start value" is assumed, not measured. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here. ${PROCESSORS_WORDS} ${LOAD_WORDS}`,
+    `${BUSY_WORDS} Then how many more until the average of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower, with ${RULE.leastMemory * 100}% of the memory left. "about" is learned from times with few and many workers, "at most" is all in use divided by them, a "start value" is assumed. What is more than ${RULE.tooOld / 60_000} minutes old is no longer known. ${PROCESSORS_WORDS} ${LOAD_WORDS}`,
     ...n.roomForNewWorker.servers.map(({ oneWorker: one, ...s }) => `- ${s.server}: ${roomLine({ ...s, oneWorker: one && { cores: one.cores, memory: one.memory, learnedFrom: one.learnedFromHours * HOUR, seen: one.workersSeen }, readAt: s.readAt === null ? null : Date.parse(s.readAt), reachedAt: s.reachedAt === null ? null : Date.parse(s.reachedAt) }, made)}`),
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,

@@ -790,27 +790,27 @@ test('a worker counts within a minute of its start, with the panel closed, befor
     const w = await start([], undefined, host, { userData: root, started: () => ids })
     await readList(w)
     await w.request('panel.seen', { visible: false })
-    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 1 at rest, 0 started or opened again in the last 15 minutes, measured 18:00'), line())
+    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 1 at rest, measured 18:00'), line())
     const at = async (minute: number) => {
       clock = NOW + minute * 60_000
       await main.runDuePass()
       return line()
     }
     // Two readings are enough, and the second one comes after a minute.
-    for (let minute = 1; minute <= 3; minute++) assert.ok((await at(minute)).startsWith('room for 2 more; limit: memory; '), line())
+    for (let minute = 1; minute <= 3; minute++) assert.ok((await at(minute)).startsWith('74% busy with one more (memory); room for 2 more; '), line())
     // Three workers start at once: there is no room left, long before a load could show it.
     ids = ['ctx_n1', 'ctx_n2', 'ctx_n3']
-    assert.ok((await at(4)).startsWith('full: memory, 50% free; and workers that just started or were opened again; room for no more; '), line())
+    assert.ok((await at(4)).startsWith('120% busy with one more (processors); full: memory, 50% free; and workers that just started or were opened again; room for no more; '), line())
     assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 1 at rest, 3 started or opened again in the last 15 minutes, measured 18:03'), line())
     ids = ['ctx_n1']
     // One of them is left. It is in one of the three readings, and later in all of them: then nothing is taken off for it.
-    assert.ok((await at(5)).startsWith('room for 2 more; '), line())
+    assert.ok((await at(5)).startsWith('83% busy with one more (memory); room for 2 more; '), line())
     for (let minute = 6; minute < 18; minute++) assert.ok((await at(minute)).includes('3 open workers, 1 at rest, 1 started or opened again'), line())
     for (let minute = 18; minute < 20; minute++) await at(minute)
     // What the new one does nobody has said: then those readings do not say how many were at work.
     const { readings } = (await readList(w)).snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
     assert.deepEqual(readings.map((r) => [r.workers, r.atWork]).filter((r, i, all) => i === 0 || r[0] !== all[i - 1][0]), [[2, 1], [3, undefined]])
-    assert.ok((await at(20)).includes('3 open workers, 1 at rest, 0 started or opened again in the last 15 minutes'), line())
+    assert.ok((await at(20)).includes('3 open workers, 1 at rest, measured 18:19'), line())
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -833,7 +833,7 @@ test('a worker that was opened again a minute ago and a new one: now.txt, now.js
       await main.runDuePass()
     }
     const line = roomIn(read(NOW_TEXT), BOX)
-    assert.ok(line.startsWith('full: memory, 50% free; and workers that just started or were opened again; '), line)
+    assert.ok(line.startsWith('103% busy with one more (memory); full: memory, 50% free; and workers that just started or were opened again; '), line)
     assert.ok(line.includes(', 4 open workers, 1 at rest, 2 started or opened again in the last 15 minutes, '), line)
     const box = JSON.parse(read('now.json')).roomForNewWorker.servers.find((s: { server: string }) => s.server === BOX)
     assert.deepEqual([box.word, box.why, box.openWorkers, box.startedLately], ['full', 'memory, 50% free; and workers that just started or were opened again', 4, 2])
@@ -907,8 +907,8 @@ test('that this computer was restarted is known of no other, and the clock besid
   await w.request('panel.seen', { visible: false })
   started += 400
   const text = nowText(nowOf(await at(1)))
-  assert.ok(roomIn(text, LOCAL_NAME).startsWith('full: processors, load 2.6x its cores; restarted 10m ago; room for no more; '), text)
-  assert.ok(roomIn(text, BOX).startsWith('full: processors, load 2.6x its cores; room for no more; '), text)
+  assert.ok(roomIn(text, LOCAL_NAME).startsWith('280% busy with one more (processors); full: processors, load 2.6x its cores; restarted 10m ago; room for no more; '), text)
+  assert.ok(roomIn(text, BOX).startsWith('280% busy with one more (processors); full: processors, load 2.6x its cores; room for no more; '), text)
   assert.equal((await at(2)).hosts[0].restartedAt, NOW - 9 * 60_000)
   // It is started again.
   started = NOW + 150_000
@@ -951,7 +951,7 @@ test('a server that stops answering is logged once, and once when it answers aga
     await readList(w)
     await w.request('panel.seen', { visible: false })
     for (let minute = 1; minute <= 6; minute++) await at(minute)
-    assert.ok(line().startsWith('room for 2 more; '), line())
+    assert.ok(line().startsWith('74% busy with one more (memory); room for 2 more; '), line())
     assert.deepEqual(logs(), [])
     off = true
     // Every kind of pass, over 40 minutes: the first one says it.
@@ -962,7 +962,7 @@ test('a server that stops answering is logged once, and once when it answers aga
     assert.ok((await at(49)).startsWith('not known: only 1 reading so far; '), line())
     assert.deepEqual(logs().slice(1), ['Build Box answers again'])
     for (let minute = 50; minute <= 56; minute++) await at(minute)
-    assert.ok(line().startsWith('room for 2 more; '), line())
+    assert.ok(line().startsWith('74% busy with one more (memory); room for 2 more; '), line())
     off = true
     await at(57)
     assert.equal(logs().length, 3, 'the next time is said again')

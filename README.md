@@ -88,8 +88,8 @@ A sidebar panel, **Bot Trace**, with four tabs:
   what stands still, over the last 24 hours or 7 days. Each part opens for the details, with the number
   of the period before under each one. See [The numbers](#the-numbers). **Analyze it** sends them to
   your own agent or to one of your bots.
-- **Devices**: which of your computers should take the next worker, and how many more fit on each. See
-  [The devices](#the-devices).
+- **Devices**: which of your computers should take the next worker, how busy each one is with one more, and how many
+  more fit there. See [The devices](#the-devices).
 
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
@@ -250,27 +250,42 @@ What to keep in mind:
 ### The devices
 
 **New in 0.17.0.** The tab **Devices** answers one question first: where does the next worker go? One large
-card names that device and says how many more workers fit there. Its colour says the same as its words:
+card names that device, the least busy one, with one large number.
 
-| The card says | Colour | When | In the [text for a bot](#for-a-bot-right-now-as-text) |
+**New in 0.23.0: how busy each device is with one more worker**, in percent. It is the larger of two numbers, and the
+card says which one it is:
+
+- **by its processors**: the work there, of its processor cores;
+- **by its memory**: the memory in use, of the 85% that may be used, as 15% stay free.
+
+Both go by the average of the last 5 minutes, and both have in them what the next worker would take, and what those take
+that have only just started. So **up to 100% one more worker fits at full speed**. Above that everything there gets
+slower, or the memory gets short, and the number can go far above. As it is a part of what the device has, it compares a small
+device with a large one: a laptop at 60% is less busy than a server at 80%, though more workers may fit on the server.
+
+How many more fit stands beside the name, and the colour says the same as these words:
+
+| Beside the name | Colour | When | In the [text for a bot](#for-a-bot-right-now-as-text) |
 | --- | --- | --- | --- |
-| **+4** fit at full speed | green | So many more until the work there, on average over the last 5 minutes, reaches 1 time the processor cores. | room |
-| **+2** fit, but slower | amber | None until there, but so many until 2 times the cores: everything on the device gets slower, down to about half of its speed. | busy |
-| **0** full | red | None at all. For all three, 15% of the memory has to be left. | full |
-| **?** not known | grey | Not reachable, last measured more than 6 minutes ago, fewer than 2 readings in the last 5 minutes, or a device that does not say its load where that is needed. | not known |
+| **Room for 4 more at full speed** | green | So many more until the work there, on average over the last 5 minutes, reaches 1 time the processor cores. | room |
+| **Room for 2 more if slower** | amber | None until there, but so many until 2 times the cores: everything on the device gets slower, down to about half of its speed. | busy |
+| **Full** | red | None at all. For all three, 15% of the memory has to be left. | full |
+| why it is not known, and **?** as the number | grey | Not reachable, last measured more than 6 minutes ago, fewer than 2 readings in the last 5 minutes, or a device that does not say its load where that is needed. | not known |
 
 The work is [the load, or how busy the processors really are](#load-and-processors). The quiet curve at the lower
 edge of the card is the load of the last hours.
 
-**Other devices** have one small line each, in the same order as in the text for a bot: the one that can take
-the most first, and at the end those that are full, not known or not reachable. Click a line to see that device
-in the card. The one for the next worker then says **next worker** in the list, and a click on it brings it
+**Other devices** have one small line each with the same number, in the same order as in the text for a bot: the least
+busy first, also where all are above 100%. A device that has the most workers of your [setting](#settings) comes after
+all that may take one, whatever its number, and those that are not known or not reachable come last. Click a line to see
+that device in the card. The one for the next worker then says **next worker** in the list, and a click on it brings it
 back. With more than seven devices, a button opens the rest and says how many of them are full or not reachable.
 
-**Why a device is busy or full stands beside that**, in the card and in the small line: its processors, its memory,
+**Why a device is busy or full follows that word**, in the card and in the small line: its processors, its memory,
 your [setting](#settings) for the most workers, or that it was restarted in the last half hour, which keeps its
 processors busy by itself. Bot Trace knows of a restart only on the device it runs on. The same words are in the
-text for a bot. Point at the number, or at a small line, to see what ends the room where there is some.
+text for a bot. Point at the number, or at a small line, to see what ends the room where there is some. That can be the
+processors while the number is by the memory: it is fuller now, but each worker takes less of it.
 
 **What is wrong shows without a click** too: that a device is not reachable, with the time of its last answer, and,
 apart from the state, that its disk is nearly full. The disk is never the reason for the state.
@@ -306,7 +321,9 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
 2. **What is free now**: the cores and the memory, less the average use of the last 5 minutes, less what
    the workers take that have only just started or were just opened again, as this average does not have them
    yet. Once it has them, nothing more is taken off, so no worker counts twice.
-3. **How many more fit**: what is free, divided by what one worker takes, rounded down. The smaller one of
+3. **How busy it is with one more**: what is not free, and one more worker, as a part of what may be used. The larger
+   one of processors and memory counts.
+4. **How many more fit**: what is free, divided by what one worker takes, rounded down. The smaller one of
    processors and memory counts.
 
 How sure the first number is stands beside it, in the details:
@@ -611,6 +628,13 @@ picked above it.
 **New in 0.21.1: when a number is only the start value.** In `now.json`, `how` in `oneWorker` can also be `few`: the start
 value, as too few workers ran there to learn more. The text says it in words.
 
+**New in 0.23.0: how busy each server is.** In the text, each line of the block begins with it, as in "58% busy with one more
+(processors)": how busy the server would be with one more worker, and whether that is by its processors or its memory. The
+least busy server is first now, where it was the one with the most room. In `now.json`, each server in `roomForNewWorker` has
+`busyWithOneMore`, with `percent` and `by`, or `null` where it is not known, and never 0. To keep the lines as short as before,
+two things are gone from them: "0 started or opened again in the last 15 minutes", which now stands there only if there are
+some, and what ends the room, as in "limit: memory". Both are still in `now.json`, as `startedLately` and in `more`.
+
 **New in 0.22.0: how many workers rest.** In the text, the line of a server says "6 open workers, 2 at rest" if some do, and
 "with 0 to 6 workers at work" where it said "with 0 to 6 workers". In `now.json`, each server in `roomForNewWorker` has
 `atRest`, and `workersSeen` has `which`: `at work`, or `open` where only the memory was learned.
@@ -628,7 +652,7 @@ every version. The text takes about 7 to 11 KB for 30 bots:
 
 - when it was made, and when each server was read. One that could not be read is named, and a count
   that misses it says so;
-- what each server can still take and what one worker takes there, the one with the most room first;
+- how busy each server is with one more worker, how many more it can take and what one takes there, the least busy first;
 - what needs you, the longest wait first, and which bots are idle until you answer;
 - stuck workers and why, those of the last day apart from older ones;
 - the bots' own chats that work now, and since when, and the live workers of each bot with the title of
@@ -640,12 +664,12 @@ every version. The text takes about 7 to 11 KB for 30 bots:
 These are five parts of it, with made-up bots:
 
 ```text
-ROOM FOR A NEW WORKER, the server with the most room first
+ROOM FOR A NEW WORKER, the least busy server first
 Measured and estimated by Bot Trace, which knows no rules about what may run where. It can have changed since this was read: a new worker shows here about a minute after its start.
-Two numbers for each: how many more until the average work of the last 5 minutes reaches 1x the cores, and until 2x, which is slower; both while 15% of the memory is left. "about" was learned there from times with few and with many workers (for the cores at work, for the memory open), "at most" is all in use divided by them, and a "start value" is assumed, not measured. What was measured more than 6 minutes before the time now is not known any more, whatever it says here. The work is how busy the processors really are, while that is known and under 85%, and else the load. How busy they are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. So the same device can look different from two computers. The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.
-- Spare Box: room for 3 more, up to 9 more if slower is all right; limit: processors; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers at work); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
-- Laptop: busy: processors, 82% busy; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.9x its 10 cores, processors 82% busy (this decides), memory 32 of 64 GB free, 2 open workers, 0 started or opened again in the last 15 minutes, measured 16:00
-- Build Box: full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers at work); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 2 at rest, 2 started or opened again in the last 15 minutes, measured 16:00
+Busy with one more is the larger of two, each with one more worker and those that just started: the work against the cores, and the memory in use against the 85% that may be used. Up to 100% one more fits at full speed, if its setting allows. Then how many more until the average of the last 5 minutes reaches 1x the cores, and until 2x, which is slower, with 15% of the memory left. "about" is learned from times with few and many workers, "at most" is all in use divided by them, a "start value" is assumed. What is more than 6 minutes old is no longer known. The work is how busy the processors really are, while that is known and under 85%, and else the load. Orca does not report the real use, so it is known only for the device that Bot Trace runs on. So the same device can look different from two computers. The load is the work that runs or waits, so a device can be full by it while its processors are still partly idle.
+- Spare Box: 48% busy with one more (processors); room for 3 more, up to 9 more if slower is all right; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers at work); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, measured 16:00
+- Laptop: 102% busy with one more (processors); busy: processors, 82% busy; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.9x its 10 cores, processors 82% busy (this decides), memory 32 of 64 GB free, 2 open workers, measured 16:00
+- Build Box: 188% busy with one more (processors); full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers at work); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 2 at rest, 2 started or opened again in the last 15 minutes, measured 16:00
 
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)

@@ -1,10 +1,12 @@
 // The tab "Devices", from loud to quiet: one large card for the device that should take the next worker, a
-// small line for each other one, the details of the one in the card, and how all of it is worked out. What
-// has room, room.ts says; the text for a bot has the same, in the same order. Pure functions. No number of
-// this very moment is in it: one reading of a load says little.
+// small line for each other one, the details of the one in the card, and how all of it is worked out. The one
+// number that leads in the card and ends each line is how busy a device is with one more worker, as the order goes
+// by it and as it compares devices of any size; how many more fit is said in words beside it. Both are from
+// room.ts; the text for a bot has the same, in the same order. Pure functions. No number of this very moment is
+// in it: one reading of a load says little.
 import type { Reading, Usage } from './model'
 import { attr, esc, foldButton, icon, plural, span } from './parts'
-import { HOW_WORDS, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, memoryForWords, memoryWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
+import { BUSY_WORDS, HOW_WORDS, LEARN_WORDS, LOAD_WORDS, ORDER_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, limitWords, memoryForWords, memoryWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
@@ -18,8 +20,8 @@ const LONG_NAME = 20
 /** A sentence for the card, and few words for the small line of a device. `bad`: something to look after, and not only
  * to wait for. */
 type Note = { card: string; line: string; bad: boolean }
-/** A device with all that is said about it. `reason`: why nothing is known, or why it is busy or full, which stands
- * beside that. `wait`: how long until its first number, if it is still measured. */
+/** A device with all that is said about it. `reason`: why nothing is known, or why it is busy or full, which follows
+ * that word. `wait`: how long until its first number, if it is still measured. */
 type Shown = { room: Room; reason: Note | null; wait: number | null }
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
@@ -45,27 +47,34 @@ function shownOf(room: Room, snap: Snapshot, now: number): Shown {
   }
 }
 
-/** The number of a device, with what it means in the card and in a small line. */
-function numberOf({ word, more }: Room): { big: string; card: string; line: string } {
-  if (word === 'full') return { big: '0', card: 'full', line: '' }
-  if (word === 'not known' || !more) return { big: '?', card: 'not known', line: '' }
-  const n = word === 'room' ? more.fast : more.slower
-  const [card, line] = word === 'room' ? [' at full speed', 'at full speed'] : [', but slower', 'if slower']
-  return { big: `+${n}`, card: `${n === 1 ? 'fits' : 'fit'}${card}`, line }
+/** What the number is: under the one in the card with "worker", and once above those of the small lines. */
+const BUSY_LABEL = 'busy with one more'
+
+/** How many more fit, for the card and for a small line. Null: not known. */
+function fitsWords({ word, more }: Room): { card: string; line: string } | null {
+  if (word === 'not known' || !more) return null
+  if (word === 'full') return { card: 'Full', line: 'full' }
+  const line = word === 'room' ? `${more.fast} more at full speed` : `${more.slower} more if slower`
+  return { card: `Room for ${line}`, line }
 }
 
 /** The small line above the name: why this device is in the card. */
 function leadWords(spot: Shown, next: Shown, all: readonly Shown[]): string {
-  const { word } = spot.room
+  const { word, busyWithOneMore } = spot.room
   if (spot !== next) return 'You are looking at'
   if (word === 'room') return 'Start the next worker on'
   if (word === 'not known') return spot.wait === null ? 'No device is known to have room' : 'Still measuring'
   if (word === 'full' && all.length === 1) return 'No room for another worker on'
   const known = all.every((s) => s.room.word !== 'not known')
-  if (word === 'busy') return `${known ? 'No device is free' : 'No device is known to be free'}. If slower is fine:`
-  return `${known ? 'No device has room now' : 'No device is known to have room'}. Closest to it:`
+  const free = known ? 'No device is free' : 'No device is known to be free'
+  if (word === 'busy') return `${free}. If slower is fine:`
+  if (!busyWithOneMore) return 'No device is known to have room'
+  // The least busy one can be full by its memory while another one still has room if slower.
+  return `${all.some((s) => s.room.word === 'busy') ? free : known ? 'No device has room now' : 'No device is known to have room'}. The least busy:`
 }
 
+/** What the text for a bot begins with, and what ends the room where there is some. */
+const tip = (room: Room) => attr('title', wordWords(room) + (room.word === 'room' && room.more ? `; ${limitWords(room.more)}` : ''))
 const tone = (room: Room) => `tone t-${room.word.replace(' ', '-')}`
 const noteMark = (note: Note) => (note.bad ? icon('warn') : '')
 
@@ -180,22 +189,22 @@ function detailsOf(room: Room, snap: Snapshot, now: number): string {
 
 function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapshot, now: number, open: boolean): string {
   const { room, reason, wait } = spot
-  const { mac, openWorkers, mostWorkers, load, disk } = room
-  const n = numberOf(room)
+  const { mac, openWorkers, mostWorkers, load, disk, busyWithOneMore: busy } = room
+  const fits = fitsWords(room)
   const lead = leadWords(spot, next, all)
   const workers = openWorkers === null ? '' : mostWorkers !== null ? `${openWorkers} of at most ${plural(mostWorkers, 'worker')} there now` : `${plural(openWorkers, 'worker').replace(/^0/, 'No')} there now`
   const area = load ? quietArea(snap.hosts.find((h) => h.mac === mac)?.usage ?? null, now) : ''
   const details = detailsOf(room, snap, now)
   // The line above the name has the first half of this sentence already.
   const said = (note: Note) => (wait !== null && spot === next ? capital(note.card.replace('Still measuring, ', '')) : note.card)
-  // The state and why it is so come first, then what works there, then all the rest. The disk is never why, so it
-  // stands outside the card, and quieter.
+  // The number is alone on its side, with what it is. Beside it, from the name down: how many more fit and why no more,
+  // or why nothing is known, then what works there. The disk is never why, so it stands outside the card, and quieter.
   return (
     `<section class="spot ${tone(room)}" aria-labelledby="spot-name"><div class="spot-top"><p class="spot-lead">${esc(lead)}</p>` +
-    `<h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number${reason ? ' spot-why' : ''} spot-say">${esc(mac)}</h2>` +
-    `<div class="spot-state"${attr('title', wordWords(room))}><div class="spot-number" id="spot-number"><b${n.big === '?' ? ' aria-hidden="true"' : ''}>${n.big}</b> <span>${n.card}</span></div>` +
-    `${reason ? `<p class="spot-why" id="spot-why">${noteMark(reason)}<span>${esc(said(reason)).replaceAll('; ', ';<br>')}</span></p>` : ''}</div>` +
-    `<div id="spot-say">${workers ? `<p>${esc(workers)}</p>` : ''}</div></div>` +
+    `<h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number spot-say">${esc(mac)}</h2>` +
+    `<div class="spot-number" id="spot-number"${tip(room)}>${busy ? `<b>${busy.percent}%</b> <span>${BUSY_LABEL} worker</span> <span>by its ${busy.by}</span>` : '<b aria-hidden="true">?</b> <span>not known</span>'}</div>` +
+    `<div id="spot-say">${fits || reason ? `<p class="spot-fits">${reason && !fits ? noteMark(reason) : ''}<span>${fits ? `<b>${esc(fits.card)}${reason ? ':</b> ' : '</b>'}` : ''}${reason ? esc(fits ? reason.line : said(reason)) : ''}</span></p>` : ''}` +
+    `${workers ? `<p>${esc(workers)}</p>` : ''}</div></div>` +
     (details ? `<button class="spot-more" data-action="device-details" aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
     `${area}</section>` +
     (disk?.low ? `<p class="disk-note" title="The disk has no part in the number above">${icon('warn')}<span>${esc(`Disk nearly full: ${diskWords(disk)}`)}</span></p>` : '') +
@@ -208,11 +217,11 @@ function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapsho
 
 /** `next`: this one should take the next worker, while the card shows another. */
 function smallLine({ room, reason }: Shown, next: boolean): string {
-  const n = numberOf(room)
-  const value = n.line ? `<b>${n.big}</b> ${n.line}` : `<b>${n.card}</b>`
+  const { busyWithOneMore: busy } = room
+  const note = [fitsWords(room)?.line, reason?.line].filter(Boolean).join(': ')
   return (
-    `<li><button class="mini ${tone(room)}"${attr('data-device', room.mac)}${attr('title', wordWords(room))}><i class="dot"></i><span class="mini-who"><span class="mini-name">${esc(room.mac)}</span> ` +
-    `${next ? '<span class="mini-next">next worker</span> ' : ''}${reason ? `<span class="mini-note">${noteMark(reason)}${esc(reason.line)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${value}</span></button></li>`
+    `<li><button class="mini ${tone(room)}"${attr('data-device', room.mac)}${tip(room)}><i class="dot"></i><span class="mini-who"><span class="mini-name">${esc(room.mac)}</span> ` +
+    `${next ? '<span class="mini-next">next worker</span> ' : ''}${note ? `<span class="mini-note">${reason ? noteMark(reason) : ''}${esc(note)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${busy ? `${busy.percent}%` : 'not known'}</span></button></li>`
   )
 }
 
@@ -234,7 +243,7 @@ function otherDevices(others: readonly Shown[], next: Shown, open: boolean): str
   const hidden = others.slice(MAX_LINES)
   const worth = next.room.word === 'room' || next.room.word === 'busy'
   return (
-    `<section aria-labelledby="other-devices"><h2 class="dev-sub" id="other-devices">Other devices</h2>` +
+    `<section aria-labelledby="other-devices"><div class="dev-sub"><h2 id="other-devices">Other devices</h2>${others.some((s) => s.room.busyWithOneMore) ? `<span>${BUSY_LABEL}</span>` : ''}</div>` +
     `<ul class="minis">${(open ? others : others.slice(0, MAX_LINES)).map((s) => smallLine(s, worth && s === next)).join('')}</ul>` +
     `${hidden.length > 0 ? foldButton(DEVICE_FOLDS.rest, restWords(hidden), open) : ''}</section>`
   )
@@ -252,7 +261,7 @@ function footer(snap: Snapshot, open: boolean, file?: string | null): string {
     `<div class="dev-links"><button class="link" data-action="fold"${attr('data-key', DEVICE_FOLDS.how)} aria-expanded="${open}"${open ? ' aria-controls="dev-how"' : ''}>How this is worked out</button>` +
     `<button class="link" data-action="copy"${attr('data-text', command)} title="Copy the command that gives your bot the same numbers as text">Copy for a bot</button><span class="meta" role="status"></span></div>` +
     (open
-      ? `<div class="dev-how" id="dev-how"><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${PROCESSORS_WORDS} ${LOAD_WORDS}`)}</p>` +
+      ? `<div class="dev-how" id="dev-how"><p>${esc(`${BUSY_WORDS} ${ORDER_WORDS}`)}</p><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${PROCESSORS_WORDS} ${LOAD_WORDS}`)}</p>` +
         `<p>${esc(`${LEARN_WORDS} The curve of up to ${RULE.keepFor / 3_600_000} hours is to look at: it decides nothing. The plugin's settings can set the most workers of a device.`)}</p>` +
         `<p>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</p><code>${esc(command)}</code></div>`
       : '')
@@ -289,13 +298,13 @@ export const DEVICES_CSS = `
 .spot h2 { margin: 0; font-size: 30px; line-height: 1.14; font-weight: 700; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .spot h2.long { font-size: 22px; line-height: 1.2; letter-spacing: -.01em; }
 .spot h2:focus-visible { outline: 2px solid var(--orca-ring); outline-offset: 3px; border-radius: 4px; }
-#spot-say { grid-column: 1; margin-top: 6px; font-size: 14px; line-height: 1.4; }
-.spot-state { grid-column: 2; grid-row: 1 / span 3; max-width: 230px; padding-top: 4px; text-align: right; }
-.spot-number b { display: block; font-size: 60px; line-height: .95; font-weight: 740; letter-spacing: -.03em; font-variant-numeric: tabular-nums; color: var(--ink); }
-.spot-number span { display: block; margin-top: 5px; font-size: 13px; color: var(--soft); }
-.t-busy .spot-number span, .t-full .spot-number span { font-weight: 600; color: var(--ink); }
-.spot .spot-why { display: flex; gap: 6px; justify-content: end; margin-top: 2px; font-size: 13px; line-height: 1.35; }
-.spot-why .icon { margin-top: 2px; color: var(--ink); }
+#spot-say { grid-column: 1; margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--soft); }
+.spot-number { grid-column: 2; grid-row: 1 / span 3; padding-top: 4px; text-align: right; }
+.spot-number b { display: block; margin-bottom: 5px; font-size: 60px; line-height: .95; font-weight: 740; letter-spacing: -.03em; color: var(--ink); }
+.spot-number span { display: block; font-size: 13px; line-height: 1.35; color: var(--soft); }
+.spot .spot-fits { display: flex; gap: 6px; margin-bottom: 2px; font-size: 14px; color: var(--orca-foreground); }
+.spot-fits b { font-weight: 600; }
+.spot-fits .icon { margin-top: 3px; color: var(--ink); }
 .disk-note { display: flex; align-items: center; gap: 6px; margin: 10px 16px 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .spot-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 12px 12px; padding: 4px 8px; font: inherit; font-size: 12px; border: 0; border-radius: 6px; background: none; color: var(--soft); cursor: pointer; }
 .spot-more:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--tone) 14%, transparent); }
@@ -325,7 +334,8 @@ export const DEVICES_CSS = `
 .dev-who .count-chip b { color: inherit; font-weight: 650; }
 .dev-who .off { border-style: dashed; cursor: default; }
 .dev-error { margin: 0; color: var(--quiet); overflow-wrap: anywhere; }
-.dev-sub { margin: 20px 0 4px 4px; font-size: 12px; font-weight: 600; color: var(--orca-muted-foreground); }
+.dev-sub { display: flex; justify-content: space-between; gap: 10px; margin: 20px 12px 4px 4px; font-size: 12px; color: var(--orca-muted-foreground); }
+.dev-sub h2 { margin: 0; font-size: inherit; font-weight: 600; }
 .minis { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .mini { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; width: 100%; padding: 8px 12px; font: inherit; text-align: left; border: 0; border-radius: 8px; background: none; color: var(--orca-foreground); cursor: pointer; }
 .mini:hover { background: var(--bt-raise); }
@@ -340,8 +350,7 @@ export const DEVICES_CSS = `
 .mini-note .icon, .mini-disk .icon { width: 12px; height: 12px; margin-right: 4px; vertical-align: -1.5px; }
 .mini-note .icon { color: var(--ink); }
 .mini-disk { flex-basis: 100%; }
-.mini-value { color: var(--quiet); white-space: nowrap; }
-.mini-value b { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); }
+.mini-value { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
 .minis + .quiet { margin-left: 6px; text-align: left; }
 .dev-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 18px 0 0 4px; }
 .link { padding: 4px 0; font: inherit; font-size: 12px; border: 0; background: none; color: var(--orca-muted-foreground); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }
@@ -354,9 +363,8 @@ export const DEVICES_CSS = `
   .spot-top { padding: 0 14px; column-gap: 12px; }
   .spot-lead { grid-column: 1 / -1; }
   .spot-top { grid-template-rows: none; }
-  .spot-state { display: contents; }
-  .spot-number { grid-column: 2; grid-row: 2; text-align: right; }
-  .spot .spot-why, #spot-say { grid-column: 1 / -1; }
+  .spot-number { grid-row: 2; width: min-content; }
+  #spot-say { grid-column: 1 / -1; }
   .spot h2 { font-size: 23px; }
   .spot h2.long { font-size: 18px; }
   .spot-number b { font-size: 46px; }

@@ -2,11 +2,11 @@
 
 ## 0.23.0
 
-- The Circle shows only the bots with something going on in the period you picked: mail with another bot, work, an open worker or a chat at work, something that needs you, or a stuck worker. The others take no place in it any more, so these have more room.
-- Hardly any work does not count, as one mail to all bots gives each of them a few minutes: less than 10 minutes, and less than 2% of the time of the bot that worked most.
-- One line under the Circle says how many are left out, for example "16 quiet bots". Click it for their names, and click a name for the details of that bot. The names stay open or closed, as you left them.
-- As soon as a quiet bot does something, it is back in the Circle, and the others keep their order. The numbers of bots per server over the graph still count all of them.
-- On a new install nobody is left out for the first hour, as it is not known yet which bots work.
+- In the Devices tab, one number now says how busy each device would be with one more worker, in percent, and the least busy device comes first. Before, the one with room for the most workers was first, so a large one that was nearly busy came before a small one with little to do.
+- The number is the larger of two: the processors, and the memory that may be used. The card says which one it is. Up to 100% one more worker fits at full speed. How many more fit is still there, as a sentence beside the name.
+- The text for your bots has the same number, in the same order. To keep it short, it no longer says what ends the room, and it names workers that started in the last 15 minutes only if there are some.
+- The Circle shows only the bots with something going on in the period you picked: mail with another bot, work, an open worker or a chat at work, something that needs you, or a stuck worker. A few minutes of work do not count, as one mail to all bots gives them to each. As soon as a quiet bot does something, it is back.
+- One line under the Circle says how many are left out, for example "16 quiet bots". Click it for their names, and click a name for the details of that bot. On a new install nobody is left out for the first hour, as it is not known yet which bots work.
 
 ## 0.22.0 (2026-12-30)
 

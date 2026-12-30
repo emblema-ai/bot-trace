@@ -3,6 +3,8 @@
 //                          workers that this average does not have yet, as they have only just started. Of the
 //                          cores that is their real use where it is known, and else the load.
 //   What does one take?    Learned from the last 7 days of this server (learn.ts).
+//   How busy is it?        What is in use, with one more worker, as a part of what may be used: one number, so
+//                          that servers of any size compare. The least busy comes first.
 //   How is it usually?     The last 5 hours, to look at. They decide nothing.
 // The rule and its words are here and nowhere else: now.txt, now.json and the Devices tab ask this file.
 // Pure. It only measures: Bot Trace starts, stops and moves nothing.
@@ -53,6 +55,11 @@ export type Limit = 'processors' | 'memory' | 'setting'
 /** So many more workers, and what stops the next one: at full speed, and if slower is all right. */
 export type More = { fast: number; slower: number; fastLimit: Limit; slowerLimit: Limit }
 
+/** How busy a server would be with one more worker, in whole percent: the larger of its processors and its memory, and
+ * which of them that is. At most 100 exactly where one more fits at full speed, whatever its setting allows; it can go
+ * far above. */
+export type Busy = { percent: number; by: Exclude<Limit, 'setting'> }
+
 /** The middle and the high value of the readings. */
 type Usual = { middle: number; high: number }
 
@@ -64,6 +71,8 @@ export type Room = {
   why: string
   /** Why it could not be read or measured, as the `orca` CLI put it, where that is why nothing is known. */
   error: string | null
+  /** What the order goes by. Null, and never 0, where it is not known. */
+  busyWithOneMore: Busy | null
   /** How many more workers it can take. Null where that is not known. */
   more: More | null
   /** How many more its memory has room for, whatever the processors say: known without a load too. */
@@ -111,20 +120,26 @@ const round = (n: number) => Math.round(n * 100) / 100
 const mean = (values: readonly number[]) => values.reduce((sum, v) => sum + v, 0) / values.length
 
 const { start, limits } = LEARN
+/** The number that the order goes by, and what 100 means. */
+export const BUSY_WORDS =
+  `Busy with one more is the larger of two, each with one more worker and those that just started: the work against the cores, and the memory in use against the ${percent(1 - RULE.leastMemory)} that may be used. ` +
+  'Up to 100% one more fits at full speed, if its setting allows.'
+/** Where a device stands in the list. */
+export const ORDER_WORDS = 'The least busy device is first. One that has the most workers of its setting comes after all that may take one, and one without a number comes last.'
 /** The rule in words, from its own numbers. The Devices tab shows numbers instead of the three words. */
 export const HOW_WORDS =
   `Room for so many more: what is free (the average of the last ${minutes(RULE.averageOver)}, less what workers take that started or were opened again since) divided by what one worker takes. ` +
   `It counts until the work there reaches ${RULE.fastLoad}x the processor cores, and until ${RULE.slowLoad}x if slower is all right, when each process gets about half of its speed; both end when ${percent(RULE.leastMemory)} of the memory is left.`
-/** What "busy" and "full" by the load mean, and what they do not. */
-export const LOAD_WORDS = 'The load is the work that runs or waits, so a device can be busy or full by it while its processors are still partly idle.'
+/** What the load means, and what it does not. */
+export const LOAD_WORDS = 'The load is the work that runs or waits, so a device can be full by it while its processors are still partly idle.'
 /** Which of the two is the work, and why only one device has the better one. */
 export const PROCESSORS_WORDS =
-  `The work is how busy the processors really are, while that is known and under ${percent(RULE.realBelow)}, and else the load. How busy they are is known only for the device that Bot Trace runs on, as Orca does not report it for the others. ` +
+  `The work is how busy the processors really are, while that is known and under ${percent(RULE.realBelow)}, and else the load. Orca does not report the real use, so it is known only for the device that Bot Trace runs on. ` +
   'So the same device can look different from two computers.'
 export const UNKNOWN_WORDS =
   `Not known: the device is not reachable, was last measured more than ${minutes(RULE.tooOld)} ago, has fewer than ${RULE.leastReadings} readings in those ${minutes(RULE.averageOver)}, or does not say its load where that is needed.`
 /** All of it, for now.json. */
-export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${PROCESSORS_WORDS} ${LOAD_WORDS} ${UNKNOWN_WORDS}`
+export const RULE_WORDS = `${BUSY_WORDS} ${ORDER_WORDS} ${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${PROCESSORS_WORDS} ${LOAD_WORDS} ${UNKNOWN_WORDS}`
 /** Where the size of one worker comes from. */
 export const LEARN_WORDS =
   `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: the cores from the workers at work, so working or waiting for their own command, and the memory from all that are open, as one at rest keeps its memory. ` +
@@ -143,28 +158,33 @@ export const workersOn = (of: { liveWorkers: readonly Open[]; liveUnknown: reado
 /** The readings that are not older than this, the oldest first. */
 export const readingsOf = (usage: Usage | null, forLast: number, now: number): Reading[] => (usage?.readings ?? []).filter((r) => now - r.at < forLast)
 
-/** Every server that is read, and any other one a worker runs on: the one that can take the most first,
- * and at the end those that cannot be reached. */
+/** `busy`: the number of the room before it is rounded. `most`: it has as many workers as its setting allows. */
+type Ranked = { room: Room; busy: number | null; most: boolean }
+
+/** Every server that is read, and any other one a worker runs on: the least busy first, then those that have the most
+ * workers of their setting, and at the end those without a number. Of two that are the same, the one with more room. */
 export function roomsOf(snap: Snapshot, now: number): Room[] {
   const macs = new Set([...snap.macs, ...[...snap.liveWorkers, ...snap.liveUnknown].map((w) => w.mac)])
-  const order = (r: Room, of: (m: More) => number) => (r.more ? of(r.more) : -1)
+  const group = ({ busy, most }: Ranked) => (busy === null ? 2 : most ? 1 : 0)
+  const slower = ({ room }: Ranked) => room.more?.slower ?? -1
   return [...macs]
     .map((mac) => roomOf(mac, snap.hosts.find((h) => h.mac === mac), workersOn(snap, mac), now))
-    .sort((a, b) => order(b.room, (m) => m.fast) - order(a.room, (m) => m.fast) || order(b.room, (m) => m.slower) - order(a.room, (m) => m.slower) || b.left - a.left || Number(b.room.openWorkers !== null) - Number(a.room.openWorkers !== null) || a.room.mac.localeCompare(b.room.mac))
+    .sort((a, b) => group(a) - group(b) || (a.busy ?? 0) - (b.busy ?? 0) || slower(b) - slower(a) || Number(b.room.openWorkers !== null) - Number(a.room.openWorkers !== null) || a.room.mac.localeCompare(b.room.mac))
     .map(({ room }) => room)
 }
 
-/** `left`: how many more it can take if slower is all right, not rounded and also below 0. */
-function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: readonly Open[], now: number): { room: Room; left: number } {
+function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: readonly Open[], now: number): Ranked {
   const usage = host?.usage ?? null
   const last = usage?.readings.at(-1) ?? null
   const reached = host?.reached === true
   const mostWorkers = host?.mostWorkers ?? null
+  const most = mostWorkers !== null && here.length >= mostWorkers
   const startedLately = here.filter((w) => w.opened !== null && now - w.opened < RULE.newFor).length
   const one = usage && takesOf(usage, RULE.readEvery, now)
   const facts = {
     mac,
     error: null,
+    busyWithOneMore: null,
     more: null,
     memoryFor: null,
     oneWorker: reached ? one : null,
@@ -185,10 +205,9 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
   }
   /** That it has as many as it may have is known without any measuring. */
   const none: More = { fast: 0, slower: 0, fastLimit: 'setting', slowerLimit: 'setting' }
-  const unknown = (why: string, error: string | null = null, more: Partial<Room> = {}) => {
+  const unknown = (why: string, error: string | null = null, more: Partial<Room> = {}): Ranked => {
     const room: Room = { ...facts, ...more, word: 'not known', why, error }
-    if (!reached || mostWorkers === null || here.length < mostWorkers) return { room, left: -Infinity }
-    return { room: { ...room, word: 'full' as const, why: settingWords(mostWorkers), more: none }, left: mostWorkers - here.length }
+    return { room: reached && most ? { ...room, word: 'full', why: settingWords(mostWorkers), more: none } : room, busy: null, most }
   }
   if (!host) return unknown('Bot Trace does not read it')
   if (!reached) return unknown('not reachable', host.errors[0] ?? null)
@@ -221,6 +240,16 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     ([['processors', (times * usage.cores - work) / perWorker - late], ['memory', byMemory], ...(mostWorkers === null ? [] : [['setting', mostWorkers - here.length]])] as [Limit, number][]).sort((a, b) => a[1] - b[1])
   const [fast, slower] = [ends(RULE.fastLoad), ends(RULE.slowLoad)]
   const more: More = { fast: whole(fast[0][1]), slower: whole(slower[0][1]), fastLimit: fast[0][0], slowerLimit: slower[0][0] }
+  /** What is in use with the workers that the average lacks and with one more, by what may be used: 1 is where just one more fits. */
+  const parts: Record<Busy['by'], number> = {
+    processors: (work + (late + 1) * perWorker) / (RULE.fastLoad * usage.cores),
+    memory: ((1 - free) * usage.total + (late + 1) * one.memory.value) / ((1 - RULE.leastMemory) * usage.total)
+  }
+  const by = parts.memory > parts.processors ? 'memory' : 'processors'
+  // Rounded, but never over the line between the two: whether one more fits, `whole` says for all numbers here.
+  const fits = fast.every(([limit, left]) => limit === 'setting' || whole(left) > 0)
+  const rounded = Math.round(100 * parts[by])
+  const busyWithOneMore: Busy = { percent: fits ? Math.min(100, rounded) : Math.max(101, rounded), by }
   /** The time since the start of the computer, while that alone can keep its processors busy. */
   const up = facts.restartedAt === null || now - facts.restartedAt >= LEARN.settling ? null : now - facts.restartedAt
   /** Why there is no more, with the number that says so. */
@@ -233,7 +262,7 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     return out.map(([limit]) => says[limit]).join('; ') + restarted + (early ? `; and ${startedLately > 0 ? 'workers that just started or were opened again' : 'more open workers than this average has'}` : '')
   }
   const [word, why]: [RoomWord, string] = more.fast > 0 ? ['room', moreWords(more)] : more.slower > 0 ? ['busy', reasons(fast)] : ['full', reasons(slower)]
-  return { room: { ...facts, word, why, more, memoryFor, load, memory, processors, decidedBy: real ? 'real use' : 'load' }, left: slower[0][1] }
+  return { room: { ...facts, word, why, busyWithOneMore, more, memoryFor, load, memory, processors, decidedBy: real ? 'real use' : 'load' }, busy: parts[by], most }
 }
 
 /** How long until a server that answers has its first number, or null where that is not what it waits for. The
@@ -283,11 +312,14 @@ const gb = (bytes: number) => (bytes / GB < 10 ? String(Math.round((bytes / GB) 
 
 /** "1.4x" */
 export const timesWords = (times: number): string => `${times.toFixed(1)}x`
+/** "82% busy with one more (processors)" */
+export const busyWords = ({ percent: n, by }: Busy): string => `${n}% busy with one more (${by})`
 /** "room for 2 more, up to 5 more if slower is all right" */
 export const moreWords = (m: More): string => (m.fast === 0 && m.slower > 0 ? 'no room at full speed' : `room for ${m.fast || 'no'} more`) + (m.slower > m.fast ? `, up to ${m.slower} more if slower is all right` : '')
 /** For a device that does not say its load. */
 export const memoryForWords = (n: number): string => `its memory has room for ${n || 'no'} more`
-/** "limit: processors", and what ends next if that is another one. */
+/** "limit: processors", and what ends next if that is another one. Not in the text for a bot: beside the number, which can
+ * be by the other one, it would look like a contradiction. */
 export const limitWords = (m: More): string => `limit: ${m.fastLimit}${m.slowerLimit === m.fastLimit ? '' : `, then ${m.slowerLimit}`}`
 /** "about 1.8 cores and 3 GB" */
 export function takesWords({ cores, memory }: Takes): string {
@@ -320,10 +352,11 @@ export const processorsWords = ({ busy }: NonNullable<Room['processors']>): stri
 /** "99 of 995 GB free": a disk is sold in thousands. */
 export const diskWords = (d: Disk): string => `${Math.round(d.free / 1e9)} of ${Math.round(d.total / 1e9)} GB free`
 
-/** The word with its reason, and what ends the number: "full: memory, 10% free; room for no more". */
-export function wordWords({ word, why, more, memoryFor }: Pick<Room, 'word' | 'why' | 'more' | 'memoryFor'>, error = ''): string {
-  const ends = more ? (word === 'room' ? limitWords(more) : moreWords(more)) : memoryFor === null ? '' : memoryForWords(memoryFor)
-  return `${word === 'room' ? '' : `${word}: `}${why}${error}${ends && `; ${ends}`}`
+/** How busy it is, the word with its reason, and how many more: "118% busy with one more (memory); full: memory, 10%
+ * free; room for no more". */
+export function wordWords({ word, why, busyWithOneMore: busy, more, memoryFor }: Pick<Room, 'word' | 'why' | 'busyWithOneMore' | 'more' | 'memoryFor'>, error = ''): string {
+  const ends = more ? (word === 'room' ? '' : moreWords(more)) : memoryFor === null ? '' : memoryForWords(memoryFor)
+  return `${busy ? `${busyWords(busy)}; ` : ''}${word === 'room' ? '' : `${word}: `}${why}${error}${ends && `; ${ends}`}`
 }
 
 /** One server in one line, for now.txt. */
@@ -342,7 +375,7 @@ export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: nu
       processors && memory && (processors.busy === null ? 'how busy its processors are is not known' : `processors ${processorsWords(processors)}${decides('real use')}`),
       memory ? `memory ${memoryWords(memory)}` : size && `${gb(size.memory)} GB of memory`,
       openWorkers === null ? null : `${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}${atRest ? `, ${atRest} at rest` : ''}`,
-      startedLately === null ? null : startedWords(startedLately),
+      startedLately ? startedWords(startedLately) : null,
       disk?.low && `disk nearly full: ${diskWords(disk)}`,
       away ? `last reached ${hhmm(r.reachedAt ?? 0, now)}` : readAt === null ? null : `measured ${hhmm(readAt, now)}`
     ]
