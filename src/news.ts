@@ -11,7 +11,7 @@ export type Entry = {
 export const NEWS: readonly Entry[] = [
   {
     version: '0.23.0',
-    date: null,
+    date: '2026-12-30',
     lines: [
       'In the Devices tab, one number now says how busy each device would be with one more worker, in percent, and the least busy device comes first. Before, the one with room for the most workers was first, so a large one that was nearly busy came before a small one with little to do.',
       'The number is the larger of two: the processors, and the memory that may be used. The card says which one it is. Up to 100% one more worker fits at full speed. How many more fit is still there, as a sentence beside the name.',
