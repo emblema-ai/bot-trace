@@ -7,6 +7,7 @@ import { execFile } from 'node:child_process'
 import { accessSync, constants, statfsSync } from 'node:fs'
 import { BOT_ID, ENDED, HOUR, THIS_ORCA, statusOf, type Disk, type HostData, type Start, type Usage, type WorkLists } from './model'
 import { RULE, readingsOf } from './room'
+import { lastTold, type Told } from './told'
 
 /** Runs the CLI with these arguments and resolves with what it printed. */
 export type Runner = (args: readonly string[]) => Promise<string>
@@ -44,7 +45,9 @@ export const READ_COMMANDS = {
   worker: ['orchestration', 'worker-show', '--json', '--full'],
   /** The load and the memory of the computer. It also lists its processes for Orca, which takes it about
    * 50 ms of one core: not a thing for every pass. */
-  usage: ['diagnostics', 'memory', '--json']
+  usage: ['diagnostics', 'memory', '--json'],
+  /** The last 200 lines of Bot Trace's own log on a paired server, for what it tells of its device (told.ts). */
+  log: ['plugin', 'logs', 'emblema-ai.bot-trace', '--json']
 } as const satisfies Record<string, readonly string[]>
 
 export type ReadCommand = keyof typeof READ_COMMANDS
@@ -216,6 +219,10 @@ export type HostCache = Map<
     items?: HostData['items']
     usage?: Usage
     usageError?: string | null
+    /** What its Bot Trace told last, at the time by its own clock, and by how much that is behind this one. */
+    told?: Told | null
+    toldError?: string | null
+    clockBehind?: number
     firstSeen?: ReadonlyMap<string, number>
     starts?: ReadonlyMap<string, Start>
     /** The workers whose start could not be read, by dispatch, and when that was tried. */
@@ -233,9 +240,9 @@ const LIVE_PARTS: readonly Part[] = ['worktrees', 'workers', 'sessions']
 
 /** What one pass reads: the whole inbox or only its newest messages, the directory (runs, workers,
  * bots), of it only the workers with an open session (`sessions`), the open items, how busy the computer
- * is (`usage`). Every pass reads the worktrees, for the chats that work right now. A part never read yet
+ * is (`usage`) and what its own Bot Trace says of that (`told`). Every pass reads the worktrees, for the chats that work right now. A part never read yet
  * is read anyway, but for the usage, and a directory that could not be read as soon as the Orca answers. */
-export type ReadPlan = { inbox: 'all' | 'newest'; directory: boolean; sessions: boolean; items: boolean; usage: boolean }
+export type ReadPlan = { inbox: 'all' | 'newest'; directory: boolean; sessions: boolean; items: boolean; usage: boolean; told: boolean }
 
 const Obj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const timeOf = (m: Record<string, unknown>): number => Date.parse(String(m.created_at ?? '')) || 0
@@ -503,10 +510,22 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   /** An error here is none of the read: everything else is as good without it. */
   const measure = async () => {
     try {
-      next.usage = measured(await read(run, 'usage', where), held.usage ?? null, now, host.platform)
+      const said = await read(run, 'usage', where)
+      // Its own time comes with it.
+      next.clockBehind = typeof said.collectedAt === 'number' ? now - said.collectedAt : 0
+      next.usage = measured(said, held.usage ?? null, now, host.platform)
       next.usageError = null
     } catch (error) {
       next.usageError = error instanceof Error ? error.message : 'diagnostics memory failed'
+    }
+  }
+  /** Neither here. What it told before stays, and gets old. */
+  const listen = async () => {
+    try {
+      next.told = lastTold(list(await read(run, 'log', where), 'lines'))
+      next.toldError = null
+    } catch (error) {
+      next.toldError = error instanceof Error ? error.message : 'plugin logs failed'
     }
   }
   const sessionsRead = inDirectory('sessions', 'worker-list', () => readSessions(run, where))
@@ -537,6 +556,7 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
         })
       : held.items,
     plan.usage ? measure() : undefined,
+    plan.told && host.environment !== null ? listen() : undefined,
     sessionsRead.then(followBack)
   ])
   errors.push(...itemErrors)
@@ -553,8 +573,9 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
     return times.includes(null) ? null : Math.min(...(times as number[]))
   }
   const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'sessions', 'bots'), sessions: oldest('sessions'), chats: oldest('worktrees') }
+  const told = next.told ? { ...next.told, at: Math.min(now, next.told.at + (next.clockBehind ?? 0)) } : null
   const unreached = LIVE_PARTS.some((part) => failed.has(part))
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, told, toldError: next.toldError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -91,6 +91,8 @@ A sidebar panel, **Bot Trace**, with four tabs:
   more fit there. See [The devices](#the-devices).
 - **What's new**: what changed in each version. See [What's new](#whats-new).
 
+With the keyboard, the arrow keys go from tab to tab, and Enter opens the one you are on.
+
 An item shows what it asks first: the first question in its text that lists answers, with those
 answers, or the bot's own one-line gist when there is none. The background and any further questions
 unfold in place, **Open item** takes you to the item in Orca to answer it, **Open chat** to the chat
@@ -272,7 +274,8 @@ How many more fit stands beside the name, and the colour says the same as these 
 | **Full** | red | None at all. For all three, 15% of the memory has to be left. | full |
 | why it is not known, and **?** as the number | grey | Not reachable, last measured more than 6 minutes ago, fewer than 2 readings in the last 5 minutes, or a device that does not say its load where that is needed. | not known |
 
-The work is [the load, or how busy the processors really are](#load-and-processors). The quiet curve at the lower
+The work is [how busy the processors really are, or the load](#load-and-processors). Where only the load is known, the
+number is **at most** that, and **Full** is **Maybe full**, in amber. The quiet curve at the lower
 edge of the card is the load of the last hours.
 
 **Other devices** have one small line each with the same number, in the same order as in the text for a bot: the least
@@ -292,7 +295,7 @@ apart from the state, that its disk is nearly full. The disk is never the reason
 
 **The details** under the card have the rest: the load over the time it was measured, up to 5 hours, with what it
 usually is and what is high; the load of the last 5 minutes, and [how busy the processors
-were](#load-and-processors) and the disk on the device Bot Trace runs on; the memory; what one worker takes; how many more fit
+were](#load-and-processors); the disk, on the device Bot Trace runs on; the memory; what one worker takes; how many more fit
 if slower is fine; how many workers started or were opened again in the last 15 minutes; and which bots work
 there. A worker is opened again when its session had ended and it got a follow-up: it takes room like a new one,
 though the list of live workers says since when it is open with all its follow-ups. Click a bot to see it on the
@@ -312,8 +315,9 @@ and what else runs there. So Bot Trace estimates it from what it measures on tha
    that are open, as a worker at rest keeps its own. Time in which Orca does not say of each worker there what it does
    teaches only the memory. It takes medians of three hours or more, so no
    single peak and no odd hour moves it, and for this it keeps a summary of each hour for 7 days, in which older
-   hours count less. On the device it runs on, it learns the cores from [how busy the processors
-   were](#load-and-processors) and not from the load. **A restart teaches it nothing:** the first 30 minutes after
+   hours count less. Each Bot Trace learns the cores of its own device from [how busy the processors
+   were](#load-and-processors), and tells the others. Only for a device that tells nothing they are learned from the
+   load. **A restart teaches it nothing:** the first 30 minutes after
    one are left out. Of another device it does not know the restart, so there it leaves out loads of over 2 times
    the cores in the first 30 minutes after a gap in its readings. **One or two workers teach it only how little one
    takes:** beside them, a build or a browser looks like their work, and the device would look full. So more than the
@@ -345,17 +349,37 @@ What is learned stays between 0.5 and 8 cores and between 1 and 16 GB for one wo
 partly idle: just after a restart, a load of 20 times the cores can go with processors that are 45% busy. So the
 number of workers goes by the better one of the two that is known:
 
-- **On the device Bot Trace runs on, by how busy its processors really were** in the last 5 minutes: the part of
-  their time in which they did not idle, from their own counters, so no peak is missed. With 10 cores that are 45%
-  busy, 5.5 are free. Processors can't be more than 100% busy, so from 85% on that no longer says how much work
+- **By the real use, on each device with Bot Trace 0.24.0 or newer**: how busy its processors really were in the last 5
+  minutes. That is the part of their time in which they did not idle, from their own counters, so no peak is missed.
+  With 10 cores that are 45% busy, 5.5 are free. Processors can't be more than 100% busy, so from 85% on that no longer says how much work
   there is, and the load decides. It also does in the first minutes, while this is "not known". Time in which the
   computer slept does not count.
-- **On every other device by the load**, as Orca reports nothing else for them.
+- **By the load alone, on every other device**, as Orca reports nothing else for them.
 
-So **the same device can look different from two computers**: Bot Trace goes by the processors of the computer it
-runs on, and by the load of all others. The details say **the room goes by this** beside the one that decided, and the text for a bot
-says **(this decides)**. "If slower is fine" means the same for both: until the work is 2 times the cores, when each
-process gets about half of its speed.
+**So a device has the same number wherever you look at it.** Only the device itself can measure its real use. So each
+Bot Trace writes a line of numbers about its own device into its own log every 2 minutes, and those on your other devices
+read it once a minute:
+
+```text
+device v1 {"readings":3,"busy":0.47,"load":31.2,"free":0.412,"workers":8.67,"cores":[1.42,0],"memory":[3.25,0],"hours":118,"seen":[0,14,0]}
+```
+
+These are the averages of the last 5 minutes (of how many readings, the real use of the processors, the load, the free
+part of the memory, the workers) and what one worker takes there, in cores and GB, with how that is known, from how many
+hours and with how many workers. There is no name in it, no path and no text. The device goes by this line itself too.
+It is used for 6 minutes, like every other reading, and the time is that of the device that wrote it, so clocks
+that differ do no harm. Two computers can still differ for a minute or two, and for a device with a line in **Most workers
+per device** on only one of them.
+
+**A device that tells nothing is judged by its load alone**: it has no Bot Trace, an older one, or one that is switched
+off. The load can be several times the real use, and never says how much. So its number is **at most** that, and it
+stands in the list where that number puts it: a device that is known to have room goes before one that maybe has. If it is
+the least busy one even so, it comes first. A line under the list names each such device and says why, and what
+would help. Install or update Bot Trace there, and its number is true.
+
+The details say **the room goes by this** beside the one that decided, and the text for a bot has it after each number:
+**(real use)**, **(load)** or **(memory)**. "If slower is fine" means the same for real use and load: until the work is
+2 times the cores, when each process gets about half of its speed.
 
 The curve in the details, and the two numbers above it, are there to look at. They decide nothing. "Usually" is
 the median; nine of ten readings are not above "high".
@@ -455,6 +479,7 @@ For what it shows, only these read commands, on this Orca and, with `--environme
 | `orca bot item list --json --limit 100 --bot <name>` | the open items, one bot at a time: those in Needs you, and the workers linked to each (up to 3 pages) |
 | `orca bot work list --json --bot <name>` | which workers are this bot's, with the title, start and pull request of each, only for the bots that have a live one |
 | `orca diagnostics memory --json` | the load, the processor cores and the memory of each computer, for [Devices](#the-devices) |
+| `orca plugin logs emblema-ai.bot-trace --json` | only on paired servers: the [line of numbers](#load-and-processors) that Bot Trace there writes about its device. It is the log of Bot Trace alone, and nothing else in it is kept or shown. |
 
 The Metrics tab reads the history with these four, and with the ones above for runs, workspaces and bots
 (there with every page). They run only while that tab is open:
@@ -515,6 +540,11 @@ under 1 KB, and nothing at all while that is off. All of a plugin's storage toge
 only the newest part is stored, at most 1.7 MB, about 2,800 pieces of work, and numbers of the Metrics tab over 2.6 MB are
 not stored but read anew after a restart. The panel gets all of it either way.
 
+Into its own log, which Orca keeps in memory until it is restarted, it writes the [line of
+numbers](#load-and-processors) about the computer it runs on, and what went wrong. Orca keeps the last 200 lines, and the
+numbers alone would fill them in 7 hours. So Bot Trace writes its last 25 other lines again before they are gone, with the
+time they are from.
+
 Beside that storage it keeps two files, `now.txt` and `now.json`, with a part of the same: the names
 of bots, servers and workspaces, the titles of items, pieces of work, workers' tasks and bots' own
 chats at work, pull request links, the subjects of questions without an answer, the short reasons of stuck
@@ -557,7 +587,8 @@ the newest part, with everything that waits for you or is stuck, and a line says
 
 **New in 0.17.0.** The workers with an open session are read every minute with the panel closed too, as
 what a server can still take depends on them, and the first pass that comes 2 minutes after the last measuring
-measures every computer again. Since when a worker is open is asked for once for each new one, and kept over
+measures every computer again. **New in 0.24.0:** every pass but the fast one reads the log of Bot Trace on each paired
+server, for the numbers it tells. Since when a worker is open is asked for once for each new one, and kept over
 a restart. One measuring takes the computer about 50 ms of one processor core, as
 Orca lists its processes for it. How busy the processors of the computer it runs on are, Bot Trace reads from
 their counters at the same time, and when it was started from the system, without a command.
@@ -635,8 +666,14 @@ picked above it.
 **New in 0.21.1: when a number is only the start value.** In `now.json`, `how` in `oneWorker` can also be `few`: the start
 value, as too few workers ran there to learn more. The text says it in words.
 
-**New in 0.23.0: how busy each server is.** In the text, each line of the block begins with it, as in "58% busy with one more
-(processors)": how busy the server would be with one more worker, and whether that is by its processors or its memory. The
+**Changed in 0.24.0: the same numbers on every device.** The number of a server is now by its **real use**, its **load** or
+its **memory**: in the text, "75% busy with one more (real use)", and in `now.json`, `by` in `busyWithOneMore`, where the
+first two were `processors`. Where only the load is known, the text says "at most" before the number and "maybe" before
+"busy" or "full". In `now.json` that is `atMost` in `busyWithOneMore`, and `maybe` for the server, and `noRealUse` says why
+the real use is not known. `processors` is now there for each server that tells it, and no longer for one only.
+
+**New in 0.23.0: how busy each server is.** In the text, each line of the block begins with it: how busy the server would be
+with one more worker, and what that is by. The
 least busy server is first now, where it was the one with the most room. In `now.json`, each server in `roomForNewWorker` has
 `busyWithOneMore`, with `percent` and `by`, or `null` where it is not known, and never 0. To keep the lines as short as before,
 two things are gone from them: "0 started or opened again in the last 15 minutes", which now stands there only if there are
@@ -673,10 +710,10 @@ These are five parts of it, with made-up bots:
 ```text
 ROOM FOR A NEW WORKER, the least busy server first
 Measured and estimated by Bot Trace, which knows no rules about what may run where. It can have changed since this was read: a new worker shows here about a minute after its start.
-Busy with one more is the larger of two, each with one more worker and those that just started: the work against the cores, and the memory in use against the 85% that may be used. Up to 100% one more fits at full speed, if its setting allows. Then how many more until the average of the last 5 minutes reaches 1x the cores, and until 2x, which is slower, with 15% of the memory left. "about" is learned from times with few and many workers, "at most" is all in use divided by them, a "start value" is assumed. What is more than 6 minutes old is no longer known. The work is how busy the processors really are, while that is known and under 85%, and else the load. Orca does not report the real use, so it is known only for the device that Bot Trace runs on. So the same device can look different from two computers. The load is the work that runs or waits, so a device can be full by it while its processors are still partly idle.
-- Spare Box: 48% busy with one more (processors); room for 3 more, up to 9 more if slower is all right; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers at work); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, measured 16:00
-- Laptop: 102% busy with one more (processors); busy: processors, 82% busy; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.9x its 10 cores, processors 82% busy (this decides), memory 32 of 64 GB free, 2 open workers, measured 16:00
-- Build Box: 188% busy with one more (processors); full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers at work); load 1.7x its 10 cores, memory 13 of 64 GB free, 6 open workers, 2 at rest, 2 started or opened again in the last 15 minutes, measured 16:00
+Busy with one more is the larger of two, each with one more worker and those that just started: the work against the cores (real use or load), and the memory in use against the 85% that may be used. Up to 100% one more fits at full speed, if its setting allows. Then how many more until the average of the last 5 minutes reaches 1x the cores, and until 2x, which is slower, with 15% of the memory left. "about" is learned from times with few and many workers, "at most" is all in use divided by them, a "start value" is assumed. What is more than 6 minutes old is no longer known. The work is the real use of the processors while that is under 85%, and else the load, which is all that runs or waits. Bot Trace on each device measures its real use and tells it to the others. Where none does, only the load is known, which can be several times the real use: so its number is "at most", and it is "maybe" busy or full.
+- Spare Box: at most 48% busy with one more (load); room for 3 more, up to 9 more if slower is all right; one worker takes about 1.8 cores and 3 GB (learned from 5 days with 0 to 3 workers at work); load 0.3x its 10 cores, memory 46 of 64 GB free, 0 open workers, measured 16:00
+- Laptop: 102% busy with one more (real use); busy: processors, 82% busy; no room at full speed, up to 2 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.9x its 10 cores, processors 82% busy, memory 32 of 64 GB free, 2 open workers, measured 16:00
+- Build Box: 188% busy with one more (load); full: memory, 21% free; room for no more; one worker takes about 1.8 cores and 4.5 GB (learned from 3 days with 2 to 6 workers at work); load 1.7x its 10 cores, processors 91% busy, memory 13 of 64 GB free, 6 open workers, 2 at rest, 2 started or opened again in the last 15 minutes, measured 16:00
 
 RUNNING: 11 live: 8 workers, 3 bot chats
 Bot chats at work, live only while they work. The time is since that began: Release Desk (Home chat, for 12m); Idea Box (Home chat, for 4m); Docs Bot ("Plan the new guides", for 1m)

@@ -1,9 +1,10 @@
 // The made-up picture behind the example in the README: eight live workers of three bots, one of them on
 // another server than its bot, three chats of bots at work, one list of work that was not read, two items
-// in progress without a worker, work that moves, and three servers of which one has room. A test holds the README to what the code prints of it.
+// in progress without a worker, work that moves, and three servers of which one has room
+// and no Bot Trace. A test holds the README to what the code prints of it.
 import { HOUR } from '../src/model'
 import type { LiveRow, Snapshot, TraceRow } from '../src/snapshot'
-import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage, workItem, workTimes } from './crowd'
+import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, tells, usage, workItem, workTimes } from './crowd'
 
 const ago = (minutes: number) => CROWD_NOW - minutes * 60_000
 const HOME: Record<string, string> = { 'Release Desk': 'Build Box', 'Docs Bot': 'Build Box', 'Test Bench': 'Laptop', 'Idea Box': 'Laptop' }
@@ -23,7 +24,7 @@ export function exampleSnapshot(): Snapshot {
     ...crowd({ bots: 0, pairs: 0 }),
     stuck: [],
     macs: ['Laptop', 'Build Box', 'Spare Box'],
-    hosts: [readOrca('Laptop', { local: true, usage: usage(steady(19, 20), 0.5, CROWD_NOW, 2, [], 0.82) }), readOrca('Build Box', { usage: usage(steady(17, 20), 0.21, CROWD_NOW, 6, learned(72, 1.8, 4.5, [2, 3, 5, 6])) }), readOrca('Spare Box', { usage: usage(steady(3, 20), 0.72, CROWD_NOW, 0, learned(120, 1.8, 3)) })],
+    hosts: [readOrca('Laptop', { local: true, usage: usage(steady(19, 20), 0.5, CROWD_NOW, 2, [], 0.82) }), tells(readOrca('Build Box', { usage: usage(steady(17, 20), 0.21, CROWD_NOW, 6, learned(72, 1.8, 4.5, [2, 3, 5, 6])) }), 0.91), readOrca('Spare Box', { usage: usage(steady(3, 20), 0.72, CROWD_NOW, 0, learned(120, 1.8, 3)) })],
     botHomes: Object.entries(HOME).map(([name, mac]) => ({ name, mac, id: null })),
     liveWorkers: [
       worker('Release Desk', '1a2b3c', 'working', 6, work('Build the installer for v2.5.0', 120), { items: [installer, item('Release Desk', 44, 'Renew the signing key', 90), item('Release Desk', 47, 'Send the beta to the testers', 300, 'waiting')] }),

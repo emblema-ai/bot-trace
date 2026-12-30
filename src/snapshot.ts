@@ -355,6 +355,9 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
         // 0.16.0 and older did not measure it.
         usage: usageOf(h.usage),
         usageError: textOrNull(h.usageError),
+        // 0.23.0 and older did not tell it.
+        told: isObj(h.told) && typeof h.told.line === 'string' ? { at: num(h.told.at), line: h.told.line } : null,
+        toldError: textOrNull(h.toldError),
         mostWorkers: numOrNull(h.mostWorkers),
         disk: diskOf(h.disk),
         restartedAt: numOrNull(h.restartedAt),

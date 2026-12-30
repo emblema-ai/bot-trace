@@ -2,7 +2,9 @@
 // have, mail between them and items that wait. Every name and title is invented. The same numbers
 // always give the same crowd.
 import { HOUR, type BotLink, type Hour, type NeedsYouItem, type StuckItem, type Usage, type WorkItem } from '../src/model'
+import { ownNumbers } from '../src/room'
 import type { LiveRow, Snapshot } from '../src/snapshot'
+import { lineOf } from '../src/told'
 import type { WorkTimes } from '../src/worktime'
 
 export const CROWD_NOW = Date.parse('2026-12-14T16:00:00Z')
@@ -44,7 +46,13 @@ export const learned = (hours: number, cores: number, gb: number, workers: reado
 export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)
 
 /** An Orca that was read just now, unless `more` says otherwise. */
-export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, mostWorkers: null, disk: null, restartedAt: null, starts: [], ...more })
+export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, told: null, toldError: null, mostWorkers: null, disk: null, restartedAt: null, starts: [], ...more })
+
+/** The same Orca with Bot Trace on it, which just told how busy its processors really are. From 85% on it goes by its load. */
+export const tells = (host: Snapshot['hosts'][number], busy: number): Snapshot['hosts'][number] => {
+  const own = host.usage && ownNumbers({ ...host.usage, readings: host.usage.readings.map((r) => ({ ...r, busy })) }, [], CROWD_NOW)
+  return { ...host, told: own && { at: host.usage!.readings.at(-1)!.at, line: lineOf(own) } }
+}
 
 /** Working times as they are counted, by minutes: a bot (null: not known), a server, its own chats and its workers in the
  * last 24 hours, and how many times that in 7 days. Counted for 30 days, unless `since` says otherwise. */

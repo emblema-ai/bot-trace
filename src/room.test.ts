@@ -33,21 +33,21 @@ const at = (load: number, free = 0.5, n = 0, hours: ReturnType<typeof learned> =
 const LIGHT = learned(72, 1, 2)
 /** Another size of computer. */
 const sized = (h: Host, cores: number, gb: number): Host => ({ ...h, usage: { ...h!.usage!, cores, total: gb * 2 ** 30 } })
-/** "80 processors" */
+/** "80 load" */
 const index = (r: Room) => r.busyWithOneMore && `${r.busyWithOneMore.percent} ${r.busyWithOneMore.by}`
 
 test('how busy with one more: what is in use and one more worker, of the cores or of the memory that may be used; the larger counts', () => {
   // 4 cores and 2 for one worker, of 10. Half of 64 GB and 8 for one worker, of 54.4.
-  assert.equal(index(room(at(4, 0.9))), '60 processors')
+  assert.equal(index(room(at(4, 0.9))), '60 load')
   assert.equal(index(room(at(4))), '74 memory')
   assert.equal(index(room(at(4, 0.5, 0, LIGHT))), '63 memory')
   assert.equal(index(room(sized(at(4, 0.9), 64, 512))), '14 memory')
   // It goes far above 100, and an idle one is not 0 either, as the next worker is in it.
-  assert.equal(index(room(at(228, 0.9, 0, LIGHT))), '2290 processors')
-  assert.equal(index(room(at(0, 1, 0, LIGHT))), '10 processors')
+  assert.equal(index(room(at(228, 0.9, 0, LIGHT))), '2290 load')
+  assert.equal(index(room(at(0, 1, 0, LIGHT))), '10 load')
   // The real use where that decides, and else the load.
   const here = (busy: number) => room({ local: true, usage: usage(steady(30, 20), 0.9, NOW, 0, LIGHT, busy) })
-  assert.deepEqual([index(here(0.45)), index(here(0.9))], ['55 processors', '310 processors'])
+  assert.deepEqual([index(here(0.45)), index(here(0.9))], ['55 real use', '310 load'])
 })
 
 test('it is at most 100 exactly where one more fits at full speed, whatever the setting, for many devices; just above is never 100', () => {
@@ -68,17 +68,19 @@ test('it is at most 100 exactly where one more fits at full speed, whatever the 
     const real = rnd() < 0.3 ? rnd() : undefined
     const host = sized({ local: real !== undefined, usage: usage(steady(load, 20), free, NOW, had, hours, real) }, cores, gb)
     const r = room(host, here)
-    const { percent, by } = r.busyWithOneMore!
+    const { percent, by, atMost } = r.busyWithOneMore!
     const says = `${cores} cores, ${gb} GB, load ${load}, free ${free}, ${here} workers of which it had ${had}: ${percent}, room for ${r.more!.fast}`
     assert.equal(percent <= 100, r.more!.fast >= 1, says)
     assert.ok(Number.isInteger(percent) && percent > 0, says)
     // The setting changes the room, and not this number.
-    assert.deepEqual(room({ ...host, mostWorkers: here }, here).busyWithOneMore, { percent, by }, says)
+    assert.deepEqual(room({ ...host, mostWorkers: here }, here).busyWithOneMore, { percent, by, atMost }, says)
+    // Only where nobody tells the real use, and by the processors, it is the most it can be.
+    assert.equal(atMost, by === 'load' && real === undefined, says)
     // The same as worked out here.
     const work = r.decidedBy === 'real use' ? r.processors!.busy! * cores : load
     const parts = { processors: (100 * (work + (late + 1) * one!.value)) / cores, memory: (100 * ((1 - free) * gb + ((late + 1) * memory.value) / 2 ** 30)) / (0.85 * gb) }
     const most = Math.max(parts.processors, parts.memory)
-    assert.ok(Math.abs(percent - most) < 1 && parts[by] > most - 1e-6, `${says}; ${JSON.stringify(parts)}`)
+    assert.ok(Math.abs(percent - most) < 1 && parts[by === 'memory' ? 'memory' : 'processors'] > most - 1e-6, `${says}; ${JSON.stringify(parts)}`)
     seen[percent <= 100 ? 'fits' : 'not']++
     if (percent === 100) seen.at100++
     if (percent === 101) seen.at101++
@@ -86,7 +88,7 @@ test('it is at most 100 exactly where one more fits at full speed, whatever the 
   }
   assert.ok(seen.fits > 300 && seen.not > 300 && seen.at100 > 50 && seen.at101 > 50 && seen.memory > 300, JSON.stringify(seen))
   // One by one: 8 cores in use and 2 for one worker, of 10.
-  assert.deepEqual([7.94, 7.96, 8, 8.0001, 8.04, 8.06].map((load) => index(room(at(load, 0.9)))), ['99 processors', '100 processors', '100 processors', '101 processors', '101 processors', '101 processors'])
+  assert.deepEqual([7.94, 7.96, 8, 8.0001, 8.04, 8.06].map((load) => index(room(at(load, 0.9)))), ['99 load', '100 load', '100 load', '101 load', '101 load', '101 load'])
 })
 
 test('memory that is nearly full decides on a device with idle processors, and the list says so', () => {
@@ -96,12 +98,12 @@ test('memory that is nearly full decides on a device with idle processors, and t
   assert.ok(roomLine(room(at(0.5, 0.2, 0, LIGHT)), NOW).startsWith('98% busy with one more (memory); room for 1 more; '))
   // The one that is over the most is named beside the number, also where the other one ends the room.
   const both = room(at(14, 0.16, 0, LIGHT))
-  assert.ok(roomLine(both, NOW).startsWith('150% busy with one more (processors); full: memory, 16% free; room for no more; '), roomLine(both, NOW))
+  assert.ok(roomLine(both, NOW).startsWith('at most 150% busy with one more (load); full: memory, 16% free; room for no more; '), roomLine(both, NOW))
 })
 
 test('two workers that have just started raise it at once, and do not count twice once the average has them', () => {
   // By the processors: 4 cores in use, and later 6. By the memory: 32 GB, and later 36.
-  for (const [load, free, before, after] of [[4, 0.9, '50 processors', '70 processors'], [0.1, 0.5, '63 memory', '70 memory']] as const) {
+  for (const [load, free, before, after] of [[4, 0.9, '50 load', '70 load'], [0.1, 0.5, '63 memory', '70 memory']] as const) {
     const later = [load + 2, free - 4 / 64] as const
     assert.equal(index(room(at(load, free, 0, LIGHT))), before)
     assert.equal(index(room(at(load, free, 0, LIGHT), 2)), after, 'no reading has them')
@@ -179,10 +181,10 @@ test('a worker that was opened again a minute ago takes room like a new one, and
   const now = nowOf(snapOf({ 'Build Box': at(17, 0.9, 2, LIGHT) }, live))
   const [box] = now.roomForNewWorker.servers
   assert.deepEqual([box.word, box.openWorkers, box.startedLately], ['busy', 4, 2])
-  const line = nowText(now).split('\n').find((l) => l.startsWith('- Build Box: 200% busy'))!
+  const line = nowText(now).split('\n').find((l) => l.startsWith('- Build Box: at most 200% busy'))!
   assert.ok(line.includes('4 open workers, 2 started or opened again in the last 15 minutes'), line)
   // With no room by the average alone, the load is reason enough. Two workers that it does not have are named.
-  assert.ok(line.startsWith('- Build Box: 200% busy with one more (processors); busy: processors, load 1.7x its cores; no room at full speed, up to 1 more'), line)
+  assert.ok(line.startsWith('- Build Box: at most 200% busy with one more (load); maybe busy: processors, load 1.7x its cores; by its load no room at full speed, up to 1 more'), line)
   const full = (of: Snapshot['liveWorkers']) => roomsOf(snapOf({ 'Build Box': at(18, 0.9, 2, LIGHT) }, of), NOW)[0]
   assert.deepEqual([says(full(live)), full(live).startedLately], ['full: processors, load 1.8x its cores; and workers that just started or were opened again', 2])
   assert.deepEqual([says(full(live.slice(0, 2))), full(live.slice(0, 2)).startedLately], ['busy: processors, load 1.8x its cores', 0])
@@ -193,7 +195,7 @@ test('a worker that was opened again a minute ago takes room like a new one, and
 test('how busy the processors were is the mean of the same 5 minutes, only of the computer that Bot Trace runs on', () => {
   const said = (h: Host) => {
     const r = room({ local: true, ...h })
-    return [r.processors, (/, (?:processors [^,]*|how busy [^,]*)/.exec(roomLine(r, NOW))?.[0] ?? '').replace(' (this decides)', '')]
+    return [r.processors, /, (?:processors [^,]*|how busy [^,]*)/.exec(roomLine(r, NOW))?.[0] ?? '']
   }
   const busy = (parts: (number | undefined)[], load = 11) => {
     const u = usage(steady(load, 2 * parts.length))
@@ -243,12 +245,13 @@ test('from 85% on, and without a reading of it, the load decides as on every oth
   }
   assert.equal(says(own(26, 0.95)), 'full: processors, load 2.6x its cores')
   assert.equal(own(26, 0.84).decidedBy, 'real use')
-  // Its text says which one decides; that of another device leaves it to the lines above all of them.
+  // The number says which one decides, and beside it stand both.
   const line = (r: Room) => /load [\d.]+x its \d+ cores.*?, (?=memory)/.exec(roomLine(r, NOW))?.[0]
-  assert.equal(line(own(26, 0.42)), 'load 2.6x its 10 cores, processors 42% busy (this decides), ')
-  assert.equal(line(own(26, 0.95)), 'load 2.6x its 10 cores (this decides), processors 95% busy, ')
-  assert.equal(line(own(26)), 'load 2.6x its 10 cores (this decides), how busy its processors are is not known, ')
+  assert.equal(line(own(26, 0.42)), 'load 2.6x its 10 cores, processors 42% busy, ')
+  assert.equal(line(own(26, 0.95)), 'load 2.6x its 10 cores, processors 95% busy, ')
+  assert.equal(line(own(26)), 'load 2.6x its 10 cores, how busy its processors are is not known, ')
   assert.equal(line(room({ usage: usage(steady(26, 20)) })), 'load 2.6x its 10 cores, ')
+  assert.deepEqual([own(26, 0.42), own(26, 0.95), own(26)].map((r) => roomLine(r, NOW).split(' busy with one more ')).map(([n, rest]) => [n, rest.split(';')[0]]), [['63%', '(memory)'], ['270%', '(load)'], ['at most 270%', '(load)']])
 })
 
 test('without any load, as on Windows, the real use is enough until 85%, and of another device nothing is known', () => {
@@ -257,7 +260,7 @@ test('without any load, as on Windows, the real use is enough until 85%, and of 
     return room({ local: true, usage: { ...u, readings: u.readings.map((r) => ({ ...r, load: null })) }, ...more })
   }
   assert.deepEqual([says(blind(0.4)), blind(0.4).load, blind(0.4).oneWorker?.cores], ['room: room for 2 more', null, { value: 2, how: 'start' }])
-  assert.ok(roomLine(blind(0.4), NOW).includes('; 10 cores, processors 40% busy (this decides), memory 32 of 64 GB free, '))
+  assert.ok(roomLine(blind(0.4), NOW).includes('; 10 cores, processors 40% busy, memory 32 of 64 GB free, '))
   for (const r of [blind(0.95), blind(), blind(undefined, { local: false })]) assert.deepEqual([says(r), r.decidedBy, r.memoryFor], ['not known: it does not say what its load is', null, 2])
 })
 
@@ -388,18 +391,18 @@ test('without a load, not reachable, measured too long ago or not at all: no num
 
 test('the order: a small device at 60 comes before a large one at 80 that has room for more', () => {
   const rooms = roomsOf(snapOf({ 'Build Box': sized(at(24.6, 0.8, 0, LIGHT), 32, 128), Laptop: sized(at(1.4, 0.8, 0, LIGHT), 4, 16) }), NOW)
-  assert.deepEqual(rooms.map((r) => [r.mac, index(r), r.more?.fast]), [['Laptop', '60 processors', 2], ['Build Box', '80 processors', 7]])
+  assert.deepEqual(rooms.map((r) => [r.mac, index(r), r.more?.fast]), [['Laptop', '60 load', 2], ['Build Box', '80 load', 7]])
   // By the number before it is rounded: both show 72.
   const close = roomsOf(snapOf({ Attic: at(5.24, 0.9), Zoo: at(5.22, 0.9) }), NOW)
-  assert.deepEqual(close.map((r) => [r.mac, index(r)]), [['Zoo', '72 processors'], ['Attic', '72 processors']])
+  assert.deepEqual(close.map((r) => [r.mac, index(r)]), [['Zoo', '72 load'], ['Attic', '72 load']])
 })
 
 test('the order where all are above 100: the least busy is still the first, whether it has room if slower or none', () => {
   const snap = snapOf({ 'Attic Box': at(30, 0.9), 'Build Box': at(13, 0.9), Cellar: at(1, 0.155, 0, LIGHT), Desk: at(9, 0.9), Engine: at(20, 0.9) })
   const rooms = roomsOf(snap, NOW)
-  assert.deepEqual(rooms.map((r) => `${r.mac} ${index(r)} ${r.word}`), ['Cellar 103 memory full', 'Desk 110 processors busy', 'Build Box 150 processors busy', 'Engine 220 processors full', 'Attic Box 320 processors full'])
+  assert.deepEqual(rooms.map((r) => `${r.mac} ${index(r)} ${r.word}`), ['Cellar 103 memory full', 'Desk 110 load busy', 'Build Box 150 load busy', 'Engine 220 load full', 'Attic Box 320 load full'])
   const lines = nowText(nowOf(snap)).split('\n').filter((l) => l.includes('% busy with one more ('))
-  assert.deepEqual(lines.map((l) => Number(/: (\d+)% busy/.exec(l)![1])), [103, 110, 150, 220, 320])
+  assert.deepEqual(lines.map((l) => Number(/: (?:at most )?(\d+)% busy/.exec(l)![1])), [103, 110, 150, 220, 320])
 })
 
 test('the order: by how busy each is; then those at the most workers of their setting, then those without a number; the same in now.txt', () => {
@@ -407,7 +410,7 @@ test('the order: by how busy each is; then those at the most workers of their se
   const order = roomsOf(snap, NOW).map((r) => `${r.mac} ${r.busyWithOneMore?.percent ?? '-'} ${r.word} ${r.more ? `${r.more.fast} ${r.more.slower}` : '-'}`)
   assert.deepEqual(order, ['Inn 30 room 1 1', 'Far 40 room 7 17', 'Engine 50 room 3 6', 'Desk 80 room 2 6', 'Hall 140 busy 0 4', 'Cellar 160 busy 0 3', 'Garage 260 full 0 0', 'Build Box 320 full 0 0', 'Jetty 30 full 0 0', 'Kiosk - full 0 0', 'Attic Box - not known -'])
   const block = nowText(nowOf(snap)).split('\n\n').find((p) => p.startsWith('ROOM FOR A NEW WORKER'))!.split('\n')
-  assert.deepEqual(block.slice(3).map((l) => /^- ([^:]+): (?:(\d+)% busy with one more \(\w+\); )?(room|busy|full|not known)/.exec(l)?.slice(1).map((part) => part ?? '-').join(' ')), order.map((o) => o.replace(/( \d+ \d+| -)$/, '')))
+  assert.deepEqual(block.slice(3).map((l) => /^- ([^:]+): (?:(?:at most )?(\d+)% busy with one more \(\w+\); )?(?:maybe )?(room|busy|full|not known)/.exec(l)?.slice(1).map((part) => part ?? '-').join(' ')), order.map((o) => o.replace(/( \d+ \d+| -)$/, '')))
 })
 
 test('the last 5 hours tell the middle and the high value and never the word; with less it says how long', () => {
@@ -442,8 +445,8 @@ test('the block in now.txt: how busy it is, the word, both numbers, what one wor
   assert.deepEqual([heading, note], ['ROOM FOR A NEW WORKER, the least busy server first', `${ROOM_NOTE} ${CAN_CHANGE}`])
   for (const part of ['Busy with one more is the larger of two', 'Up to 100% one more fits at full speed', '1x the cores', 'until 2x', '15% of the memory', '"about"', '"at most"', 'more than 6 minutes']) assert.ok(numbers.includes(part), part)
   assert.deepEqual(rows, [
-    '- Spare Box: 58% busy with one more (processors); room for 3 more, up to 8 more if slower is all right; one worker takes about 1.8 cores and 3 GB (learned from 3 days with 0 to 3 workers at work); load 0.4x its 10 cores, memory 45 of 64 GB free, 0 open workers, measured 16:00',
-    '- Laptop: 160% busy with one more (processors); busy: processors, load 1.4x its cores; no room at full speed, up to 3 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 38 of 64 GB free, 2 open workers, 1 started or opened again in the last 15 minutes, disk nearly full: 41 of 994 GB free, measured 16:00',
+    '- Spare Box: at most 58% busy with one more (load); room for 3 more, up to 8 more if slower is all right; one worker takes about 1.8 cores and 3 GB (learned from 3 days with 0 to 3 workers at work); load 0.4x its 10 cores, memory 45 of 64 GB free, 0 open workers, measured 16:00',
+    '- Laptop: at most 160% busy with one more (load); maybe busy: processors, load 1.4x its cores; by its load no room at full speed, up to 3 more if slower is all right; one worker counts as 2 cores and 8 GB (start value, still learning); load 1.4x its 10 cores, memory 38 of 64 GB free, 2 open workers, 1 started or opened again in the last 15 minutes, disk nearly full: 41 of 994 GB free, measured 16:00',
     '- Build Box: 71% busy with one more (memory); full: the setting, at most 4 workers; room for no more; one worker takes at most 2.1 cores and 6.5 GB (learned from 30 hours with 4 workers at work); load 0.4x its 10 cores, memory 32 of 64 GB free, 4 open workers of at most 4, measured 16:00',
     `- Old Box: not known: not measured yet ("unknown command 'memory'"); 0 open workers`,
     '- Attic Box: not known: not reachable; last reached 15:11'
@@ -464,7 +467,7 @@ test('now.json has the same, with the rule and the last 5 hours, and nothing of 
   const [box, attic] = now.roomForNewWorker.servers
   const [GB, day] = [2 ** 30, '2026-12-14T']
   assert.deepEqual(box, {
-    server: 'Build Box', word: 'busy', why: 'processors, load 1.5x its cores', error: null, busyWithOneMore: { percent: 160, by: 'processors' },
+    server: 'Build Box', word: 'busy', why: 'processors, load 1.5x its cores', maybe: true, noRealUse: 'Bot Trace 0.24.0 or newer there would tell the real use', error: null, busyWithOneMore: { percent: 160, by: 'load', atMost: true },
     more: { fast: 0, slower: 5, fastLimit: 'processors', slowerLimit: 'processors' }, memoryFor: 11,
     oneWorker: { cores: { value: 1, how: 'compared' }, memory: { value: 2 * GB, how: 'compared' }, learnedFromHours: 72, workersSeen: { least: 0, most: 3, which: 'at work' } },
     mostWorkers: null, openWorkers: 2, startedLately: 2, atRest: 0, size: { cores: 10, memory: 64 * GB },
@@ -522,7 +525,7 @@ test('the list says how many of the open workers rest, and keeps no room for the
 })
 
 test('the rule in words has the numbers of the rule', () => {
-  for (const part of ['against the 85% that may be used', 'Up to 100% one more fits', 'The least busy device is first', 'the most workers of its setting comes after', 'reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 2 readings', 'last 5 minutes', 'half of its speed', 'the work that runs or waits', 'processors are still partly idle', 'known and under 85%', 'only for the device that Bot Trace runs on', 'different from two computers']) assert.ok(RULE_WORDS.includes(part), part)
+  for (const part of ['against the 85% that may be used', 'Up to 100% one more fits', 'The least busy device is first', 'the most workers of its setting comes after', 'reaches 1x the processor cores', 'until 2x if slower', '15% of the memory is left', 'more than 6 minutes ago', 'fewer than 2 readings', 'last 5 minutes', 'half of its speed', 'all that runs or waits', 'while that is under 85%', 'tells it to the others', 'several times the real use', 'it can be no busier']) assert.ok(RULE_WORDS.includes(part), part)
   for (const part of ['last 7 days', '2 cores and 8 GB', 'such workers for 2 hours', 'the cores from the workers at work', 'the memory from all that are open', 'between 0.5 and 8 cores', 'between 1 and 16 GB', 'only if it shows with 4 or more workers']) assert.ok(LEARN_WORDS.includes(part), part)
   const line = roomLine(room({ usage: usage(steady(1, 20), 0.0999) }), NOW)
   assert.ok(line.includes('memory 6.4 of 64 GB free'), line)

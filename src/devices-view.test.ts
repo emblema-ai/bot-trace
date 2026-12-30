@@ -2,7 +2,7 @@
 // for a bot, the details, and what a click does.
 import { readFileSync } from 'node:fs'
 import { assert, test } from 'orca/testing'
-import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, usage } from '../test/crowd'
+import { CROWD_NOW, crowd, learned, liveRow, readOrca, steady, tells, usage } from '../test/crowd'
 import { DEMO_NOW, demoList, demoViews } from '../test/demo'
 import { DEVICES_CSS, DEVICE_FOLDS, nowCommand } from './devices-view'
 import { nowOf, nowText } from './now'
@@ -47,9 +47,10 @@ function five(): Snapshot {
 type Host = Snapshot['hosts'][number]
 /** Only these devices, and no worker unless `more` says so. */
 const only = (hosts: Host[], more: Partial<Snapshot> = {}): Snapshot => ({ ...five(), macs: hosts.map((h) => h.mac), hosts, liveWorkers: [], liveUnknown: [], notReached: [], ...more })
-const free = (mac: string, more: Partial<Host> = {}) => readOrca(mac, { usage: usage(steady(2, 100), 0.8), ...more })
-const busy = (mac: string, more: Partial<Host> = {}) => readOrca(mac, { usage: usage(steady(14, 100), 0.8), ...more })
-const full = (mac: string, more: Partial<Host> = {}) => readOrca(mac, { usage: usage(steady(24, 100), 0.8), ...more })
+// Each has Bot Trace, which tells that its processors are over 85% busy: so its load is what decides.
+const free = (mac: string, more: Partial<Host> = {}) => tells(readOrca(mac, { usage: usage(steady(2, 100), 0.8), ...more }), 0.9)
+const busy = (mac: string, more: Partial<Host> = {}) => tells(readOrca(mac, { usage: usage(steady(14, 100), 0.8), ...more }), 0.9)
+const full = (mac: string, more: Partial<Host> = {}) => tells(readOrca(mac, { usage: usage(steady(24, 100), 0.8), ...more }), 0.9)
 const away = (mac: string, minutes: number, more: Partial<Host> = {}) => {
   const at = NOW - minutes * MINUTE
   return readOrca(mac, { ok: false, reached: false, errors: ['Could not connect'], usage: usage(steady(1, 100), 0.9, at, 0, learned(72, 1, 2, undefined, at)), readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, ...more })
@@ -95,7 +96,7 @@ test('the line above the name says why this one is in the card, and claims nothi
   assert.equal(lead(readOrca('Laptop', { usage: null, mostWorkers: 0 }), away('Spare Box', 9)), 'No device is known to have room')
   assert.equal(lead(full('Laptop')), 'No room for another worker on')
   assert.equal(lead(away('Laptop', 9), away('Spare Box', 9)), 'No device is known to have room')
-  assert.match(card(show(only([full('Laptop')]))), /Laptop 260% busy with one more worker by its processors Full: processors, load 2\.4x its cores No workers there now Details$/)
+  assert.match(card(show(only([full('Laptop')]))), /Laptop 260% busy with one more worker by its load Full: processors, load 2\.4x its cores No workers there now Details$/)
   // One more or many: the same words.
   assert.match(card(show(only([readOrca('Laptop', { usage: usage(steady(7, 100), 0.8) })]))), / 90% .* Room for 1 more at full speed /)
   assert.match(card(show(only([free('Laptop', { usage: usage(steady(0.1, 100), 0.9, NOW, 0, learned(100, 0.5, 1)) })]))), / Room for 19 more at full speed /)
@@ -142,7 +143,7 @@ test('a disk short of space stands apart from the state and its reason, and one 
   const snap = (gb: number, more: Partial<Host> = {}) => only([full('Laptop', { disk: { free: gb * 1e9, total: 995e9 }, ...more }), free('Spare Box')])
   const low = show(snap(18), {}, { device: 'Laptop' })
   // The card is the same with it and without it: the reason, and nothing of the disk.
-  assert.equal(card(low), 'You are looking at Laptop 260% busy with one more worker by its processors Full: processors, load 2.4x its cores No workers there now Details')
+  assert.equal(card(low), 'You are looking at Laptop 260% busy with one more worker by its load Full: processors, load 2.4x its cores No workers there now Details')
   assert.equal(card(low), card(show(snap(99), {}, { device: 'Laptop' })))
   assert.equal(words(between(low, '<p class="disk-note"', '</p>')), 'Disk nearly full: 18 of 995 GB free')
   assert.ok(low.indexOf('class="disk-note"') > low.indexOf('</section>'), 'outside the card')
@@ -163,7 +164,7 @@ test('why a device is busy or full follows that word, in the same words in the c
     [full('Laptop', { usage: usage(steady(2, 100), 0.18) }), 'memory, 18% free'],
     [free('Laptop', { mostWorkers: 0 }), 'the setting, at most 0 workers'],
     [restarted, 'processors, load 2.4x its cores; restarted 10m ago'],
-    [{ ...restarted, usage: usage(steady(24, 100), 0.8, NOW, 0, [], 0.84) }, 'processors, 84% busy; restarted 10m ago']
+    [tells(restarted, 0.84), 'processors, 84% busy; restarted 10m ago']
   ]
   for (const [host, why] of reasons) {
     const snap = only([host, free('Spare Box', { usage: usage(steady(1, 100), 0.9) })])
@@ -178,8 +179,8 @@ test('why a device is busy or full follows that word, in the same words in the c
   }
   // Where there is room, nothing has to be explained. What ends it, the tooltip says.
   const html = show(only([free('Spare Box', { local: true, restartedAt: NOW - 10 * MINUTE })]))
-  assert.equal(card(html), 'Start the next worker on Spare Box 40% busy with one more worker by its processors Room for 4 more at full speed No workers there now Details')
-  has(html, 'id="spot-number" title="40% busy with one more (processors); room for 4 more, up to 5 more if slower is all right; limit: processors, then memory"')
+  assert.equal(card(html), 'Start the next worker on Spare Box 40% busy with one more worker by its load Room for 4 more at full speed No workers there now Details')
+  has(html, 'id="spot-number" title="40% busy with one more (load); room for 4 more, up to 5 more if slower is all right; limit: processors, then memory"')
 })
 
 test('the number leads: it is the one large thing in the card and ends each line, and where nobody knows it there is no 0', () => {
@@ -190,20 +191,20 @@ test('the number leads: it is the one large thing in the card and ends each line
   assert.deepEqual(lines(show(only(all))).map((l) => l.split(' ').at(-1)), ['160%', '260%', 'known'])
   // A device with all the workers of its setting keeps its number, and says that it is full. Never measured, it has none.
   const most = (more: Partial<Host>) => card(show(only([free('Laptop', { mostWorkers: 0, ...more }), free('Spare Box')]), {}, { device: 'Laptop' }))
-  assert.equal(most({}), 'You are looking at Laptop 40% busy with one more worker by its processors Full: the setting, at most 0 workers 0 of at most 0 workers there now Details')
+  assert.equal(most({}), 'You are looking at Laptop 40% busy with one more worker by its load Full: the setting, at most 0 workers 0 of at most 0 workers there now Details')
   assert.equal(most({ usage: null }), 'You are looking at Laptop ? not known Full: the setting, at most 0 workers 0 of at most 0 workers there now')
 })
 
 test('where all are above 100 the card has the least busy one, and the lines go on in that order', () => {
   const html = show(only([full('Attic Box'), busy('Build Box'), busy('Cellar', { usage: usage(steady(9, 100), 0.8) }), full('Desk', { usage: usage(steady(21, 100), 0.8) })]))
-  assert.equal(card(html), 'No device is free. If slower is fine: Cellar 110% busy with one more worker by its processors Room for 5 more if slower: processors, load 0.9x its cores No workers there now Details')
+  assert.equal(card(html), 'No device is free. If slower is fine: Cellar 110% busy with one more worker by its load Room for 5 more if slower: processors, load 0.9x its cores No workers there now Details')
   assert.deepEqual(lines(html).map((l) => /\d+%$/.exec(l)![0]), ['160%', '230%', '260%'])
 })
 
 test('a click on a small line puts that device into the card; the one for the next worker stays marked', () => {
   const snap = only([busy('Laptop'), free('Spare Box'), full('Build Box')])
   const html = show(snap, {}, { device: 'Build Box' })
-  assert.equal(card(html), 'You are looking at Build Box 260% busy with one more worker by its processors Full: processors, load 2.4x its cores No workers there now Details')
+  assert.equal(card(html), 'You are looking at Build Box 260% busy with one more worker by its load Full: processors, load 2.4x its cores No workers there now Details')
   assert.deepEqual(lines(html), ['Spare Box next worker 4 more at full speed 40%', 'Laptop 3 more if slower: processors, load 1.4x its cores 160%'])
   assert.ok(!show(snap).includes('next worker<'), 'the card says it itself')
   // One that is gone, or that is the first anyway, leaves the first one there.
@@ -280,19 +281,19 @@ test('the details have the rest of the numbers and who works there, each once', 
   assert.ok(!show(homes).includes('Docs Bot'))
 })
 
-test('how busy the processors are stands beside the load, of this computer alone; which one decides stands there, and why where the numbers are explained', () => {
+test('how busy the processors are stands beside the load, where a device tells it; which one decides stands there, and why where the numbers are explained', () => {
   const here = (more: Partial<Host>) => words(details(show(only([readOrca('Laptop', { local: true, ...more })]))))
   has(here({ usage: usage(steady(11, 40), 0.5, NOW, 0, [], 0.42) }), 'Processors, last 5 minutes 42% busy the room goes by this Load, last 5 minutes 1.1x its 10 cores Memory')
   has(here({ usage: usage(steady(26, 40), 0.5, NOW, 0, [], 0.95) }), 'Load, last 5 minutes 2.6x its 10 cores the room goes by this Processors, last 5 minutes 95% busy Memory')
   // Not known is never 0%, and while nothing is known of the load either, one of them says so.
   has(here({ usage: usage(steady(11, 40)) }), 'Load, last 5 minutes 1.1x its 10 cores the room goes by this Processors, last 5 minutes not known')
   assert.ok(!here({ usage: usage([11], 0.5, NOW, 0, [], 0.42) }).includes('Processors'))
-  // Another device has no such line, and none that looks like a gap.
+  // Another device has it too if Bot Trace there tells it, and else no such line, and none that looks like a gap.
+  has(words(details(show(only([busy('Laptop')])))), 'Load, last 5 minutes 1.4x its 10 cores the room goes by this Processors, last 5 minutes 90% busy Memory')
   assert.ok(!/Processors|goes by/.test(words(details(show(five(), {}, { device: 'Build Box' })))))
   const html = words(show(five(), {}, { device: 'Build Box', ...open('how') }))
-  assert.equal(html.split('Orca does not report the real use, so it is known only for the device that Bot Trace runs on. So the same device can look different from two computers.').length, 2)
-  has(html, 'The load is the work that runs or waits, so a device can be full by it while its processors are still partly idle.')
-  assert.ok(!words(show(five(), {}, { device: 'Build Box' })).includes('does not report'), 'only there')
+  assert.equal(html.split('Bot Trace on each device measures its real use and tells it to the others. Where none does, only the load is known, which can be several times the real use: so its number is').length, 2)
+  assert.ok(!words(show(five(), {}, { device: 'Build Box' })).includes('measures its real use'), 'only there')
 })
 
 test('the curve covers the time that was measured, up to 5 hours, and has a hole where nothing was', () => {

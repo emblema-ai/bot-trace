@@ -6,7 +6,7 @@
 // in it: one reading of a load says little.
 import type { Reading, Usage } from './model'
 import { attr, esc, foldButton, icon, plural, span } from './parts'
-import { BUSY_WORDS, HOW_WORDS, LEARN_WORDS, LOAD_WORDS, ORDER_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, limitWords, memoryForWords, memoryWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
+import { BUSY_WORDS, HOW_WORDS, LEARN_WORDS, ORDER_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, learnedWords, limitWords, memoryForWords, memoryWords, percentWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
@@ -49,23 +49,29 @@ function shownOf(room: Room, snap: Snapshot, now: number): Shown {
 
 /** What the number is: under the one in the card with "worker", and once above those of the small lines. */
 const BUSY_LABEL = 'busy with one more'
+/** What it was made from. */
+const FROM: Record<NonNullable<Room['busyWithOneMore']>['by'], string> = { 'real use': 'by its real use', load: 'by its load', memory: 'by its memory' }
+/** What is said of a number by the load alone, before why its real use is not known. */
+const LOAD_ALONE = 'by the load alone, which can be several times the real use'
 
 /** How many more fit, for the card and for a small line. Null: not known. */
-function fitsWords({ word, more }: Room): { card: string; line: string } | null {
+function fitsWords({ word, maybe, more }: Room): { card: string; line: string } | null {
   if (word === 'not known' || !more) return null
-  if (word === 'full') return { card: 'Full', line: 'full' }
+  // By the load alone there are at least so many, so only "full" is a maybe.
+  if (word === 'full') return maybe ? { card: 'Maybe full', line: 'maybe full' } : { card: 'Full', line: 'full' }
   const line = word === 'room' ? `${more.fast} more at full speed` : `${more.slower} more if slower`
   return { card: `Room for ${line}`, line }
 }
 
 /** The small line above the name: why this device is in the card. */
 function leadWords(spot: Shown, next: Shown, all: readonly Shown[]): string {
-  const { word, busyWithOneMore } = spot.room
+  const { word, maybe, busyWithOneMore } = spot.room
   if (spot !== next) return 'You are looking at'
+  if (word === 'full' && maybe) return all.length === 1 ? 'Not known to have room' : 'No device is known to be free. The least busy:'
   if (word === 'room') return 'Start the next worker on'
   if (word === 'not known') return spot.wait === null ? 'No device is known to have room' : 'Still measuring'
   if (word === 'full' && all.length === 1) return 'No room for another worker on'
-  const known = all.every((s) => s.room.word !== 'not known')
+  const known = all.every((s) => s.room.word !== 'not known' && !s.room.maybe)
   const free = known ? 'No device is free' : 'No device is known to be free'
   if (word === 'busy') return `${free}. If slower is fine:`
   if (!busyWithOneMore) return 'No device is known to have room'
@@ -75,7 +81,8 @@ function leadWords(spot: Shown, next: Shown, all: readonly Shown[]): string {
 
 /** What the text for a bot begins with, and what ends the room where there is some. */
 const tip = (room: Room) => attr('title', wordWords(room) + (room.word === 'room' && room.more ? `; ${limitWords(room.more)}` : ''))
-const tone = (room: Room) => `tone t-${room.word.replace(' ', '-')}`
+/** Red is for what is full for sure. */
+const tone = (room: Room) => `tone t-${(room.maybe ? 'busy' : room.word).replace(' ', '-')}`
 const noteMark = (note: Note) => (note.bad ? icon('warn') : '')
 
 // ---------------------------------------------------------------------------------------------
@@ -189,7 +196,7 @@ function detailsOf(room: Room, snap: Snapshot, now: number): string {
 
 function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapshot, now: number, open: boolean): string {
   const { room, reason, wait } = spot
-  const { mac, openWorkers, mostWorkers, load, disk, busyWithOneMore: busy } = room
+  const { mac, openWorkers, mostWorkers, load, disk, busyWithOneMore: busy, noRealUse } = room
   const fits = fitsWords(room)
   const lead = leadWords(spot, next, all)
   const workers = openWorkers === null ? '' : mostWorkers !== null ? `${openWorkers} of at most ${plural(mostWorkers, 'worker')} there now` : `${plural(openWorkers, 'worker').replace(/^0/, 'No')} there now`
@@ -202,9 +209,9 @@ function spotCard(spot: Shown, next: Shown, all: readonly Shown[], snap: Snapsho
   return (
     `<section class="spot ${tone(room)}" aria-labelledby="spot-name"><div class="spot-top"><p class="spot-lead">${esc(lead)}</p>` +
     `<h2 id="spot-name"${mac.length > LONG_NAME ? ' class="long"' : ''} tabindex="-1" data-spot aria-describedby="spot-number spot-say">${esc(mac)}</h2>` +
-    `<div class="spot-number" id="spot-number"${tip(room)}>${busy ? `<b>${busy.percent}%</b> <span>${BUSY_LABEL} worker</span> <span>by its ${busy.by}</span>` : '<b aria-hidden="true">?</b> <span>not known</span>'}</div>` +
+    `<div class="spot-number" id="spot-number"${tip(room)}>${busy ? `${busy.atMost ? '<span>at most</span> ' : ''}<b>${busy.percent}%</b> <span>${BUSY_LABEL} worker</span> <span>${FROM[busy.by]}</span>` : '<b aria-hidden="true">?</b> <span>not known</span>'}</div>` +
     `<div id="spot-say">${fits || reason ? `<p class="spot-fits">${reason && !fits ? noteMark(reason) : ''}<span>${fits ? `<b>${esc(fits.card)}${reason ? ':</b> ' : '</b>'}` : ''}${reason ? esc(fits ? reason.line : said(reason)) : ''}</span></p>` : ''}` +
-    `${workers ? `<p>${esc(workers)}</p>` : ''}</div></div>` +
+    `${workers ? `<p>${esc(workers)}</p>` : ''}${noRealUse && (!busy || busy.atMost) ? `<p class="spot-hint">${esc(`${busy?.atMost ? `${capital(LOAD_ALONE)}. ` : ''}${capital(noRealUse)}.`)}</p>` : ''}</div></div>` +
     (details ? `<button class="spot-more" data-action="device-details" aria-expanded="${open}"${open ? ' aria-controls="spot-details"' : ''}>Details${icon('down')}</button>` : '') +
     `${area}</section>` +
     (disk?.low ? `<p class="disk-note" title="The disk has no part in the number above">${icon('warn')}<span>${esc(`Disk nearly full: ${diskWords(disk)}`)}</span></p>` : '') +
@@ -221,7 +228,7 @@ function smallLine({ room, reason }: Shown, next: boolean): string {
   const note = [fitsWords(room)?.line, reason?.line].filter(Boolean).join(': ')
   return (
     `<li><button class="mini ${tone(room)}"${attr('data-device', room.mac)}${tip(room)}><i class="dot"></i><span class="mini-who"><span class="mini-name">${esc(room.mac)}</span> ` +
-    `${next ? '<span class="mini-next">next worker</span> ' : ''}${note ? `<span class="mini-note">${reason ? noteMark(reason) : ''}${esc(note)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${busy ? `${busy.percent}%` : 'not known'}</span></button></li>`
+    `${next ? '<span class="mini-next">next worker</span> ' : ''}${note ? `<span class="mini-note">${reason ? noteMark(reason) : ''}${esc(note)}</span> ` : ''}${room.disk?.low ? `<span class="mini-disk">${icon('warn')}disk nearly full</span> ` : ''}</span><span class="mini-value">${busy ? `${busy.atMost ? '<i>at most</i> ' : ''}${busy.percent}%` : 'not known'}</span></button></li>`
   )
 }
 
@@ -230,7 +237,8 @@ function restWords(hidden: readonly Shown[]): string {
   const kinds: [string, (s: Shown) => boolean][] = [
     ['with room', (s) => s.room.word === 'room'],
     ['with room if slower', (s) => s.room.word === 'busy'],
-    ['full', (s) => s.room.word === 'full'],
+    ['full', (s) => s.room.word === 'full' && !s.room.maybe],
+    ['maybe full', (s) => s.room.word === 'full' && s.room.maybe],
     ['not known', (s) => s.room.word === 'not known' && s.room.openWorkers !== null],
     ['not reachable', (s) => s.room.word === 'not known' && s.room.openWorkers === null],
     ['with a nearly full disk', (s) => s.room.disk?.low === true]
@@ -238,14 +246,23 @@ function restWords(hidden: readonly Shown[]): string {
   return `${hidden.length} more: ${kinds.flatMap(([word, is]) => (hidden.some(is) ? [`${hidden.filter(is).length} ${word}`] : [])).join(', ')}`
 }
 
+/** Under the list, for what goes by the load alone: what that means, and what would make it true. */
+function loadNote(shown: readonly Shown[]): string {
+  const by = new Map<string, string[]>()
+  for (const { room } of shown) if (room.noRealUse && room.busyWithOneMore?.atMost) by.set(room.noRealUse, [...(by.get(room.noRealUse) ?? []), room.mac])
+  const names = (all: string[]) => (all.length > 2 ? `${all.length} devices` : all.join(' and '))
+  return by.size > 0 ? `<p class="dev-load">${esc(`"At most" is ${LOAD_ALONE}. ${[...by].map(([why, all]) => `${names(all)}: ${why}.`).join(' ')}`)}</p>` : ''
+}
+
 function otherDevices(others: readonly Shown[], next: Shown, open: boolean): string {
   if (others.length === 0) return ''
   const hidden = others.slice(MAX_LINES)
   const worth = next.room.word === 'room' || next.room.word === 'busy'
+  const shown = open ? others : others.slice(0, MAX_LINES)
   return (
     `<section aria-labelledby="other-devices"><div class="dev-sub"><h2 id="other-devices">Other devices</h2>${others.some((s) => s.room.busyWithOneMore) ? `<span>${BUSY_LABEL}</span>` : ''}</div>` +
-    `<ul class="minis">${(open ? others : others.slice(0, MAX_LINES)).map((s) => smallLine(s, worth && s === next)).join('')}</ul>` +
-    `${hidden.length > 0 ? foldButton(DEVICE_FOLDS.rest, restWords(hidden), open) : ''}</section>`
+    `<ul class="minis">${shown.map((s) => smallLine(s, worth && s === next)).join('')}</ul>` +
+    `${hidden.length > 0 ? foldButton(DEVICE_FOLDS.rest, restWords(hidden), open) : ''}${loadNote(shown)}</section>`
   )
 }
 
@@ -261,7 +278,7 @@ function footer(snap: Snapshot, open: boolean, file?: string | null): string {
     `<div class="dev-links"><button class="link" data-action="fold"${attr('data-key', DEVICE_FOLDS.how)} aria-expanded="${open}"${open ? ' aria-controls="dev-how"' : ''}>How this is worked out</button>` +
     `<button class="link" data-action="copy"${attr('data-text', command)} title="Copy the command that gives your bot the same numbers as text">Copy for a bot</button><span class="meta" role="status"></span></div>` +
     (open
-      ? `<div class="dev-how" id="dev-how"><p>${esc(`${BUSY_WORDS} ${ORDER_WORDS}`)}</p><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(`${PROCESSORS_WORDS} ${LOAD_WORDS}`)}</p>` +
+      ? `<div class="dev-how" id="dev-how"><p>${esc(`${BUSY_WORDS} ${ORDER_WORDS}`)}</p><p>${esc(`${HOW_WORDS} ${UNKNOWN_WORDS}`)}</p><p>${esc(PROCESSORS_WORDS)}</p>` +
         `<p>${esc(`${LEARN_WORDS} The curve of up to ${RULE.keepFor / 3_600_000} hours is to look at: it decides nothing. The plugin's settings can set the most workers of a device.`)}</p>` +
         `<p>${esc(`For a bot on ${here ?? 'this computer'}: the same numbers as text, to decide with.`)}</p><code>${esc(command)}</code></div>`
       : '')
@@ -305,6 +322,7 @@ export const DEVICES_CSS = `
 .spot .spot-fits { display: flex; gap: 6px; margin-bottom: 2px; font-size: 14px; color: var(--orca-foreground); }
 .spot-fits b { font-weight: 600; }
 .spot-fits .icon { margin-top: 3px; color: var(--ink); }
+.spot .spot-hint { margin-top: 4px; font-size: 12px; }
 .disk-note { display: flex; align-items: center; gap: 6px; margin: 10px 16px 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .spot-more { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; margin: 6px 0 12px 12px; padding: 4px 8px; font: inherit; font-size: 12px; border: 0; border-radius: 6px; background: none; color: var(--soft); cursor: pointer; }
 .spot-more:hover { color: var(--orca-foreground); background: color-mix(in srgb, var(--tone) 14%, transparent); }
@@ -351,6 +369,8 @@ export const DEVICES_CSS = `
 .mini-note .icon { color: var(--ink); }
 .mini-disk { flex-basis: 100%; }
 .mini-value { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.mini-value i { margin-right: 2px; font-size: 12px; font-style: normal; font-weight: 400; color: var(--quiet); }
+.dev-load { max-width: 64ch; margin: 6px 12px 0; font-size: 12px; color: var(--orca-muted-foreground); }
 .minis + .quiet { margin-left: 6px; text-align: left; }
 .dev-links { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 18px; margin: 18px 0 0 4px; }
 .link { padding: 4px 0; font: inherit; font-size: 12px; border: 0; background: none; color: var(--orca-muted-foreground); text-decoration: underline; text-decoration-color: color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; cursor: pointer; }

@@ -11,7 +11,9 @@
 //           session, and every 3 minutes the Needs you items, for the status bar and the text for a bot
 // Every pass also reads the workspaces with their chats, one cheap command for each Orca: many a chat
 // works for a minute or two only, and counts as live just then. And whichever pass is due 2 minutes
-// after the last time measures how busy each Orca's computer is (room.ts), and this one's processors (processors.ts).
+// after the last time measures how busy each Orca's computer is (room.ts), and this one's processors (processors.ts):
+// then it writes what only this computer knows of itself into the plugin's log, as numbers, and each pass but a fast one
+// reads the same from the logs of the others (told.ts, log.ts).
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // Each pass that reads both which workers have an open session and what the chats do, so one a minute, also adds up
 // how long the bots worked (worktime.ts).
@@ -58,11 +60,13 @@ import { nowOf } from './now'
 import { NOW_TEXT, ownFolder, writeNow } from './now-file'
 import { packer } from './pieces'
 import { busyBetween, coresNow, startedAt, type Cores, type Counted } from './processors'
-import { RULE, workersOn } from './room'
+import { RULE, ownNumbers, workersOn } from './room'
 import { hoursOf, markSettling } from './learn'
+import { logKeeper } from './log'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { newestPart, statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
 import { readSnapshot, readWorkTime, writeSnapshot, writeWorkTime, type StoredDays } from './store'
+import { lineOf, type Told } from './told'
 import { countWork, newWorkTime, workTimes, type WorkTime } from './worktime'
 
 export const FAST_GAP_MS = 10_000
@@ -87,10 +91,10 @@ export type Pass = 'full' | 'slow' | 'fast' | 'counts'
 
 /** What each pass reads at most; `planFor` leaves out what is not due yet. */
 export const PLANS: Record<Pass, ReadPlan> = {
-  full: { inbox: 'all', directory: true, sessions: true, items: true, usage: true },
-  slow: { inbox: 'newest', directory: true, sessions: true, items: true, usage: true },
-  fast: { inbox: 'newest', directory: false, sessions: false, items: false, usage: true },
-  counts: { inbox: 'newest', directory: false, sessions: true, items: true, usage: true }
+  full: { inbox: 'all', directory: true, sessions: true, items: true, usage: true, told: true },
+  slow: { inbox: 'newest', directory: true, sessions: true, items: true, usage: true, told: true },
+  fast: { inbox: 'newest', directory: false, sessions: false, items: false, usage: true, told: false },
+  counts: { inbox: 'newest', directory: false, sessions: true, items: true, usage: true, told: true }
 }
 
 /**
@@ -200,6 +204,7 @@ export function deactivate(): void {
 export function callKind(args: readonly string[]): string {
   if (args[0] === 'orchestration' && args[1] === 'inbox') return `inbox ${args[args.indexOf('--limit') + 1] ?? ''}`.trim()
   if (args[0] === 'orchestration') return args[1] ?? 'orchestration'
+  if (args[0] === 'plugin') return args.slice(0, 2).join(' ')
   return args
     .slice(0, 3)
     .filter((a) => !a.startsWith('-'))
@@ -208,6 +213,7 @@ export function callKind(args: readonly string[]): string {
 
 export default function activate(orca: OrcaWorkerApi): void {
   const now = options.now ?? Date.now
+  const { log, numbers } = logKeeper((line) => orca.log(line), now)
   let runner: Runner | null = options.runner ?? null
   let sender: Runner | null = options.sender ?? null
   if (!runner && options.runner === undefined) {
@@ -239,9 +245,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   /** What the live workers work on, by bot, and which live workers each list was read for. */
   let work: WorkLists = new Map()
   let workFor = new Map<string, string>()
-  let workErrors = ''
-  let usageErrors = ''
-  let startsErrors = ''
+  /** What the log has last of each kind of trouble, to say each once. */
+  const troubles = new Map<string, string>()
+  /** What this computer said last of itself: it goes by that as the others do. */
+  let toldHere: Told | null = null
   let restored = false
   /** The most workers a server may have, as far as the settings say so. */
   let mostWorkers: ServerSettings['mostWorkers'] = new Map()
@@ -307,7 +314,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       nowError = ''
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (message !== nowError) orca.log(`could not write now.txt: ${message}`)
+      if (message !== nowError) log(`could not write now.txt: ${message}`)
       nowError = message
     }
   }
@@ -318,7 +325,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       await orca.host.call('statusBar.update', { id: STATUS_ITEM, icon: 'bot', ...bar })
     } catch (err) {
-      orca.log(`status bar: ${err instanceof Error ? err.message : String(err)}`)
+      log(`status bar: ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -326,7 +333,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       return serverSettings(await orca.settings.get())
     } catch (err) {
-      orca.log(`could not read the settings: ${err instanceof Error ? err.message : String(err)}`)
+      log(`could not read the settings: ${err instanceof Error ? err.message : String(err)}`)
       return DEFAULT_SERVER_SETTINGS
     }
   }
@@ -374,9 +381,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     work = new Map([...wanted.keys()].flatMap((bot) => [read.get(bot) ?? held.get(bot)].flatMap((list) => (list ? [[bot, list] as const] : []))))
     workFor = wanted
     // That an Orca was not asked, and why, the log has already.
-    const failed = [...work].flatMap(([bot, { error: why }]) => (why === null || typeof home(bot) === 'string' ? [] : [`${bot}: ${why}`])).join('; ')
-    if (failed && failed !== workErrors) orca.log(`could not read what the workers work on: ${failed}`)
-    workErrors = failed
+    logTrouble('could not read what the workers work on', [...work].map(([bot, { error: why }]) => [bot, typeof home(bot) === 'string' ? null : why]))
+  }
+
+  /** What failed, by the name of a bot or an Orca, once until it changes. */
+  function logTrouble(what: string, of: readonly (readonly [name: string, why: string | null | undefined])[]): void {
+    const failed = of.flatMap(([name, why]) => (why ? [`${name}: ${why}`] : [])).join('; ')
+    if (failed && failed !== troubles.get(what)) log(`${what}: ${failed}`)
+    troubles.set(what, failed)
   }
 
   /** Each error once. The log keeps few lines, and an Orca that is off fails every command of every pass, each
@@ -387,11 +399,11 @@ export default function activate(orca: OrcaWorkerApi): void {
       logged.set(mac, known)
       // Every pass reads the mail and the workspaces.
       const silent = errors.length > 0 && readAt?.mail !== at && readAt?.chats !== at
-      if (silent !== known.silent) orca.log(silent ? `${mac} does not answer: ${errors[0]}` : `${mac} answers again`)
+      if (silent !== known.silent) log(silent ? `${mac} does not answer: ${errors[0]}` : `${mac} answers again`)
       known.silent = silent
       if (silent) continue
       if (everything && errors.length === 0) known.errors.clear()
-      for (const error of errors.filter((e) => !known.errors.has(e))) orca.log(`${mac}: ${error}`)
+      for (const error of errors.filter((e) => !known.errors.has(e))) log(`${mac}: ${error}`)
       for (const error of errors) known.errors.add(error)
     }
   }
@@ -416,7 +428,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       timeError = ''
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (message !== timeError) orca.log(`could not ${time ? 'store' : 'read'} the working time: ${message}`)
+      if (message !== timeError) log(`could not ${time ? 'store' : 'read'} the working time: ${message}`)
       timeError = message
     }
   }
@@ -454,12 +466,10 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     data.forEach((d, i) => (d.mostWorkers = mostSet(mostWorkers, [d.mac, reading[i].mac, reading[i].environment])))
     logErrors(data, at, plan.directory)
-    const unmeasured = data.flatMap((d) => (d.usageError && !d.unreached ? [`${d.mac}: ${d.usageError}`] : [])).join('; ')
-    if (unmeasured && unmeasured !== usageErrors) orca.log(`could not measure how busy an Orca is: ${unmeasured}`)
-    usageErrors = unmeasured
-    const noStart = data.flatMap((d) => (d.startsError && !d.unreached ? [`${d.mac}: ${d.startsError}`] : [])).join('; ')
-    if (noStart && noStart !== startsErrors) orca.log(`could not read since when every worker is open: ${noStart}`)
-    startsErrors = noStart
+    const answers = data.filter((d) => !d.unreached)
+    logTrouble('could not measure how busy an Orca is', answers.map((d) => [d.mac, d.usageError]))
+    logTrouble('could not read what Bot Trace on an Orca tells of it', answers.map((d) => [d.mac, d.toldError]))
+    logTrouble('could not read since when every worker is open', answers.map((d) => [d.mac, d.startsError]))
     const failed = data.filter((d) => d.messages.length === 0 && d.errors.length > 0)
     if (failed.length === data.length) {
       error = failed.flatMap((d) => d.errors.slice(0, 1).map((e) => `${d.mac}: ${e}`)).join(' · ')
@@ -485,7 +495,13 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (there.every((w) => w.doing !== null)) last.atWork = there.filter((w) => isAtWork(w.doing)).length
       markSettling(usage, since ?? null, RULE.tooOld)
       usage.hours = hoursOf(usage, RULE.keepFor, at)
+      const own = local ? ownNumbers(usage, there, at) : null
+      if (own) {
+        toldHere = { at, line: lineOf(own) }
+        numbers(toldHere.line)
+      }
     }
+    for (const h of model.hosts) if (h.local) h.told = toldHere
     if (plan.sessions) await countTime(data, model, at)
     snapshot = toSnapshot(model, at, work, time ? workTimes(time, at) : null)
     error = null
@@ -500,7 +516,7 @@ export default function activate(orca: OrcaWorkerApi): void {
         storedAt = at
         await orca.storage.set(STATS_KEY, { ...stats, at })
       } catch (err) {
-        orca.log(`could not store the snapshot: ${err instanceof Error ? err.message : String(err)}`)
+        log(`could not store the snapshot: ${err instanceof Error ? err.message : String(err)}`)
       }
     }
     saveNow(snapshot, { items: await metrics.done(), merged: await github.counts().catch(() => null) })
@@ -515,7 +531,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     inflight = runPass(pass, plan, at)
       .catch((err) => {
         error = err instanceof Error ? err.message : String(err)
-        orca.log(`${pass} pass failed: ${error}`)
+        log(`${pass} pass failed: ${error}`)
       })
       .finally(() => {
         schedule = afterPass(schedule, pass, at, plan)
@@ -573,7 +589,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       return { hosts: await currentHosts(false, run), error: serversError }
     },
     done: (status) => orca.panels.post('metrics.updated', status),
-    log: (line) => orca.log(line)
+    log
   })
   orca.panels.handle('metrics.get', () => metrics.get())
   orca.panels.handle('metrics.refresh', () => metrics.refresh())
@@ -588,7 +604,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     now,
     storage: orca.storage,
     done: (status) => orca.panels.post('github.updated', status),
-    log: (line) => orca.log(line)
+    log
   })
   function foundGh(): Runner | null {
     const bin = findGh(process.env, executable)
@@ -620,7 +636,7 @@ export default function activate(orca: OrcaWorkerApi): void {
       stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1
       await openUrl(botLink(id))
     },
-    log: (line) => orca.log(line)
+    log
   })
   orca.panels.handle('analyze.targets', () => analyze.targets())
   orca.panels.handle('analyze.bot', (input) => analyze.homeChat(input))
@@ -674,11 +690,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1
       await openUrl(itemLink(item.botId, item.number))
-      orca.log(`opened item ${item.number} of ${item.bot} on ${item.mac} through orca://bot/`)
+      log(`opened item ${item.number} of ${item.bot} on ${item.mac} through orca://bot/`)
       return { ok: true, key: k, bot: item.bot, mac: item.mac, number: item.number }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      orca.log(`could not open item ${item.number} of ${item.bot}: ${message}`)
+      log(`could not open item ${item.number} of ${item.bot}: ${message}`)
       return refuse(message)
     }
   }
@@ -709,11 +725,11 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       stats.calls['open orca://bot'] = (stats.calls['open orca://bot'] ?? 0) + 1
       await openUrl(botLink(id))
-      orca.log(`opened ${bot} on ${server} through orca://bot/`)
+      log(`opened ${bot} on ${server} through orca://bot/`)
       return { ok: true }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      orca.log(`could not open ${bot}: ${message}`)
+      log(`could not open ${bot}: ${message}`)
       return { ok: false, error: message }
     }
   }

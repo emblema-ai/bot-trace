@@ -1,6 +1,8 @@
 // The trace model: turns what `orca orchestration inbox/run-list/worker-list`, `orca worktree ps`
 // and `orca bot list` print into traces. Pure functions with no Orca imports, so the worker and
 // the tests share them.
+import type { Told } from './told'
+
 
 export const MSG_TYPES = [
   'handoff',
@@ -41,6 +43,10 @@ export type HostData = {
    * read: an older Orca cannot do it. `mostWorkers`: the most it may have, if the settings say so. */
   usage?: Usage | null
   usageError?: string | null
+  /** The last line in which its own Bot Trace says how busy it really is (told.ts), null if there is none, and why the
+   * last try to read it failed. */
+  told?: Told | null
+  toldError?: string | null
   mostWorkers?: number | null
   disk?: Disk | null
   /** When the computer was started, where that is known: only of the one that Bot Trace runs on. */
@@ -67,7 +73,7 @@ export type HostData = {
  * measured), the part of its memory that was available, and its workers with an open session (null: not known).
  * `atWork`: how many of these were at work. Missing: not known of one of them, or a reading from before 0.22.0.
  * `busy`: the part of the time since the reading before in which its processors worked, only where that is known, so
- * on the computer that Bot Trace runs on. Up to 0.17.1 no reading had it.
+ * on the computer that Bot Trace runs on. Others tell their own (told.ts). Up to 0.17.1 no reading had it.
  * `settling`: the computer had just been started, so this says nothing of its workers (learn.ts). */
 export type Reading = { at: number; load: number | null; free: number; workers: number | null; atWork?: number; busy?: number; settling?: true }
 /** What the readings of one hour with the same number of workers come to: how many they are, their mean load, the
@@ -330,7 +336,7 @@ export type Model = {
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
-  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; mostWorkers: number | null; disk: Disk | null; restartedAt: number | null; starts: [string, Start][] }[]
+  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; told: Told | null; toldError: string | null; mostWorkers: number | null; disk: Disk | null; restartedAt: number | null; starts: [string, Start][] }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1346,6 +1352,8 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
       readAt: h.readAt ?? { mail: h.fetchedAt, items: h.fetchedAt, workers: h.fetchedAt, sessions: h.fetchedAt, chats: h.fetchedAt },
       usage: h.usage ?? null,
       usageError: h.usageError ?? null,
+      told: h.told ?? null,
+      toldError: h.toldError ?? null,
       mostWorkers: h.mostWorkers ?? null,
       disk: h.disk ?? null,
       restartedAt: h.restartedAt ?? null,
