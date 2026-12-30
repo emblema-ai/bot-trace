@@ -395,8 +395,9 @@ test('twenty minutes of agent events: what each pass reads, with the panel open 
   // each of runs and bots, 6 of workers (the list, and those with an open session twice), and the work
   // of the 2 bots with a live worker. The computers are measured at the minutes 1, 3, 5, 7 and 9. Since when
   // the 2 workers are open does not change, so nobody asks for it again. What Bot Trace on Build Box
-  // tells is read in each slow pass, and in no fast one.
-  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 118, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18, 'bot item list': 99, 'diagnostics memory': 10, 'plugin logs': 9 })
+  // tells is read in each slow pass, and in no fast one. Once, and not in the first pass, the work of the 9 bots without a
+  // live worker is read too, for what the Timeline shows of the time before.
+  assert.deepEqual(kinds(calls), { 'inbox 200': 118, 'worktree ps': 118, 'run-list': 18, 'worker-list': 54, 'bot list': 18, 'bot work list': 18 + 9, 'bot item list': 99, 'diagnostics memory': 10, 'plugin logs': 9 })
 
   // Closed: events are not read; once a minute the newest mail, which workers have an open session and
   // what the chats do, every 2 minutes the load and every 3 the items.
@@ -426,7 +427,7 @@ test('Refresh lists the servers and reads the newest mail, items, runs, workers 
   calls.length = 0
   clock = NOW + 5_000
   await readList(w, 'trace.refresh')
-  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 200': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2, 'bot item list': 11, 'plugin logs': 1 })
+  assert.deepEqual(kinds(calls), { 'environment list': 1, 'inbox 200': 2, 'worktree ps': 2, 'run-list': 2, 'worker-list': 6, 'bot list': 2, 'bot work list': 2 + 9, 'bot item list': 11, 'plugin logs': 1 })
   const text = await w.command('refresh')
   assert.match(String(text), /^Bot Trace: 10 items in Needs you \(Docs Bot 3, Release Desk 2, /)
   assert.equal(itemReads(calls).length, 22)
@@ -703,17 +704,18 @@ test('now.txt says what the live workers work on; a list that cannot be read kee
     assert.equal(running()[0], 'RUNNING: 2 live: 2 workers, 0 bot chats')
     assert.ok(running().some((l) => l.startsWith('- Docs Bot 1: "Search the docs by ')))
     assert.ok(running().some((l) => l.startsWith('TITLES NOT READ, so missing or old: Docs Bot (')))
-    // With the panel closed the lists are read with the workers only: at the start and every 10 minutes.
+    // With the panel closed the lists are read with the workers only: at the start and every 10 minutes. Those of the 9 bots
+    // without a worker are read once.
     for (let minute = 21; minute < 30; minute++) {
       clock = NOW + minute * 60_000
       await main.runDuePass()
     }
-    assert.equal(calls.filter((a) => a[1] === 'work').length, 6)
+    assert.equal(calls.filter((a) => a[1] === 'work').length, 6 + 9)
     // Build Box goes away: its lists are not asked for, as that would only wait once more.
     off = true
     clock = NOW + 30 * 60_000
     await main.runDuePass()
-    assert.equal(calls.filter((a) => a[1] === 'work').length, 6)
+    assert.equal(calls.filter((a) => a[1] === 'work').length, 6 + 9)
     // What its workers do is not known now either: none of them counts until it answers again.
     assert.ok(running()[0].startsWith(`RUNNING: 0 live. NOT COMPLETE: no worker on ${BOX} counts`), running()[0])
     off = false
@@ -743,7 +745,7 @@ test('a Home chat that begins to work is live within a minute with the panel clo
     clock = NOW + 60_000
     calls.length = 0
     await main.runDuePass()
-    assert.deepEqual(kinds(calls), { 'inbox 200': 2, 'worktree ps': 2, 'worker-list': 4, 'diagnostics memory': 2, 'plugin logs': 1 })
+    assert.deepEqual(kinds(calls), { 'inbox 200': 2, 'worktree ps': 2, 'worker-list': 4, 'diagnostics memory': 2, 'plugin logs': 1, 'bot work list': 9 })
     assert.equal(running()[0], 'RUNNING: 3 live: 2 workers, 1 bot chat')
     assert.ok(running()[1].endsWith(': Release Desk (Home chat, for under a minute)'), running()[1])
     atWork.clear()

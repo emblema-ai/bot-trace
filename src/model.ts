@@ -57,6 +57,8 @@ export type HostData = {
   /** Of each worker with an open session, by dispatch, and of the ones before it in that session. */
   starts?: ReadonlyMap<string, Start>
   startsError?: string | null
+  /** By how much its clock is behind this one, in ms, as far as it was measured. */
+  clockBehind?: number
   messages: Obj[]
   runs: Obj[]
   /** `run`: the run it belongs to. `session`: the chat it is. `activity`: what it does now. A row with
@@ -280,6 +282,11 @@ export type LiveWorker = {
   opened: number | null
 }
 
+/** An open worker with what tells what it does and whom it waits for (waits.ts), also one whose bot is not known.
+ * `on`: the Orca that lists it, whose clock its times are by. `chat`: its chat as that Orca's workspaces have it. `ownCommand`: the list of workers
+ * says that it waits for a command of its own. */
+export type OpenWorker = Pick<LiveWorker, 'mac' | 'label' | 'dispatch' | 'session' | 'doing' | 'since' | 'began'> & { bot: string | null; on: string; terminal: string | null; items: WorkItem[]; chat: Obj | null; ownCommand: boolean }
+
 /** A chat in a bot's own folder that works right now, and is no live worker: its Home chat, or another one. */
 export type OwnChat = {
   bot: string
@@ -333,6 +340,9 @@ export type Model = {
   chatStates: ChatState[]
   /** Handoffs and questions from one bot to another, newest last (7 days). */
   links: BotLink[]
+  /** For the timeline, so for the worker only: every open worker, and one copy of each message. */
+  openWorkers: OpenWorker[]
+  msgs: readonly Msg[]
   macs: string[]
   bots: string[]
   /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
@@ -1338,6 +1348,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     ...chats,
     chatStates: chatStatesOf(hosts, open, endedBot),
     links,
+    msgs,
     macs: hosts.map((h) => h.mac),
     bots: [...new Set([...botNames, ...botMac.keys()])].sort(),
     hosts: hosts.map((h) => ({
@@ -1500,7 +1511,7 @@ const agreed = (all: Iterable<string | null>): string | null => {
   return some.size === 1 ? [...some][0] : null
 }
 
-type Live = Pick<Model, 'liveWorkers' | 'liveUnknown' | 'notReached' | 'noWorker' | 'workerUnseen' | 'openItems'> & {
+type Live = Pick<Model, 'liveWorkers' | 'liveUnknown' | 'openWorkers' | 'notReached' | 'noWorker' | 'workerUnseen' | 'openItems'> & {
   /** The bot of each open worker by the chat it is, also of those that cannot be read now. */
   sessions: Map<string, string | null>
   /** What the open workers do. */
@@ -1569,6 +1580,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
 
   const liveWorkers: LiveWorker[] = []
   const liveUnknown: Model['liveUnknown'] = []
+  const openWorkers: OpenWorker[] = []
   const sessions = new Map<string, string | null>()
   const open: ChatState[] = []
   const notReached = new Map<string, Model['notReached'][number]>()
@@ -1628,10 +1640,12 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       open.push({ key: session ?? id, mac: host.mac, bot, kind: 'worker', works: isAtWork(doing), since })
       const began = beganAt(id, host, since)
       const opened = openedAt(w, id, host, began)
+      const { label } = dir.lane(`dispatch:${id}`, host.mac)
+      openWorkers.push({ bot, mac, on: host.mac, label, dispatch: id, session, terminal, doing, since, began, items: linked, chat: chat ?? null, ownCommand: listDoing === 'command' })
       if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began, opened })
       else
         liveWorkers.push({
-          bot, mac, label: dir.lane(`dispatch:${id}`, host.mac).label, state: str(w.state) ?? '?', dispatch: id, session, doing, since,
+          bot, mac, label, state: str(w.state) ?? '?', dispatch: id, session, doing, since,
           items: linked.length > 0 || itemsKnown(bot) ? linked : null, earlier, followUp: isFollowUp(id, host), began, opened
         })
     }
@@ -1683,7 +1697,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
     if (away || isNew) workerUnseen.push({ ...item, on: away?.mac ?? null })
     else noWorker.push(item)
   }
-  return { liveWorkers, liveUnknown, notReached: [...notReached.values()], noWorker, workerUnseen, openItems: items, sessions, open, endedBot }
+  return { liveWorkers, liveUnknown, openWorkers, notReached: [...notReached.values()], noWorker, workerUnseen, openItems: items, sessions, open, endedBot }
 }
 
 /**

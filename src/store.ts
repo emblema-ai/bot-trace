@@ -6,6 +6,7 @@
 import { normalizeMetrics, type MetricsData } from './metrics'
 import { cut, jsonBytes } from './pieces'
 import { SNAPSHOT_VERSION, newestPart, normalizeSnapshot, type Snapshot } from './snapshot'
+import { packTimeline, unpackTimeline, type StoredTimeline, type Timeline } from './timeline'
 import { packTime, unpackTime, type StoredTime, type WorkTime } from './worktime'
 
 /** Orca's limits for one storage value and for all of a plugin's together: their JSON, in UTF-8 bytes. */
@@ -156,6 +157,11 @@ export async function writeWorkTime(storage: StorageLike, time: WorkTime, held: 
   const { head, days } = packTime(time)
   await storage.set(TIME_KEY, head as never)
   const values = new Map([...days].map(([day, value]) => [dayKey(day), value]))
+  await writeChanged(storage, values, held)
+}
+
+/** Writes the values that changed, and removes the ones that are gone. */
+async function writeChanged(storage: StorageLike, values: ReadonlyMap<string, unknown>, held: StoredDays): Promise<void> {
   for (const [key, value] of values) {
     const json = JSON.stringify(value)
     if (held.get(key) === json) continue
@@ -167,4 +173,28 @@ export async function writeWorkTime(storage: StorageLike, time: WorkTime, held: 
       await storage.delete?.(key)
       held.delete(key)
     }
+}
+
+/** The head of what the workers did (timeline.ts), with the open rounds; those that are over follow in chunks, as
+ * `timeline.v1.<number>`. */
+export const TIMELINE_KEY = 'timeline.v1'
+const chunkKey = (id: number) => `${TIMELINE_KEY}.${id}`
+
+/** The record so far; null when there is none yet. It throws when the storage does, as `readWorkTime`. */
+export async function readTimeline(storage: StorageLike, held: StoredDays): Promise<Timeline | null> {
+  const head = await storage.get(TIMELINE_KEY)
+  const chunks = new Map<number, unknown>()
+  const ids = (head as Partial<StoredTimeline> | null)?.chunks
+  for (const id of Array.isArray(ids) ? ids : []) {
+    chunks.set(id, await storage.get(chunkKey(id)))
+    held.set(chunkKey(id), JSON.stringify(chunks.get(id)) ?? '')
+  }
+  return unpackTimeline(head, (id) => chunks.get(id))
+}
+
+/** The chunks go first here: if the head does not follow, a round is in both, and `unpackTimeline` takes it once. */
+export async function writeTimeline(storage: StorageLike, t: Timeline, held: StoredDays): Promise<void> {
+  const { head, chunks } = packTimeline(t)
+  await writeChanged(storage, new Map([...chunks].map(([id, rounds]) => [chunkKey(id), rounds])), held)
+  await storage.set(TIMELINE_KEY, head as never)
 }

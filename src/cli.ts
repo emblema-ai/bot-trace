@@ -494,10 +494,13 @@ export async function readWork(run: Runner, bots: Iterable<string>, home: (bot: 
   return next
 }
 
+/** Of a pull request, what the Timeline shows: its number, whether it is merged, and whether its checks run. */
+const slimPr = (pr: unknown) => (Obj(pr) ? { number: pr.number, state: pr.state, checks: pr.checks } : undefined)
+
 /** An open item without what only the card of one in Needs you shows: a bot can have many of them. */
 function slimItem(item: Record<string, unknown>): Record<string, unknown> {
   const { number, title, status, owner, lastActivityAt, updatedAt, createdAt } = item
-  return { number, title, status, owner, lastActivityAt, updatedAt, createdAt, links: list(item, 'links').filter((l) => Obj(l) && l.kind === 'dispatch').map(({ kind, ref, latest, state, host, hostEnvironmentId, startedAt }) => ({ kind, ref, latest, state, host, hostEnvironmentId, startedAt })) }
+  return { number, title, status, owner, lastActivityAt, updatedAt, createdAt, links: list(item, 'links').filter((l) => Obj(l) && l.kind === 'dispatch').map(({ kind, ref, latest, state, host, hostEnvironmentId, startedAt, settledAt, title, pr }) => ({ kind, ref, latest, state, host, hostEnvironmentId, startedAt, settledAt, title, pr: slimPr(pr) })) }
 }
 
 /** Every bot's open items, each tagged with the bot it was read for. */
@@ -616,7 +619,7 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'sessions', 'bots'), sessions: oldest('sessions'), chats: oldest('worktrees') }
   const told = next.told ? { ...next.told, at: Math.min(now, next.told.at + (next.clockBehind ?? 0)) } : null
   const unreached = LIVE_PARTS.some((part) => failed.has(part))
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, told, toldError: next.toldError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, told, toldError: next.toldError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null, clockBehind: next.clockBehind }
 }
 
 // ---------------------------------------------------------------------------------------------

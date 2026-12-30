@@ -42,6 +42,9 @@ declare module 'orca' {
     'metrics.refresh': { output: MetricsStatus }
     /** The numbers, a `MetricsData`; null when there are none yet. */
     'metrics.data': { output: Packed | null }
+    /** What every worker did in the last so many hours, a `PackedTimeline`; null when nothing was recorded yet. The
+     * Timeline tab asks this while it shows, and nothing else does. Nothing is read for it. */
+    'timeline.get': { input: { hours: number }; output: Packed | null }
     /** The pull requests merged and the commits in them, at once. Asks GitHub when the user has switched that
      * on and the last time is over 15 minutes ago: the Metrics tab asks this while it shows, and nothing else does. */
     'github.get': { output: GitHubStatus }

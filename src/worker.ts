@@ -16,7 +16,8 @@
 // reads the same from the logs of the others (told.ts, log.ts).
 // After each pass it also writes the picture of right now as a text, for a bot (now.ts, now-file.ts).
 // Each pass that reads both which workers have an open session and what the chats do, so one a minute, also adds up
-// how long the bots worked (worktime.ts).
+// how long the bots worked (worktime.ts), and writes down what each worker does and whom it waits for (timeline.ts). For what
+// ran before that began, it reads the list of work of every bot, once.
 // The Metrics tab's history is no pass: it is read only when that tab asks (metrics-reader.ts). So are the pull
 // requests and commits, for which it asks GitHub through the user's `gh`, once they have switched that on (github.ts).
 // The servers are listed again (`orca environment list`) on each full pass, on Refresh and when
@@ -66,9 +67,11 @@ import { hoursOf, markSettling } from './learn'
 import { logKeeper } from './log'
 import { SEND_TIMEOUT_MS, sender as analyzeSender, type OpenBotAnswer } from './send'
 import { newestPart, statusBarFor, toDetail, toSnapshot, type Snapshot } from './snapshot'
-import { readSnapshot, readWorkTime, writeSnapshot, writeWorkTime, type StoredDays } from './store'
+import { readSnapshot, readTimeline, readWorkTime, writeSnapshot, writeTimeline, writeWorkTime, type StoredDays } from './store'
+import { TIMELINE_HOURS, newTimeline, record, timelineData, type Timeline } from './timeline'
 import { lineOf, type Told } from './told'
-import { countWork, newWorkTime, workTimes, type WorkTime } from './worktime'
+import type { WorkerNow } from './waits'
+import { LONGEST_STEP, countWork, newWorkTime, workTimes, type WorkTime } from './worktime'
 
 export const FAST_GAP_MS = 10_000
 export const SLOW_EVERY_MS = 60_000
@@ -261,6 +264,14 @@ export default function activate(orca: OrcaWorkerApi): void {
   let time: WorkTime | undefined
   const storedDays: StoredDays = new Map()
   let timeError = ''
+  /** What the workers did, from the storage at first, and what each of them does now; and the lists of work for what ran
+   * before: null until they are read, and only once. */
+  let timeline: Promise<Timeline> | null = null
+  const storedChunks: StoredDays = new Map()
+  let timelineError = ''
+  let recorded = false
+  let workers: WorkerNow[] = []
+  let olderWork: WorkLists | 'asked' | null = null
   let snapshot: Snapshot | null = null
   let error: string | null = runner ? null : 'Bot Trace cannot find the orca CLI on this machine.'
   /** The Orcas the last pass read, and whether to list the servers and read the settings again. */
@@ -315,7 +326,7 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       nowFolder ??= ownFolder(userData, storedAt)
       if (!nowFolder) throw new Error("Orca's folder for this plugin was not found")
-      writeNow(nowFolder, nowOf(snapshot, done))
+      writeNow(nowFolder, nowOf(snapshot, done, workers))
       nowError = ''
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -368,16 +379,21 @@ export default function activate(orca: OrcaWorkerApi): void {
     return hosts
   }
 
-  /** For the bots with a live worker only, or maybe one: all of them, or only those whose live workers are
-   * others than when their list was read. An Orca that did not answer in this pass is not asked, as the
-   * pass would wait for it again. What fails is logged when it changes; the text says it. */
-  async function readWorkLists(run: Runner, from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number, all: boolean): Promise<void> {
+  /** The Orca that each bot lives on, or why it is not asked: one that did not answer in this pass would keep it waiting
+   * again. */
+  function homeOfBot(from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number): (bot: string) => HostSpec | string {
     const macs = new Map(from.botHomes.map((b) => [b.name, b.mac]))
-    const home = (bot: string): HostSpec | string => {
+    return (bot) => {
       const i = data.findIndex((d) => d.mac === macs.get(bot))
       if (i < 0) return 'the Orca it lives on is not known'
       return data[i].readAt?.sessions === at && !data[i].unreached ? reading[i] : (data[i].errors[0] ?? 'its workers were not read')
     }
+  }
+
+  /** For the bots with a live worker only, or maybe one: all of them, or only those whose live workers are
+   * others than when their list was read. What fails is logged when it changes; the text says it. */
+  async function readWorkLists(run: Runner, from: Model, reading: readonly HostSpec[], data: readonly HostData[], at: number, all: boolean): Promise<void> {
+    const home = homeOfBot(from, reading, data, at)
     // The list of a bot whose items name a worker can say that it is that bot's.
     const live = [...from.liveWorkers.map((w) => [w.bot, w.dispatch]), ...from.liveUnknown.flatMap((w) => w.maybe.map((bot) => [bot, w.dispatch]))]
     const wanted = new Map([...new Set(live.map(([bot]) => bot))].map((bot) => [bot, live.filter(([b]) => b === bot).map(([, dispatch]) => dispatch).sort().join(' ')]))
@@ -436,6 +452,45 @@ export default function activate(orca: OrcaWorkerApi): void {
       if (message !== timeError) log(`could not ${time ? 'store' : 'read'} the working time: ${message}`)
       timeError = message
     }
+  }
+
+  /** The record, from the storage at first. That is tried again when it fails, as to begin anew would lose it. */
+  function keptTimeline(): Promise<Timeline> {
+    timeline ??= readTimeline(orca.storage, storedChunks)
+      .then((t) => t ?? newTimeline(now()))
+      .catch((err) => {
+        timeline = null
+        throw err
+      })
+    return timeline
+  }
+
+  /** Writes down what every worker does now. */
+  async function keepTimeline(run: Runner, data: readonly HostData[], from: Model, reading: readonly HostSpec[], at: number): Promise<void> {
+    let read = false
+    try {
+      const t = await keptTimeline()
+      read = true
+      const older = olderWork === 'asked' ? null : olderWork
+      workers = record(t, data, from, work, at, older)
+      if (older) olderWork = 'asked'
+      // Not in the first pass, which the panel waits for, and nothing waits for this either.
+      else if (!t.older && recorded && olderWork === null) void readOlder(run, data, from, reading, at)
+      recorded = true
+      await writeTimeline(orca.storage, t, storedChunks)
+      timelineError = ''
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (message !== timelineError) log(`could not ${read ? 'keep' : 'read'} the timeline: ${message}`)
+      timelineError = message
+    }
+  }
+
+  /** The lists of work of the bots that have no worker now, for when their last ones began. */
+  async function readOlder(run: Runner, data: readonly HostData[], from: Model, reading: readonly HostSpec[], at: number): Promise<void> {
+    olderWork = 'asked'
+    const home = homeOfBot(from, reading, data, at)
+    olderWork = await readWork(run, from.botHomes.map((b) => b.name).filter((bot) => !work.has(bot) && typeof home(bot) !== 'string'), home, new Map())
   }
 
   /** Keeps with this new reading of this computer how busy its processors were since the one before. */
@@ -507,7 +562,10 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
     }
     for (const h of model.hosts) if (h.local) h.told = toldHere
-    if (plan.sessions) await countTime(data, model, at)
+    if (plan.sessions) {
+      await countTime(data, model, at)
+      await keepTimeline(counted, data, model, reading, at)
+    }
     snapshot = toSnapshot(model, at, work, time ? workTimes(time, at) : null)
     error = null
     const signature = JSON.stringify({ ...snapshot, generatedAt: 0 })
@@ -603,6 +661,16 @@ export default function activate(orca: OrcaWorkerApi): void {
     return data && packed.pack(data)
   })
   orca.panels.handle('answer.piece', async (input) => packed.piece(input))
+
+  orca.panels.handle('timeline.get', async (input) => {
+    seen()
+    const hours = TIMELINE_HOURS.find((h) => h === (input as { hours?: unknown } | null)?.hours) ?? TIMELINE_HOURS[1]
+    const t = await keptTimeline()
+    if (t.servers.size === 0) return null
+    // It ends at the last reading, or now if that is too long ago: what came after it was not recorded.
+    const last = Math.max(...[...t.servers.values()].map((s) => s.readAt))
+    return packed.pack(timelineData(t, hours, now() - last > LONGEST_STEP ? now() : last))
+  })
 
   const github = githubReader({
     gh: options.gh ?? (options.runner === undefined ? foundGh : () => null),

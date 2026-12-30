@@ -10,6 +10,7 @@ import { byName, hhmm, plain, plural, span } from './parts'
 import { BUSY_WORDS, CAN_CHANGE, LEARN_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 import { hours, notRead, timeByBot, type BotTime } from './time'
+import { WHY, standsStill, waitsForBot, type What, type WorkerNow } from './waits'
 
 /** Times are ISO, in UTC. Null: never read, or not known. */
 export type Now = {
@@ -59,6 +60,10 @@ export type Now = {
     pr: { number: number; state: string | null; url: string | null } | null
     items: { number: number; title: string; status: string }[] | null
   }[]
+  /** The workers that stand still now, the longest first: whom each waits for (`reason`, in `words`), as far as Orca's own data
+   * says it, and never why that takes long. `botChats`: what the chats of its bot do meanwhile, a fact and no reason; null: not
+   * known. `began`: when the reason began, if that is later. No command is in here. */
+  standingStill: { bot: string | null; server: string; title: string | null; item: number | null; since: string | null; reason: What; words: string; reasonSince: string | null; limitLifts: string | null; botChats: 'at work' | 'at rest' | null }[]
   /** How many live workers run on each server, whatever server their bot lives on, and what they do.
    * Whether it has room, `roomForNewWorker` says. `waiting`: for a command of their own, or for an answer. `botUnknown`: how
    * many of them are in no bot's number. Not `reached`: it cannot be read now, so nothing is known. */
@@ -138,6 +143,23 @@ function workingTimeOf(times: Snapshot['workTimes']): Now['workingTime'] {
 export type Counted = { items: ItemsDone | null; merged: MergedCounts | null }
 const DONE_NOTE = `Counted when the Metrics tab of Bot Trace was open last, up to countedAt and not up to now. ${ITEMS_DONE_WORDS} ${PRS_WORDS} They are not split by bot. ${COMMITS_WORDS}`
 
+const stillOf = (workers: readonly WorkerNow[]): Now['standingStill'] =>
+  workers
+    .flatMap((w) => (w.what !== null && standsStill(w.what) ? [{ ...w, what: w.what as keyof typeof WHY }] : []))
+    .sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity))
+    .map((w) => ({
+      bot: w.bot === null ? null : say(w.bot),
+      server: say(w.mac),
+      title: w.title === null ? null : say(w.title),
+      item: w.item?.number ?? null,
+      since: isoOrNull(w.since),
+      reason: w.what,
+      words: WHY[w.what].says,
+      reasonSince: w.from !== null && w.since !== null && w.from > w.since ? iso(w.from) : null,
+      limitLifts: isoOrNull(w.until),
+      botChats: w.bots === null ? null : w.bots === 'work' ? ('at work' as const) : ('at rest' as const)
+    }))
+
 function doneOf({ items, merged }: Counted, at: number): Now['done'] {
   const fresh = (x: { at: number } | null) => x !== null && at - x.at <= WINDOWS['24h']
   const byBot = (all: DoneIn) => new Map(all.bots.map((b) => [b.bot, b.done]))
@@ -157,7 +179,8 @@ function doneOf({ items, merged }: Counted, at: number): Now['done'] {
   }
 }
 
-export function nowOf(snap: Snapshot, counted: Counted = { items: null, merged: null }): Now {
+/** `workers`: what each open worker does now (waits.ts). */
+export function nowOf(snap: Snapshot, counted: Counted = { items: null, merged: null }, workers: readonly WorkerNow[] = []): Now {
   const at = snap.generatedAt
   const graph = buildGraph(snap, DAY, at)
   const day = graphMarks(graph)
@@ -228,6 +251,7 @@ export function nowOf(snap: Snapshot, counted: Counted = { items: null, merged: 
           items: items && items.map((i) => ({ number: i.number, title: say(i.title), status: i.status }))
         }))
     ),
+    standingStill: stillOf(workers),
     workersByServer: devices.map(({ mac, workers }) => {
       if (workers === null) return { server: say(mac), reached: false as const }
       const n = (...of: Doing[]) => workers.doing.filter((d) => of.includes(d)).length
@@ -253,7 +277,7 @@ export function nowOf(snap: Snapshot, counted: Counted = { items: null, merged: 
 // ---------------------------------------------------------------------------------------------
 // The text. A language model pays for each word of it, so a list ends after a few rows, and says so.
 
-export const MOST = { worked: 8, lostFrom: 15, items: 12, stuck: 6, stuckLong: 3, chats: 10, workers: 16, ofABot: 5, ofAWorker: 4, inProgress: 6, holders: 8, questions: 4, names: 10 }
+export const MOST = { worked: 8, lostFrom: 15, items: 12, stuck: 6, stuckLong: 3, chats: 10, workers: 16, ofABot: 5, ofAWorker: 4, still: 5, inProgress: 6, holders: 8, questions: 4, names: 10 }
 
 /** What it quotes stays between its quotes. */
 const quote = (text: string, max: number) => `"${clip(text, max).replace(/"/g, "'")}"`
@@ -373,6 +397,13 @@ export function nowText(n: Now): string {
     ...(unknownTime > 0 ? [`workers whose bot is not known ${inHours(unknownTime)}`] : [])
   ]
 
+  type Still = Now['standingStill'][number]
+  const stillLine = (s: Still) =>
+    `${s.since === null ? 'since when is not known' : age(s.since)}: ${s.bot ?? UNKNOWN}, ${s.title === null ? 'no title' : quote(s.title, 50)}${s.item === null ? '' : ` (item ${s.item})`}: ${s.words}` +
+    (s.reasonSince === null ? '' : `, since ${clock(s.reasonSince)}`) +
+    (s.limitLifts === null ? '' : `. The limit lifts ${clock(s.limitLifts)}`) +
+    (waitsForBot(s.reason) && s.botChats !== null ? `. The bot's own chats are ${s.botChats}` : '')
+
   const answered = n.moving.filter((t) => t.answered)
   const held = new Map<string, Now['moving']>()
   for (const t of n.moving) if (!t.answered) held.set(t.holder, [...(held.get(t.holder) ?? []), t])
@@ -432,6 +463,13 @@ export function nowText(n: Now): string {
     ...(n.titlesNotRead.length > 0 ? [`TITLES NOT READ, so missing or old: ${most(n.titlesNotRead.map((t) => `${t.bot} (${quote(t.error, 60)})`), 'bot')}`] : []),
     ...(notCounted.length > 0 ? [`Not counted: ${notCounted.join('; ')}`] : []),
     '',
+    ...(n.standingStill.length > 0
+      ? [
+          `STANDING STILL: ${plural(n.standingStill.length, 'worker')}, the longest first. It says who has the next move, not why that takes long.`,
+          ...rows(n.standingStill, MOST.still, stillLine, (s) => s.bot ?? UNKNOWN),
+          ''
+        ]
+      : []),
     ...(n.workingTime === null
       ? ['WORKING TIME: not counted yet']
       : [
