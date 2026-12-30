@@ -10,6 +10,16 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.22.0',
+    date: null,
+    lines: [
+      'In the Devices tab, what one worker takes of the processors is now learned from the workers at work, and no longer from all that are open. A device where many workers rested looked as if a worker took next to nothing, so it showed room for far too many.',
+      'Memory still goes by all open workers, as one at rest keeps its memory.',
+      'So the processors are learned anew after this update: until some hours with workers at work were measured, the details of a device say that it is still learning and count with the start value. What was learned of the memory stays.',
+      'The text for your bots now says how many of the open workers on a device are at rest. No room is kept for them, so a device can get fuller than its number says when many of them go on at once.'
+    ]
+  },
+  {
     version: '0.21.1',
     date: '2026-12-30',
     lines: [

@@ -7,7 +7,7 @@
 // The rule and its words are here and nowhere else: now.txt, now.json and the Devices tab ask this file.
 // Pure. It only measures: Bot Trace starts, stops and moves nothing.
 import { LEARN, isLearned, takesOf, type Learned, type Takes } from './learn'
-import type { Disk, Reading, Usage } from './model'
+import type { Disk, Doing, Reading, Usage } from './model'
 import { hhmm, plural, span } from './parts'
 import type { Snapshot } from './snapshot'
 
@@ -78,6 +78,9 @@ export type Room = {
    * only since then. Null while they cannot be read. */
   openWorkers: number | null
   startedLately: number | null
+  /** How many of the open ones rest. They take next to nothing of the processors, and no room is kept for the time
+   * they go on. Null as above. */
+  atRest: number | null
   /** Its processor cores and its memory in bytes. Null: never measured. */
   size: { cores: number; memory: number } | null
   /** The mean of the last 5 minutes; `perCore` is it by the cores, the "1.4x" of the panel. Null where that
@@ -124,16 +127,16 @@ export const UNKNOWN_WORDS =
 export const RULE_WORDS = `${HOW_WORDS} room: at least one more until ${RULE.fastLoad}x; busy: only until ${RULE.slowLoad}x; full: none. ${PROCESSORS_WORDS} ${LOAD_WORDS} ${UNKNOWN_WORDS}`
 /** Where the size of one worker comes from. */
 export const LEARN_WORDS =
-  `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: "about" compares times with few and with many workers; ` +
-  `"at most" is everything in use divided by the workers, as there was nothing to compare; the start value is ${start.cores} cores and ${start.memory / GB} GB, or less on a small device, until workers were open for ${hours(LEARN.leastTime)} and no single hour decides. ` +
-  `More than the start value counts only if it shows with ${LEARN.forMore} or more workers: with fewer it can be what else runs there. ` +
+  `What one worker takes is learned on each device from its last ${LEARN.keepFor / (24 * HOUR)} days: the cores from the workers at work, so working or waiting for their own command, and the memory from all that are open, as one at rest keeps its memory. ` +
+  `"about" compares times with few and with many of them; "at most" is everything in use divided by them, as there was nothing to compare; the start value is ${start.cores} cores and ${start.memory / GB} GB, or less on a small device, until there were such workers for ${hours(LEARN.leastTime)} and no single hour decides. ` +
+  `More than the start value counts only if it shows with ${LEARN.forMore} or more workers: with fewer it can be what else runs there. Time in which it is not known what one of the workers does teaches nothing about the cores. ` +
   `The cores are learned from how busy the processors really were on the device that Bot Trace runs on, and from the load on the others. The first ${minutes(LEARN.settling)} after a restart teach nothing. ` +
   `It stays between ${limits.cores[0]} and ${limits.cores[1]} cores and between ${limits.memory[0] / GB} and ${limits.memory[1] / GB} GB.`
 /** Said wherever a bot reads the numbers. */
 export const ROOM_NOTE = 'Measured and estimated by Bot Trace, which knows no rules about what may run where.'
 export const CAN_CHANGE = 'It can have changed since this was read: a new worker shows here about a minute after its start.'
 
-type Open = { mac: string; opened: number | null }
+type Open = { mac: string; opened: number | null; doing: Doing }
 /** The workers with an open session on this server. */
 export const workersOn = (of: { liveWorkers: readonly Open[]; liveUnknown: readonly Open[] }, mac: string): Open[] => [...of.liveWorkers, ...of.liveUnknown].filter((w) => w.mac === mac)
 
@@ -168,6 +171,7 @@ function roomOf(mac: string, host: Snapshot['hosts'][number] | undefined, here: 
     mostWorkers,
     openWorkers: reached ? here.length : null,
     startedLately: reached ? startedLately : null,
+    atRest: reached ? here.filter((w) => w.doing === 'resting').length : null,
     size: usage && { cores: usage.cores, memory: usage.total },
     load: null,
     memory: null,
@@ -293,14 +297,20 @@ export function takesWords({ cores, memory }: Takes): string {
   return cores ? `${part(cores, `${Math.round(cores.value * 10) / 10} cores`)} and ${inMemory}` : inMemory
 }
 /** Where the numbers come from: "learned from 3 days", "start value, still learning", and each for itself where they
- * differ. `seen`: goes with what was learned. */
+ * differ. `seen`: goes with what was learned. Too few at work is said of both, as with few open there are no more. */
 export function learnedWords({ cores, memory, learnedFrom }: Takes, seen = ''): string {
   const time = learnedFrom < 48 * HOUR ? hours(Math.round(learnedFrom / HOUR) * HOUR) : `${Math.round(learnedFrom / (24 * HOUR))} days`
-  const from = (of: Learned) => (isLearned(of) ? `learned from ${time}${seen}` : `start value, ${of.how === 'few' ? `too few hours with ${LEARN.forMore} or more workers` : 'still learning'}`)
-  return cores && from(cores) !== from(memory) ? `cores: ${from(cores)}; memory: ${from(memory)}` : from(memory)
+  const from = (of: Learned, workers: string) => (isLearned(of) ? `learned from ${time}${seen}` : `start value, ${of.how === 'few' ? `too few hours with ${LEARN.forMore} or more ${workers}` : 'still learning'}`)
+  const [ofCores, ofMemory] = [cores && from(cores, 'workers at work'), from(memory, 'open workers')]
+  if (!cores || !ofCores) return ofMemory
+  return cores.how === memory.how || (isLearned(cores) && isLearned(memory)) ? ofCores : `cores: ${ofCores}; memory: ${ofMemory}`
 }
-/** "with 0 to 6 workers" */
-export const seenWords = ({ seen }: Takes): string => (seen ? ` with ${seen.least === seen.most ? '' : `${seen.least} to `}${plural(seen.most, 'worker')}` : '')
+/** "with 0 to 6 workers at work", "with 0 to 6 open workers" */
+export function seenWords({ seen }: Takes): string {
+  if (!seen) return ''
+  const { least, most, which } = seen
+  return ` with ${least === most ? '' : `${least} to `}${which === 'open' ? plural(most, 'open worker') : `${plural(most, 'worker')} ${which}`}`
+}
 /** "28 of 64 GB free" */
 export const memoryWords = (m: NonNullable<Room['memory']>): string => `${gb(m.available)} of ${gb(m.total)} GB free`
 /** "2 started or opened again in the last 15 minutes" */
@@ -318,7 +328,7 @@ export function wordWords({ word, why, more, memoryFor }: Pick<Room, 'word' | 'w
 
 /** One server in one line, for now.txt. */
 export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: number): string {
-  const { oneWorker, mostWorkers, openWorkers, startedLately, size, load, memory, processors, decidedBy, disk, readAt } = r
+  const { oneWorker, mostWorkers, openWorkers, startedLately, atRest, size, load, memory, processors, decidedBy, disk, readAt } = r
   // Where only the load is known, the text above all of them says it.
   const decides = (by: Room['decidedBy']) => (processors && decidedBy === by ? ' (this decides)' : '')
   // Why it cannot be reached, the block READ AT says.
@@ -331,7 +341,7 @@ export function roomLine(r: Omit<Room, 'mac' | 'usual' | 'restartedAt'>, now: nu
       // Before there is an average at all, the first word says so.
       processors && memory && (processors.busy === null ? 'how busy its processors are is not known' : `processors ${processorsWords(processors)}${decides('real use')}`),
       memory ? `memory ${memoryWords(memory)}` : size && `${gb(size.memory)} GB of memory`,
-      openWorkers === null ? null : `${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}`,
+      openWorkers === null ? null : `${plural(openWorkers, 'open worker')}${mostWorkers === null ? '' : ` of at most ${mostWorkers}`}${atRest ? `, ${atRest} at rest` : ''}`,
       startedLately === null ? null : startedWords(startedLately),
       disk?.low && `disk nearly full: ${diskWords(disk)}`,
       away ? `last reached ${hhmm(r.reachedAt ?? 0, now)}` : readAt === null ? null : `measured ${hhmm(readAt, now)}`

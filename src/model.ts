@@ -65,14 +65,16 @@ export type HostData = {
 
 /** How busy a computer was at one time: its load, which is the mean of a minute (null where it cannot be
  * measured), the part of its memory that was available, and its workers with an open session (null: not known).
+ * `atWork`: how many of these were at work. Missing: not known of one of them, or a reading from before 0.22.0.
  * `busy`: the part of the time since the reading before in which its processors worked, only where that is known, so
  * on the computer that Bot Trace runs on. Up to 0.17.1 no reading had it.
  * `settling`: the computer had just been started, so this says nothing of its workers (learn.ts). */
-export type Reading = { at: number; load: number | null; free: number; workers: number | null; busy?: number; settling?: true }
+export type Reading = { at: number; load: number | null; free: number; workers: number | null; atWork?: number; busy?: number; settling?: true }
 /** What the readings of one hour with the same number of workers come to: how many they are, their mean load, the
  * mean memory in use, in GB, and how busy the processors were (null: not known). It is kept longer than they are.
- * Up to 0.19.0 no hour had `busy`, and those after a start of the computer are among them. */
-export type Hour = { at: number; workers: number; readings: number; load: number | null; used: number; busy?: number | null }
+ * `atWork`: how many of the workers were at work, the mean of the readings; missing as there. Up to 0.19.0 no hour had
+ * `busy`. */
+export type Hour = { at: number; workers: number; atWork?: number; readings: number; load: number | null; used: number; busy?: number | null }
 /** A computer with its processor cores and its memory in bytes, and what was measured on it, the oldest
  * first. The newest reading stays however old it is. */
 export type Usage = { cores: number; total: number; readings: Reading[]; hours: Hour[] }
@@ -241,6 +243,8 @@ export type TraceDetail = TraceSummary & {
 /** What a worker does now. `command`: it waits for a command it started. `answer`: for someone's
  * answer. Null: not known. */
 export type Doing = 'working' | 'command' | 'answer' | 'resting' | null
+/** One that waits for its own command is at work, as that command runs. */
+export const isAtWork = (doing: Doing): boolean => doing === 'working' || doing === 'command'
 
 /** A worker whose session is still open, whether it works or not. */
 export type LiveWorker = {
@@ -1635,7 +1639,7 @@ function liveWorkersOf(hosts: HostData[], dir: Directory, work: WorkLists): Live
       const doing = chatDoing === null || (listDoing === 'command' && chatDoing === 'resting') ? listDoing : chatDoing
       const mac = macOf(row)
       const since = chatDoing === null ? null : Number(chat?.stateStartedAt) || null
-      open.push({ key: session ?? id, mac: host.mac, bot, kind: 'worker', works: doing === 'working' || doing === 'command', since })
+      open.push({ key: session ?? id, mac: host.mac, bot, kind: 'worker', works: isAtWork(doing), since })
       const began = beganAt(id, host, since)
       const opened = openedAt(w, id, host, began)
       if (bot === null) liveUnknown.push({ mac, doing, dispatch: id, maybe: [...new Set(linked.map((i) => i.bot))], began, opened })

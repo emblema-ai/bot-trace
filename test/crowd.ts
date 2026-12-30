@@ -33,12 +33,12 @@ export const usage = (loads: number[], free = 0.5, at = CROWD_NOW, workers: numb
   readings: loads.map((load, i) => ({ at: at - (loads.length - 1 - i) * 120_000, load, free, workers, ...(busy !== undefined && { busy }) })),
   hours
 })
-/** The summary of so many hours up to now with these numbers of workers in turn, where each worker takes so
- * many cores and GB, and everything else 1 core and 10 GB. */
+/** The summary of so many hours up to now with these numbers of workers in turn, all of them at work, where each
+ * takes so many cores and GB, and everything else 1 core and 10 GB. */
 export const learned = (hours: number, cores: number, gb: number, workers: readonly number[] = [0, 1, 2, 3], at = CROWD_NOW): Hour[] =>
   Array.from({ length: hours }, (_, i) => {
     const n = workers[i % workers.length]
-    return { at: Math.floor(at / HOUR) * HOUR - (hours - i) * HOUR, workers: n, readings: 30, load: 1 + n * cores, used: 10 + n * gb }
+    return { at: Math.floor(at / HOUR) * HOUR - (hours - i) * HOUR, workers: n, atWork: n, readings: 30, load: 1 + n * cores, used: 10 + n * gb }
   })
 /** The same load for so many minutes. */
 export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)

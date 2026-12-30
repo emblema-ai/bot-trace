@@ -53,7 +53,7 @@ import { findGh, ghRunner, githubReader } from './github'
 import type { MergedCounts } from './merged'
 import type { ItemsDone } from './metrics'
 import { metricsReader } from './metrics-reader'
-import { THIS_ORCA, buildModel, inferLocalMac, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type Reading, type WorkItem, type WorkLists } from './model'
+import { THIS_ORCA, buildModel, inferLocalMac, isAtWork, listedBot, type Disk, type HostData, type LiveWorkspace, type Model, type Reading, type WorkItem, type WorkLists } from './model'
 import { nowOf } from './now'
 import { NOW_TEXT, ownFolder, writeNow } from './now-file'
 import { packer } from './pieces'
@@ -473,14 +473,16 @@ export default function activate(orca: OrcaWorkerApi): void {
       const says = (w: { dispatch: string }) => listedBot(work, w.dispatch)
       if (model.liveWorkers.some((w) => (says(w) ?? w.bot) !== w.bot) || model.liveUnknown.some((w) => says(w) !== null)) model = buildModel(data, at, spaces, work)
     }
-    // Each new reading also keeps how many workers ran there then, for what one of them takes: it is the
-    // cache's own object.
+    // Each new reading also keeps how many workers were open there then and how many of them at work, for what one
+    // of them takes: it is the cache's own object. If it is not known what one of them does, neither is that number.
     for (const { mac, local, usage, unreached, restartedAt: since } of data) {
       const last = usage?.readings.at(-1)
       if (!usage || last?.at !== at) continue
       if (local && plan.usage) readCores(last)
       if (unreached) continue
-      last.workers = workersOn(model, mac).length
+      const there = workersOn(model, mac)
+      last.workers = there.length
+      if (there.every((w) => w.doing !== null)) last.atWork = there.filter((w) => isAtWork(w.doing)).length
       markSettling(usage, since ?? null, RULE.tooOld)
       usage.hours = hoursOf(usage, RULE.keepFor, at)
     }

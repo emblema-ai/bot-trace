@@ -15,8 +15,11 @@ type Device = {
   cores: number
   gb: number
   hours: number
-  /** How many workers are open in this hour, what each takes, and what everything else takes then. */
+  /** How many workers are open in this hour, and how many of them are at work, which is all of them if nothing is
+   * said, and null if it is not known. What each at work takes of the cores, what each open one has of the memory,
+   * and what everything else takes then. */
   workers: (hour: number) => number
+  atWork?: (hour: number, reading: number) => number | null
   each: { cores: number; gb: number }
   other: (hour: number) => { load: number; gb: number }
   noLoad?: boolean
@@ -33,9 +36,10 @@ function run(d: Device): Takes {
     usage.readings = Array.from({ length: 30 }, (_, i) => {
       // It goes up and down in waves of some minutes.
       const wave = 1 + 0.3 * Math.sin(i / 2 + h)
-      const load = n * d.each.cores * wave + other.load
+      const atWork = d.atWork ? d.atWork(h, i) : n
+      const load = (atWork ?? n) * d.each.cores * wave + other.load
       const busy = d.busy?.(load, h)
-      return { at: T0 + h * HOUR + i * 2 * MINUTE, load: d.noLoad ? null : (d.peak?.(load, h, i) ?? load), free: 1 - (n * d.each.gb + other.gb) / d.gb, workers: n, ...(busy !== undefined && { busy }) }
+      return { at: T0 + h * HOUR + i * 2 * MINUTE, load: d.noLoad ? null : (d.peak?.(load, h, i) ?? load), free: 1 - (n * d.each.gb + other.gb) / d.gb, workers: n, ...(atWork !== null && { atWork }), ...(busy !== undefined && { busy }) }
     })
     usage.hours = hoursOf(usage, HOUR, T0 + (h + 1) * HOUR - 1)
   }
@@ -53,7 +57,7 @@ test('from times with few and with many workers it finds what one takes, also be
     assert.deepEqual([t.cores?.how, t.memory.how], ['compared', 'compared'])
     near(t.cores!.value, 1.5, 0.15)
     near(t.memory.value / GB, 3, 0.1)
-    assert.deepEqual([t.learnedFrom, t.seen], [72 * HOUR, { least: 1, most: 5 }])
+    assert.deepEqual([t.learnedFrom, t.seen], [72 * HOUR, { least: 1, most: 5, which: 'at work' }])
   }
   // A server with 64 cores and many workers beside other jobs, which come and go in their own time.
   const big = run({ ...BOX, cores: 64, gb: 256, hours: 120, workers: between(4, 30), other: (h) => ({ load: 10 + 10 * Math.sin(h * 1.7), gb: 40 }) })
@@ -82,7 +86,7 @@ test('it learns too where the number of workers changes every few minutes', () =
   for (let h = 0; h < 48; h++) {
     usage.readings = Array.from({ length: 30 }, (_, i) => {
       const workers = 3 + ((h * 30 + i * 5) % 8)
-      return { at: T0 + h * HOUR + i * 2 * MINUTE, load: 1.5 * workers + 4, free: 1 - (12 + 3 * workers) / 128, workers }
+      return { at: T0 + h * HOUR + i * 2 * MINUTE, load: 1.5 * workers + 4, free: 1 - (12 + 3 * workers) / 128, workers, atWork: workers }
     })
     usage.hours = hoursOf(usage, HOUR, T0 + (h + 1) * HOUR - 1)
   }
@@ -104,7 +108,7 @@ const DESK: Device = { ...BOX, cores: 10, hours: 27, workers: (h) => (h % 24 < 1
 
 test('with few workers, what else runs there never makes one look bigger than the start value', () => {
   const desk = run(DESK)
-  assert.deepEqual([desk.cores, desk.memory, desk.learnedFrom, desk.seen], [{ value: 2, how: 'few' }, { value: 8 * GB, how: 'few' }, 27 * HOUR, { least: 0, most: 2 }])
+  assert.deepEqual([desk.cores, desk.memory, desk.learnedFrom, desk.seen], [{ value: 2, how: 'few' }, { value: 8 * GB, how: 'few' }, 27 * HOUR, { least: 0, most: 2, which: 'at work' }])
   // The same where the real use of the processors is known.
   assert.deepEqual(run({ ...DESK, busy: (load) => Math.min(1, load / 14) }).cores, { value: 2, how: 'few' })
   // Whenever the workers come and whatever the rest does meanwhile, on a small device as on a large one.
@@ -163,6 +167,54 @@ test('more than the start value needs some hours with 4 or more workers, not one
   near(enough.memory.value / GB, 14, 1)
 })
 
+/** So many of them at work: 1 in 5 of 4 to 13 open ones over three days, now nobody and now six. */
+const SOME = [1, 0, 2, 5, 0, 1, 6, 0, 2, 1, 4, 0, 1, 2, 0, 5, 1, 0, 3, 1]
+const RESTING: Device = { ...BOX, gb: 128, workers: (h) => 4 + ((h * 3) % 10), atWork: (h) => SOME[h % SOME.length], each: { cores: 2.5, gb: 2 } }
+
+test('the cores are learned from the workers at work, however many rest beside them, and the memory from all that are open', () => {
+  assert.equal(Math.round((10 * SOME.reduce((sum, n) => sum + n, 0)) / SOME.length / 8.5), 2, 'about 1 in 5')
+  assert.ok(Array.from({ length: 72 }, (_, h) => h).every((h) => SOME[h % SOME.length] <= RESTING.workers(h)))
+  const t = run(RESTING)
+  assert.deepEqual([t.cores?.how, t.memory.how, t.seen], ['compared', 'compared', { least: 0, most: 6, which: 'at work' }])
+  near(t.cores!.value, 2.5, 0.25)
+  near(t.memory.value / GB, 2, 0.1)
+  // The same where each works for some minutes only, so an hour has them all: its mean counts.
+  const minutes = run({ ...RESTING, hours: 120, atWork: (h, i) => (Math.floor(i / 3) % 2 ? Math.min(RESTING.workers(h), 2 * SOME[h % SOME.length]) : 0) })
+  assert.equal(minutes.cores?.how, 'compared')
+  near(minutes.cores!.value, 2.5, 0.4)
+  // And by the real use of the processors.
+  near(run({ ...RESTING, busy: (load) => load / 24 }).cores!.value, 1.25, 0.15)
+})
+
+test('while nobody is at work, or for too few hours, the start value counts and never the lower limit', () => {
+  const idle = run({ ...RESTING, atWork: () => 0 })
+  assert.deepEqual([idle.cores, idle.memory.how, idle.seen], [{ value: 2, how: 'start' }, 'compared', { least: 4, most: 13, which: 'open' }])
+  // One worked for an hour, and one for a few minutes of each hour.
+  assert.deepEqual(run({ ...RESTING, atWork: (h) => (h === 50 ? 5 : 0) }).cores, { value: 2, how: 'start' })
+  assert.deepEqual(run({ ...RESTING, atWork: (_, i) => (i < 6 ? 1 : 0) }).cores, { value: 2, how: 'start' })
+  // As on a small device, where it is less.
+  assert.deepEqual(run({ ...RESTING, cores: 2, atWork: () => 0 }).cores, { value: 1, how: 'start' })
+})
+
+test('more than the start value counts only with 4 or more at work, however many are open', () => {
+  // Somebody builds while up to three of 13 open workers work.
+  const beside = { ...RESTING, workers: () => 13, atWork: (h: number) => (h % 24 < 12 ? 0 : 1 + (h % 3)), other: (h: number) => ({ load: h % 24 < 12 ? 1 : 12, gb: 10 }) }
+  assert.deepEqual(run(beside).cores, { value: 2, how: 'few' })
+  // Workers that take more, but never more than three at once: nobody can tell.
+  assert.deepEqual(run({ ...RESTING, atWork: (h) => h % 4 }).cores, { value: 2, how: 'few' })
+  near(run({ ...RESTING, atWork: (h) => h % 5 }).cores!.value, 2.5, 0.25)
+})
+
+test('while it is not known what one of the workers does, the cores learn nothing, and the memory does', () => {
+  // For a third of each hour nobody can say, and just then a build runs.
+  const unsure: Device = { ...RESTING, atWork: (h, i) => (i % 3 === 0 ? null : SOME[h % SOME.length]), peak: (load, _, i) => (i % 3 === 0 ? 30 : load) }
+  const t = run(unsure)
+  near(t.cores!.value, 2.5, 0.25)
+  assert.deepEqual([t.cores?.how, t.memory.how, t.learnedFrom], ['compared', 'compared', 48 * HOUR])
+  const never = run({ ...RESTING, atWork: () => null })
+  assert.deepEqual([never.cores, never.memory.how, never.learnedFrom], [{ value: 2, how: 'start' }, 'compared', 72 * HOUR])
+})
+
 test('one heavy worker among light ones, single peaks and an odd hour do not move it', () => {
   const light = { ...BOX, each: { cores: 0.8, gb: 2 } }
   const usual = run(light).cores!.value
@@ -172,11 +224,11 @@ test('one heavy worker among light ones, single peaks and an odd hour do not mov
   near(run({ ...light, peak: (load, h) => (h === 70 ? load + 60 : load) }).cores!.value, usual, 0.1)
 })
 
-test('the start value counts until workers were open for 2 hours, and is less on a small device', () => {
+test('the start value counts until workers were at work for 2 hours, and is less on a small device', () => {
   const none = run({ ...BOX, hours: 5 * 24, workers: () => 0 })
   assert.deepEqual(none.cores, { value: 2, how: 'start' })
   assert.deepEqual(none.memory, { value: 8 * GB, how: 'start' })
-  assert.deepEqual([none.learnedFrom, none.seen], [120 * HOUR, { least: 0, most: 0 }])
+  assert.deepEqual([none.learnedFrom, none.seen], [120 * HOUR, { least: 0, most: 0, which: 'at work' }])
   assert.equal(run({ ...BOX, hours: 25, workers: (h) => (h >= 24 ? 3 : 0) }).cores?.how, 'start')
   // Two hours are enough, but one of them alone would decide between them.
   assert.equal(run({ ...BOX, hours: 26, workers: (h) => (h >= 24 ? 3 : 0) }).cores?.how, 'start')
@@ -204,7 +256,7 @@ test('a device without load numbers still learns the memory', () => {
 })
 
 test('what is long ago counts less, and nothing after 7 days', () => {
-  const row = (ago: number, workers: number, load: number): Hour => ({ at: T0 - ago * HOUR, workers, readings: 30, load, used: 10 + workers })
+  const row = (ago: number, workers: number, load: number): Hour => ({ at: T0 - ago * HOUR, workers, atWork: workers, readings: 30, load, used: 10 + workers })
   const usage = (hours: Hour[]): Usage => ({ cores: 12, total: 64 * GB, readings: [{ at: T0, load: 1, free: 0.5, workers: 0 }], hours })
   // 40 hours of 1 core for each worker six days ago, then 15 hours of 3 cores.
   const old = Array.from({ length: 40 }, (_, i) => row(144 + i / 2, 4, 4))
@@ -282,11 +334,11 @@ test('where the real use of the processors is known, one worker is learned from 
   near(half.cores!.value, 1.2, 0.15)
   assert.deepEqual([half.learnedFrom, half.memory.how], [32 * HOUR, 'compared'])
   // Idle processors are a number too.
-  assert.equal(takesOf(box(from(0, 1, 5), span(1, 9).map((h) => ({ at: T0 - h * HOUR, workers: 1, readings: 30, load: 5, used: 12, busy: 0 }))), 2 * MINUTE, T0).cores?.value, LEARN.limits.cores[0])
+  assert.equal(takesOf(box(from(0, 1, 5), span(1, 9).map((h) => ({ at: T0 - h * HOUR, workers: 1, atWork: 1, readings: 30, load: 5, used: 12, busy: 0 }))), 2 * MINUTE, T0).cores?.value, LEARN.limits.cores[0])
 })
 
 test('no single hour carries what is learned: neither "about", nor "at most"', () => {
-  const row = (ago: number, workers: number, load: number, readings = 30): Hour => ({ at: T0 - ago * HOUR, workers, readings, load, used: 10 + 3 * workers, busy: null })
+  const row = (ago: number, workers: number, load: number, readings = 30): Hour => ({ at: T0 - ago * HOUR, workers, atWork: workers, readings, load, used: 10 + 3 * workers, busy: null })
   const of = (hours: Hour[]) => {
     const { cores } = takesOf(box(from(0, 1, 4), hours), 2 * MINUTE, T0)
     return [cores?.how, Math.round(cores!.value * 10) / 10]
@@ -301,23 +353,24 @@ test('no single hour carries what is learned: neither "about", nor "at most"', (
   assert.deepEqual(of([row(1, 1, 60), row(2, 1, 1.5), row(3, 1, 1.5, 10)]), ['shared', 1.5])
 })
 
-test('hours that 0.19.0 stored from the time after a start count no more, and the good ones do', () => {
-  const row = (ago: number, workers: number, load: number, busy?: number | null): Hour => ({ at: T0 - ago * HOUR, workers, readings: 30, load, used: 10 + 3 * workers, ...(busy !== undefined && { busy }) })
+test('hours from before 0.22.0 do not know who was at work: they teach the memory, and the cores are learned anew', () => {
+  const row = (ago: number, workers: number, load: number, more: Partial<Hour> = {}): Hour => ({ at: T0 - ago * HOUR, workers, readings: 30, load, used: 10 + 3 * workers, busy: null, ...more })
   const read = (hours: Hour[]) => takesOf(normalizeSnapshot(JSON.parse(JSON.stringify({ ...crowd({ bots: 1 }), hosts: [readOrca('Laptop', { usage: box(from(0, 1, 4), hours) })] })))!.hosts[0].usage!, 2 * MINUTE, T0)
-  const good = Array.from({ length: 24 }, (_, i) => row(12 + i, i % 3, 3 + 1.5 * (i % 3)))
-  const wrong = [row(6, 0, 30), row(7, 1, 230), row(8, 2, 120), row(9, 2, 90), row(10, 2, 64), row(11, 1, 80)]
-  const right = read(good)
-  assert.deepEqual([right.cores, right.learnedFrom], [{ value: 1.5, how: 'compared' }, 24 * HOUR])
-  assert.deepEqual([read([...good, ...wrong]).cores, read([...good, ...wrong]).learnedFrom], [right.cores, right.learnedFrom])
-  // From now on a start is known by itself, so an hour with such a load is one of work.
-  assert.equal(read([...good, ...wrong.map((h) => ({ ...h, busy: null }))]).learnedFrom, 30 * HOUR)
-  // The device Bot Trace runs on begins anew as soon as an hour has the real use; the memory goes on.
-  const anew = read([...good, ...wrong, row(1, 1, 5, 0.3)])
-  assert.deepEqual([anew.cores, anew.memory], [{ value: 2, how: 'start' }, { value: 3 * GB, how: 'compared' }])
-  assert.deepEqual(read([...good, ...wrong, ...[1, 2, 3, 4, 5].map((ago) => row(ago, 1, 5, 0.15))]).cores, { value: 1.5, how: 'shared' })
+  // With up to 9 open workers, most of them at rest, and once up to 0.19.0 without the real use too.
+  const before = Array.from({ length: 48 }, (_, i) => row(12 + i, i % 10, 3 + 0.2 * (i % 10), i > 40 ? { busy: undefined } : {}))
+  const updated = read(before)
+  assert.deepEqual([updated.cores, updated.memory], [{ value: 2, how: 'start' }, { value: 3 * GB, how: 'compared' }])
+  assert.deepEqual([updated.learnedFrom, updated.seen], [48 * HOUR, { least: 0, most: 9, which: 'open' }], 'of what was learned')
+  // Three hours with workers at work are enough, and those before change nothing.
+  const anew = [1, 2, 3].map((ago) => row(ago, 9, 4.5, { atWork: 3 }))
+  assert.deepEqual([read([...before, ...anew.slice(1)]).cores, read([...before, ...anew]).cores], [{ value: 2, how: 'start' }, { value: 1.5, how: 'shared' }])
+  assert.deepEqual([read([...before, ...anew]).cores, read([...before, ...anew]).learnedFrom], [read(anew).cores, 3 * HOUR])
+  // The same on the device whose real use is known.
+  const real = read([...before.map((h) => ({ ...h, busy: 0.9 })), ...anew.map((h) => ({ ...h, busy: 0.3 }))])
+  assert.deepEqual([real.cores, real.learnedFrom], [{ value: 1, how: 'shared' }, 3 * HOUR])
 })
 
 test('a week of summaries stays small in storage', () => {
-  const week = Array.from({ length: 7 * 24 * 3 }, (_, i): Hour => ({ at: T0 + Math.floor(i / 3) * HOUR, workers: 10 + (i % 3), readings: 10, load: 12.34, used: 45.67, busy: 0.456 }))
-  assert.ok(JSON.stringify(week).length < 45_000, String(JSON.stringify(week).length))
+  const week = Array.from({ length: 7 * 24 * 3 }, (_, i): Hour => ({ at: T0 + Math.floor(i / 3) * HOUR, workers: 10 + (i % 3), atWork: 10.25, readings: 10, load: 12.34, used: 45.67, busy: 0.456 }))
+  assert.ok(JSON.stringify(week).length < 55_000, String(JSON.stringify(week).length))
 })

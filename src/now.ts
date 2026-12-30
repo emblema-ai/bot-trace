@@ -5,6 +5,7 @@ import { DOING, buildGraph, compareRunning, devicesOf, graphMarks, liveCount, li
 import { COMMITS_WORDS, PRS_WORDS, type MergedCounts } from './merged'
 import { ITEMS_DONE_WORDS, type DoneIn, type ItemsDone, type Periods } from './metrics'
 import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
+import type { Takes } from './learn'
 import { hhmm, plain, plural, span } from './parts'
 import { CAN_CHANGE, LEARN_WORDS, LOAD_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
@@ -20,13 +21,14 @@ export type Now = {
    * bot that decides itself. `word`: room, busy, full or not known, as `rule` says, and `why`: what it comes
    * from. `more`: how many more workers until the work there reaches 1x its cores (`fast`) and 2x (`slower`),
    * and what ends there. `decidedBy`: whether that work is the load or the real use of the processors. `oneWorker`: what one takes, in cores and bytes; `how` it is known (compared, shared,
-   * start, or few: the start value too, as too few workers ran there to learn more) `rule` says too. The other fields are those of `Room`; `usual` is to look at and decides nothing. */
+   * start, or few: the start value too, as too few workers ran there to learn more) `rule` says too. `workersSeen`: how many
+   * were at work, or open where only the memory is learned, as `which` says. The other fields are those of `Room`; `usual` is to look at and decides nothing. */
   roomForNewWorker: {
     note: string
     rule: string
     servers: (Omit<Room, 'mac' | 'usual' | 'oneWorker' | 'readAt' | 'reachedAt' | 'restartedAt'> & {
       server: string
-      oneWorker: (Omit<NonNullable<Room['oneWorker']>, 'learnedFrom' | 'seen'> & { learnedFromHours: number; workersSeen: { least: number; most: number } | null }) | null
+      oneWorker: (Omit<NonNullable<Room['oneWorker']>, 'learnedFrom' | 'seen'> & { learnedFromHours: number; workersSeen: Takes['seen'] }) | null
       usual: (Omit<NonNullable<Room['usual']>, 'since'> & { since: string }) | null
       readAt: string | null
       reachedAt: string | null
@@ -399,7 +401,7 @@ export function nowText(n: Now): string {
     '',
     'ROOM FOR A NEW WORKER, the server with the most room first',
     n.roomForNewWorker.note,
-    `Two numbers for each: how many more until the average work of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers, "at most" is all that is in use divided by the workers, and a "start value" is assumed, not measured. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here. ${PROCESSORS_WORDS} ${LOAD_WORDS}`,
+    `Two numbers for each: how many more until the average work of the last ${RULE.averageOver / 60_000} minutes reaches ${RULE.fastLoad}x the cores, and until ${RULE.slowLoad}x, which is slower; both while ${RULE.leastMemory * 100}% of the memory is left. "about" was learned there from times with few and with many workers (for the cores at work, for the memory open), "at most" is all in use divided by them, and a "start value" is assumed, not measured. What was measured more than ${RULE.tooOld / 60_000} minutes before the time now is not known any more, whatever it says here. ${PROCESSORS_WORDS} ${LOAD_WORDS}`,
     ...n.roomForNewWorker.servers.map(({ oneWorker: one, ...s }) => `- ${s.server}: ${roomLine({ ...s, oneWorker: one && { cores: one.cores, memory: one.memory, learnedFrom: one.learnedFromHours * HOUR, seen: one.workersSeen }, readAt: s.readAt === null ? null : Date.parse(s.readAt), reachedAt: s.reachedAt === null ? null : Date.parse(s.reachedAt) }, made)}`),
     '',
     `NEEDS THE OWNER: ${n.needsYou.length === 0 ? 'nothing' : `${plural(n.needsYou.length, 'item')}, oldest first`}${missing('items')}`,

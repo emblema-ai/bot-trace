@@ -199,10 +199,10 @@ const rows = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObj) : [])
 const usageOf = (v: unknown): Usage | null => {
   const u = isObj(v) ? v : {}
   const readings = rows(u.readings)
-    .map((r) => ({ at: num(r.at), load: numOrNull(r.load), free: num(r.free, -1), workers: numOrNull(r.workers), ...(num(r.busy, -1) >= 0 && num(r.busy) <= 1 && { busy: num(r.busy) }), ...(r.settling === true && { settling: true as const }) }))
+    .map((r) => ({ at: num(r.at), load: numOrNull(r.load), free: num(r.free, -1), workers: numOrNull(r.workers), ...(num(r.atWork, -1) >= 0 && { atWork: num(r.atWork) }), ...(num(r.busy, -1) >= 0 && num(r.busy) <= 1 && { busy: num(r.busy) }), ...(r.settling === true && { settling: true as const }) }))
     .filter((r) => r.at > 0 && r.free >= 0)
   const hours = rows(u.hours)
-    .map((h) => ({ at: num(h.at), workers: num(h.workers, -1), readings: num(h.readings), load: numOrNull(h.load), used: num(h.used, -1), ...(h.busy !== undefined && { busy: numOrNull(h.busy) }) }))
+    .map((h) => ({ at: num(h.at), workers: num(h.workers, -1), ...(num(h.atWork, -1) >= 0 && { atWork: num(h.atWork) }), readings: num(h.readings), load: numOrNull(h.load), used: num(h.used, -1), ...(h.busy !== undefined && { busy: numOrNull(h.busy) }) }))
     .filter((h) => h.at > 0 && h.workers >= 0 && h.readings > 0 && h.used >= 0)
   return num(u.cores) > 0 && num(u.total) > 0 && readings.length > 0 ? { cores: num(u.cores), total: num(u.total), readings, hours } : null
 }

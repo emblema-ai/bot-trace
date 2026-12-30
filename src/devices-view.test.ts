@@ -247,7 +247,7 @@ test('the details have the rest of the numbers and who works there, each once', 
   assert.ok(!details(show(known)).includes('Working there'), 'the card says that there are none')
   // One or two workers beside much other work: the cores keep the start value, and it says why.
   const few = only([readOrca('Laptop', { usage: usage(steady(4, 40), 0.8, NOW, 0, learned(90, 1, 2, [1, 2]).map((h) => ({ ...h, load: 12 }))) })])
-  has(words(details(show(few))), 'One worker takes 2 cores and about 2 GB cores: start value, too few hours with 4 or more workers; memory: learned from 4 days If slower')
+  has(words(details(show(few))), 'One worker takes 2 cores and about 2 GB cores: start value, too few hours with 4 or more workers at work; memory: learned from 4 days If slower')
   // A peak in the newest reading shows in the average only.
   has(words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 76]) })]))), 'Load, last 5 minutes 2.8x')
   assert.ok(!words(show(only([readOrca('Laptop', { usage: usage([...steady(4, 40), 76]) })]))).includes('7.6x'))

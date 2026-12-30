@@ -790,7 +790,7 @@ test('a worker counts within a minute of its start, with the panel closed, befor
     const w = await start([], undefined, host, { userData: root, started: () => ids })
     await readList(w)
     await w.request('panel.seen', { visible: false })
-    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 0 started or opened again in the last 15 minutes, measured 18:00'), line())
+    assert.ok(line().startsWith('not known: only 1 reading so far; one worker counts as 2 cores and 8 GB (start value, still learning); 10 cores, 64 GB of memory, 2 open workers, 1 at rest, 0 started or opened again in the last 15 minutes, measured 18:00'), line())
     const at = async (minute: number) => {
       clock = NOW + minute * 60_000
       await main.runDuePass()
@@ -801,13 +801,16 @@ test('a worker counts within a minute of its start, with the panel closed, befor
     // Three workers start at once: there is no room left, long before a load could show it.
     ids = ['ctx_n1', 'ctx_n2', 'ctx_n3']
     assert.ok((await at(4)).startsWith('full: memory, 50% free; and workers that just started or were opened again; room for no more; '), line())
-    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 3 started or opened again in the last 15 minutes, measured 18:03'), line())
+    assert.ok(line().includes('; load 0.4x its 10 cores, memory 32 of 64 GB free, 5 open workers, 1 at rest, 3 started or opened again in the last 15 minutes, measured 18:03'), line())
     ids = ['ctx_n1']
     // One of them is left. It is in one of the three readings, and later in all of them: then nothing is taken off for it.
     assert.ok((await at(5)).startsWith('room for 2 more; '), line())
-    for (let minute = 6; minute < 18; minute++) assert.ok((await at(minute)).includes('3 open workers, 1 started or opened again'), line())
+    for (let minute = 6; minute < 18; minute++) assert.ok((await at(minute)).includes('3 open workers, 1 at rest, 1 started or opened again'), line())
     for (let minute = 18; minute < 20; minute++) await at(minute)
-    assert.ok((await at(20)).includes('3 open workers, 0 started or opened again in the last 15 minutes'), line())
+    // What the new one does nobody has said: then those readings do not say how many were at work.
+    const { readings } = (await readList(w)).snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
+    assert.deepEqual(readings.map((r) => [r.workers, r.atWork]).filter((r, i, all) => i === 0 || r[0] !== all[i - 1][0]), [[2, 1], [3, undefined]])
+    assert.ok((await at(20)).includes('3 open workers, 1 at rest, 0 started or opened again in the last 15 minutes'), line())
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
@@ -831,7 +834,7 @@ test('a worker that was opened again a minute ago and a new one: now.txt, now.js
     }
     const line = roomIn(read(NOW_TEXT), BOX)
     assert.ok(line.startsWith('full: memory, 50% free; and workers that just started or were opened again; '), line)
-    assert.ok(line.includes(', 4 open workers, 2 started or opened again in the last 15 minutes, '), line)
+    assert.ok(line.includes(', 4 open workers, 1 at rest, 2 started or opened again in the last 15 minutes, '), line)
     const box = JSON.parse(read('now.json')).roomForNewWorker.servers.find((s: { server: string }) => s.server === BOX)
     assert.deepEqual([box.word, box.why, box.openWorkers, box.startedLately], ['full', 'memory, 50% free; and workers that just started or were opened again', 4, 2])
     const { snapshot } = await readList(w)
@@ -1019,8 +1022,8 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   const usageOf = async (of: TestWorker) => (await readList(of)).snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
   const before = await usageOf(w)
   assert.equal(before.readings.length, 11)
-  assert.deepEqual(before.readings.at(-1), { at: NOW + 19 * 60_000, load: 4, free: 0.5, workers: 2 })
-  const hour = { at: NOW, workers: 2, readings: 11, load: 4, used: 32, busy: null }
+  assert.deepEqual(before.readings.at(-1), { at: NOW + 19 * 60_000, load: 4, free: 0.5, workers: 2, atWork: 1 })
+  const hour = { at: NOW, workers: 2, atWork: 1, readings: 11, load: 4, used: 32, busy: null }
   assert.deepEqual(before.hours, [hour])
   await w.deactivate()
 
@@ -1038,7 +1041,7 @@ test('the readings outlive a restart, and their hours are dropped after 5', asyn
   const last = snapshot!.hosts.find((h) => h.mac === BOX)!.usage!
   assert.ok(last.readings.length >= 149 && last.readings.length <= 153, String(last.readings.length))
   assert.ok(last.readings.every((r) => r.at > NOW + 98 * 60_000))
-  assert.ok(storedBytes(last) < 10_000, String(storedBytes(last)))
+  assert.ok(storedBytes(last) < 11_000, String(storedBytes(last)))
 })
 
 test('the working time adds up with every read of the minute, panel open or closed, goes on after a restart, and costs no command', async () => {
