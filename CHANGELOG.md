@@ -1,6 +1,6 @@
 # What's new in Bot Trace
 
-## 0.21.1
+## 0.21.1 (2026-12-30)
 
 - In the Devices tab, a device that only had a few workers at a time could look full because of what else ran on it, such as a build: Bot Trace took that for the work of the workers. That is fixed, and so are the numbers it had learned that way.
 - That a worker takes more than the start value (2 cores and 8 GB, or less on a small device) now counts only after some hours with 4 or more workers there. That it takes less is still learned from one or two.
