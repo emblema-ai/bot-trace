@@ -250,7 +250,7 @@ export function layoutCircle(g: Graph, width: number, ring: Ring, times?: Readon
   const youR = Math.min(YOU_R, Math.max(17, Math.round(rx * 0.2 + 8)))
   const at = pointsOf({ rx, ry })
   const cx = w / 2
-  // The middle of the bots with mail is at the top, so the quiet ones are at the bottom. Without any
+  // The middle of the bots with mail is at the top, so those without are at the bottom. Without any
   // mail it is the middle of them all, so that two bots stand side by side, as they do with mail.
   const first = (Math.max(1, talking || bots.length) - 1) / 2
   const spots = bots.map((node, i): Spot => {

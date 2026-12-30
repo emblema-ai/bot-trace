@@ -383,6 +383,7 @@ test('the remembered UI state falls back to defaults for anything unknown', () =
     showStatus: true,
     explain: true,
     deviceDetails: true,
+    quietBots: false,
     known: NEWS[1].version
   })
   // 0.6.0 stored its legend open for everybody: that is not somebody who asked for this one.
@@ -535,14 +536,14 @@ test('who has not picked a layout sees Circle: with nothing stored, and with wha
   assert.deepEqual([DEFAULT_LAYOUT, DEFAULT_UI.layout, normalizeUi(null).layout, normalizeUi({}).layout], ['circle', 'circle', 'circle', 'circle'])
   // All that 0.11.0 kept, which had no layouts: the rest stays as the user left it.
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
-  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true, known: NEWS[1].version })
+  assert.deepEqual(normalizeUi(JSON.parse(JSON.stringify(old))), { ...old, layout: 'circle', ring: null, deviceDetails: true, quietBots: false, known: NEWS[1].version })
   assert.match(view(normalizeUi(old)), /<option value="circle" selected>/)
 })
 
 test('who still has the removed layout "graph" stored sees Circle, picked in the menu, and keeps all the rest', () => {
   const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'graph', ring: null, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true }
   const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
-  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true, known: NEWS[1].version })
+  assert.deepEqual(ui, { ...old, layout: 'circle', deviceDetails: true, quietBots: false, known: NEWS[1].version })
   assert.equal(view(ui), view({ ...ui, layout: 'circle' }))
   assert.deepEqual([...menu(view(ui))!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
   assert.ok(!menu(view(ui))!.includes('"graph"'))
@@ -552,16 +553,17 @@ test('who still has the removed layout "graph" stored sees Circle, picked in the
 
 test('who had picked "Working time", which is a part of the Circle now, sees the Circle, picked in the menu, and keeps all the rest', () => {
   const ring = { talk: ['Release Desk', 'Docs Bot'], quiet: ['Test Bench'], at: FIXTURE_NOW }
-  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'time', ring, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true, deviceDetails: false, known: NEWS[1].version }
+  const old = { tab: 'graph', mac: BOX, bot: 'all', window: '7d', layout: 'time', ring, selection: { kind: 'node', id: 'Release Desk' }, trace: null, showStatus: true, explain: true, deviceDetails: false, quietBots: true, known: NEWS[1].version }
   const ui = normalizeUi(JSON.parse(JSON.stringify(old)))
   assert.deepEqual(ui, { ...old, layout: 'circle' })
   const snapshot: Snapshot = { ...fixtureList().snapshot!, workTimes: workTimes([['Release Desk', BOX, 30, 90]]) }
   const html = view(ui, { answer: { ...fixtureList(), snapshot } })
   assert.deepEqual([...menu(html)!.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]), ['circle'])
   assert.ok(!/callout danger|could not draw|Nothing to show/.test(html))
-  // The picture has every bot of that server, and its time.
+  // The picture has every bot of that server, or its name is under it, and the time of who worked.
   const picture = /<svg [^>]*class="bt-graph circle focus"[^]*?<\/svg>/.exec(html)![0]
-  for (const b of snapshot.botHomes.filter((b) => b.mac === BOX)) assert.ok(picture.includes(`data-node="${b.name}"`), b.name)
+  const under = /<ul class="quiet-bots"[^]*?<\/ul>/.exec(html)?.[0] ?? ''
+  for (const b of snapshot.botHomes.filter((b) => b.mac === BOX)) assert.notEqual(picture.includes(`data-node="${b.name}"`), under.includes(`data-node="${b.name}"`), b.name)
   assert.match(picture, /<tspan class="after"[^>]*>10h<\/tspan>/)
   assert.match(html, /<option value="circle" selected>Circle<\/option>/)
   // What the panel stores from then on is the Circle.

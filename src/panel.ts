@@ -91,6 +91,13 @@ function placeOf(device: string | undefined): HTMLElement | null {
   return name?.textContent === device ? name : root.querySelector<HTMLElement>(`[data-key="${DEVICE_FOLDS.rest}"]`)
 }
 
+/** Where the focus goes when a bot has left the Circle or come back into it: to its name under the Circle or its dot
+ * in it, or to the line that has the names while they are closed. */
+function placeOfBot(bot: string | undefined): HTMLElement | null {
+  if (bot === undefined) return null
+  return root.querySelector<HTMLElement>(`[data-node="${CSS.escape(bot)}"]`) ?? root.querySelector<HTMLElement>('[data-action="quiet-bots"]')
+}
+
 /** The user is typing in the prompt: a redraw would take their cursor and their undo. */
 function typing(): boolean {
   const el = document.activeElement
@@ -112,7 +119,7 @@ function render(): void {
     }
   }
   const focused = focusedControl()
-  const line = focused ? (document.activeElement as HTMLElement).dataset.device : undefined
+  const { device: line, node: bot } = focused ? (document.activeElement as HTMLElement).dataset : ({} as DOMStringMap)
   const boxes = scrolled()
   drawing = true
   try {
@@ -134,7 +141,7 @@ function render(): void {
     el.style.height = height
     el.scrollTop = top
   }
-  const again = focused ? (root.querySelector<HTMLElement>(focused) ?? placeOf(line)) : null
+  const again = focused ? (root.querySelector<HTMLElement>(focused) ?? placeOf(line) ?? placeOfBot(bot)) : null
   again?.focus({ preventScroll: true })
   if (!again) tabbedTo = null
   drawing = false
@@ -537,6 +544,7 @@ root.addEventListener('click', (event) => {
   else if (data.action === 'open-chat') void openChat(data)
   else if (data.action === 'fold') toggleFold(data.key ?? '')
   else if (data.action === 'device-details') update({ deviceDetails: !ui.deviceDetails })
+  else if (data.action === 'quiet-bots') update({ quietBots: !ui.quietBots })
   else if (data.action === 'copy') void copyCommand(data.text ?? '')
   else if (data.action === 'news') showNews(data.at === 'top' ? { at: 'top', since: ui.known } : news?.at === 'foot' ? null : { at: 'foot' })
   else if (data.action === 'news-close') showNews(null)

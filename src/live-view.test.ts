@@ -257,7 +257,7 @@ test('Bots counts by where a bot lives, Workers by where a worker runs, one of n
   assert.ok(!page(scene({ liveUnknown: [] }), { selection: LIVE, explain: true }).includes('that is not known'))
   // A free device is what the owner looks for: its zero is as bright as the rest, but not among the bots.
   assert.match(html, /<span class="dev"[^>]* title="0 live workers on Spare Box">/)
-  assert.match(html, /<span class="dev zero"[^>]* title="0 bots on the graph live on Spare Box">/)
+  assert.match(html, /<span class="dev zero"[^>]* title="0 of the bots here live on Spare Box, quiet ones included">/)
   assert.match(html, /title="5 live workers on Build Box: 3 working, 1 waiting, 1 of a state not known\. The bot of 1 is not known"/)
   assert.match(html, /aria-label="1 worker on Laptop, 5 workers on Build Box"/)
   // A device has one colour in both rows, in the list and on the graph.

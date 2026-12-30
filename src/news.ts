@@ -10,6 +10,16 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.23.0',
+    date: null,
+    lines: [
+      'The Circle shows only the bots with something going on in the period you picked: mail with another bot, working time, an open worker or a chat at work, something that needs you, or a stuck worker. The others take no place in it any more, so these have more room.',
+      'One line under the Circle says how many are left out, for example "16 quiet bots". Click it for their names, and click a name for the details of that bot. The names stay open or closed, as you left them.',
+      'As soon as a quiet bot does something, it is back in the Circle, and the others keep their order. The numbers of bots per server over the graph still count all of them.',
+      'On a new install nobody is left out for the first hour, as it is not known yet which bots work.'
+    ]
+  },
+  {
     version: '0.22.0',
     date: '2026-12-30',
     lines: [

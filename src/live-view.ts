@@ -240,7 +240,7 @@ export function deviceRows(devices: readonly Device[], width: number): string {
   }
   return (
     `<span class="devices" style="grid-template-columns:max-content ${columns.map((w) => `minmax(${w}px,max-content)`).join(' ')} minmax(${per === devices.length ? BAR : 0}px,1fr)">` +
-    row('Bots', 'bot', 'on', (d) => d.bots, (d) => `${plural(d.bots, 'bot')} on the graph ${d.bots === 1 ? 'lives' : 'live'} on ${d.mac}`) +
+    row('Bots', 'bot', 'on', (d) => d.bots, (d) => `${d.bots} of the bots here ${d.bots === 1 ? 'lives' : 'live'} on ${d.mac}, quiet ones included`) +
     row('Workers', 'worker', 'on', (d) => d.workers?.all ?? null, (d) =>
       d.workers === null
         ? `${d.mac} is not reachable now, so its workers are not known`

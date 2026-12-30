@@ -150,7 +150,7 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
 
   // An Orca that was not fully read may hide a chat at work: its bots are never called idle.
   const unread = new Set(snap.hosts.filter((h) => !h.ok).map((h) => h.mac))
-  const running = new Set([...snap.workingBots, ...[...snap.ownChats, ...snap.liveWorkers, ...snap.notReached].map((l) => l.bot)])
+  const running = runningBots(snap)
   const nodes: GraphNode[] = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => ({
     id,
     label: id,
@@ -172,6 +172,10 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   nodes.unshift({ id: YOU, label: 'You', kind: 'you', mac: null, needsYou: items.length, stuck: 0, live: [], idle: false, traffic: 0, outside: false })
   return { nodes, edges: [...edges.values()], links, items, stuck, noWorker: snap.noWorker.filter((i) => ids.has(i.bot)), workerUnseen: snap.workerUnseen.filter((i) => ids.has(i.bot)), now }
 }
+
+/** The bots with an open worker or a chat at work, also where neither has a mark; and those with a worker that ran
+ * when its server was last heard of. */
+export const runningBots = (snap: Snapshot): Set<string | null> => new Set([...snap.workingBots, ...[...snap.ownChats, ...snap.liveWorkers, ...snap.notReached].map((l) => l.bot)])
 
 /** Those at work first, those whose session is only open last; then the one whose session began last. */
 const BY_DOING: readonly Doing[] = ['working', 'command', 'answer', null, 'resting']

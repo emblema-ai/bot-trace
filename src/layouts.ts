@@ -1,7 +1,8 @@
 // The layouts of the Graph tab: their names, in the order of the menu, and how each is drawn. They
 // all show the same graph, with the same groups for the panel's clicks (graph.ts); a layout says where
 // everything goes and how the mail between two bots looks. The Circle also has the working time of each
-// bot, and says in its middle how it stands; the others say that with an outer ring and a badge.
+// bot, and says in its middle how it stands; the others say that with an outer ring and a badge. The Circle
+// gets the graph without the quiet bots (quiet-view.ts); the others draw those small, after all the rest.
 import { layoutCircle } from './circle'
 import { drawCloser } from './closer'
 import { graphSvg, type DrawOptions, type Graph } from './graph'

@@ -199,9 +199,12 @@ test('while nothing is counted yet the rings are empty, no bot looks as if it ha
   assert.deepEqual([quiet(early(4)), said(early(4)), quiet(early(59))], [0, ['4m'], 0])
   assert.equal(pictureOf(early(4)).split('class="time-ring"').length - 1, 1)
   // From an hour on a full ring is there to compare with. A bot that needs the user keeps the strength of its name.
+  // Five of the twelve have nothing going on, and so no place in the Circle.
   const later = view({ ...base, workTimes: workTimes([['Docs Bot', 'Build Box', 0, 60]]) })
-  assert.equal(quiet(later), 11)
-  for (const { id, needsYou } of graphOf(base).nodes.slice(1)) assert.equal(/\bless\b/.test(groupOf(later, id)[1]), id !== 'Docs Bot' && needsYou === 0, id)
+  assert.equal(quiet(later), 6)
+  const there = graphOf(base).nodes.slice(1).filter((n) => later.includes(`data-node="${n.id}"`))
+  assert.equal(there.length, 7)
+  for (const { id, needsYou } of there) assert.equal(/\bless\b/.test(groupOf(later, id)[1]), id !== 'Docs Bot' && needsYou === 0, id)
   // It is counted and nobody worked, as on a day off: nobody steps back either.
   assert.equal(quiet(view({ ...base, workTimes: workTimes([]) })), 0)
 })

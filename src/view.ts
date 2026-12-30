@@ -1,7 +1,7 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, devicesOf, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Device, type Graph, type Marks, type Selection } from './graph'
+import { buildGraph, devicesOf, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Device, type Graph, type GraphNode, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
 import { DEVICES_CSS, renderDevicesTab } from './devices-view'
@@ -14,6 +14,7 @@ import { attr, chatButton, esc, foldButton, hhmm, icon, openButton, plural, span
 import { VERSION, knownVersion } from './news'
 import { NEWS_CSS, newsFoot, newsTop, type OpenNews } from './news-view'
 import type { ListAnswer } from './protocol'
+import { QUIET_CSS, renderQuiet, withoutQuiet } from './quiet-view'
 import { countedSince, hours, notRead, partsOf, stuckDot, timeByBot, timeDot, timeNote, type BotTime } from './time'
 import { newRing, normalizeRing, type Ring } from './ring'
 import { inlineHtml, optionHtml, plainText, splitQuestion, textHtml } from './question'
@@ -57,6 +58,8 @@ export type UiState = {
   explain: boolean
   /** The details of the device in the card of the Devices tab: open until somebody closes them. */
   deviceDetails: boolean
+  /** The names of the quiet bots under the Circle: closed until somebody opens them. */
+  quietBots: boolean
   /** Up to which version the user knows what is new (news.ts). */
   known: string
 }
@@ -73,6 +76,7 @@ export const DEFAULT_UI: UiState = {
   showStatus: false,
   explain: false,
   deviceDetails: true,
+  quietBots: false,
   known: VERSION
 }
 
@@ -94,6 +98,7 @@ export function normalizeUi(value: unknown): UiState {
     explain: v.explain === true,
     // What a version before 0.17.1 stored does not have it.
     deviceDetails: v.deviceDetails !== false,
+    quietBots: v.quietBots === true,
     known: knownVersion(value)
   }
 }
@@ -240,7 +245,7 @@ function markChips(graph: Graph, moving: number, listed: boolean, layout: Layout
 
 /** Where the bots are in a layout, and why there. */
 const PLACES: Record<LayoutName, string> = {
-  circle: 'The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server. Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the bots are put in a new order.',
+  circle: 'The ring of a bot only says how long it worked: it fills up with the time, and the busiest say it beside their name. The middle of the ring says how the bot stands: an orange number if it needs you, a red dot with a white bar if a worker of it is stuck, and else the colour of its server. Bots that write to each other most sit side by side, and bots without mail are at the bottom. A bot keeps its place while mail comes in; at most once a day the bots are put in a new order. Quiet bots have no place in it: those without mail and work in the period, with no open worker, and with nothing that needs you or is stuck. The line under the Circle counts them, and a click on it names them.',
   lines: 'A row for each bot: on the left the mail between them, on the right what each asks. Those that need you are at the top, the longest wait first.',
   closer: 'You are the bar in the middle. The longer a bot waits for you, the closer it stands. The dotted lines mark waits of 1 hour, 6 hours, 1 day and 3 days. Bots that do not wait stay outside.',
   timeline: 'A row for each bot, and time from left to right: You stand at now. Those that need you are at the top, the longest wait first.',
@@ -325,7 +330,7 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
   ]
   return (
     `<p>${PLACES[layout]}</p>${more}<dl class="key">${rows.map(([mark, text]) => `<dt>${mark}</dt><dd>${esc(text)}</dd>`).join('')}</dl>` +
-    '<p><b>Bots</b> counts the bots on the graph by the server they live on. <b>Workers</b> counts the live workers by the server they run on, and the tab ' +
+    '<p><b>Bots</b> counts the bots by the server they live on, the quiet ones too. <b>Workers</b> counts the live workers by the server they run on, and the tab ' +
     `${TABS.devices} says which one has room for another. ` +
     'A server you pick leaves that row as it is; a bot you pick leaves only its own workers.' +
     (unknown > 0 ? ` ${esc(`${plural(unknown, 'worker')} in it ${unknown === 1 ? 'is' : 'are'} of a bot that is not known, so ${unknown === 1 ? 'it has' : 'they have'} no dot on the graph and ${unknown === 1 ? 'is' : 'are'} not in the number live.`)}` : '') +
@@ -661,7 +666,8 @@ function linkRows(graph: Graph, a: string, b: string, now: number): string {
 
 const chatNote = (chat: { note: string } | null) => (chat?.note ? `<p class="pick-note">${chat.note}</p>` : '')
 
-function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[], ui: UiState, now: number): string {
+/** `quiet`: the bots that have no place on the graph now. */
+function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[], ui: UiState, now: number, quiet: readonly GraphNode[]): string {
   const sel = ui.selection
   if (!sel) return ''
   if (sel.kind === 'live') return renderLiveList(graph, snap, devices, ui.bot, now, current)
@@ -702,6 +708,7 @@ function selectionPanel(graph: Graph, snap: Snapshot, devices: readonly Device[]
     `<section class="block pick"><div class="pick-head"><h2>${esc(bot)}</h2><span class="muted">${esc(node.mac ?? '')}</span>${chat?.button ?? ''}${close}</div>` +
     chatNote(chat) +
     (node.idle ? '<p class="idle-note">Idle: nothing of this bot runs until you answer.</p>' : '') +
+    (quiet.includes(node) ? `<p class="worked">${esc(`Quiet in ${PERIOD_LABEL[ui.window]}, so it has no place in the Circle.`)}</p>` : '') +
     (times ? workedLine(worked, [PERIOD_LABEL[ui.window], countedSince(times, ui.window, now)]) : '') +
     `<h3>Waiting on you (${items.length})</h3>${renderItemList(items, now, false)}` +
     `<h3>Stuck workers (${stuck.length})</h3>${renderStuckList(stuck, now)}` +
@@ -735,15 +742,20 @@ function timeWords(snap: Snapshot, window: Window): string {
 function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone = HERE }: ViewInput): string {
   const f = filtersOf(ui)
   const selection = ui.selection && validSelection(graph, ui.selection) ? ui.selection : null
-  const svg = drawLayout(ui.layout, graph, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period: PERIOD_LABEL[ui.window], ring: () => ui.ring ?? newRing(snap, now), times: snap.workTimes && timeByBot(snap.workTimes, ui.window) })
-  const devices = devicesOf(snap, graph, ui.bot)
-  const pick = selectionPanel(graph, snap, devices, { ...ui, selection }, now)
   const byTime = ui.layout === 'circle'
+  const period = PERIOD_LABEL[ui.window]
+  const times = snap.workTimes && timeByBot(snap.workTimes, ui.window)
+  // Only the Circle leaves the quiet bots out: the other layouts have them small and side by side at the end.
+  const { graph: shown, quiet } = byTime ? withoutQuiet(graph, snap, times, ui.bot) : { graph, quiet: [] }
+  const svg = drawLayout(ui.layout, shown, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period, ring: () => ui.ring ?? newRing(snap, now), times })
+  const devices = devicesOf(snap, graph, ui.bot)
+  const pick = selectionPanel(graph, snap, devices, { ...ui, selection }, now, quiet)
   const note = byTime ? timeNote(snap.workTimes, ui.window, now) : ''
   return (
-    renderLegend(ui.explain, { devices, width: width - PADDING, period: PERIOD_LABEL[ui.window], layout: ui.layout, more: byTime ? timeWords(snap, ui.window) : '' }) +
+    renderLegend(ui.explain, { devices, width: width - PADDING, period, layout: ui.layout, more: byTime ? timeWords(snap, ui.window) : '' }) +
     (note ? `<p class="graph-note">${esc(note)}</p>` : '') +
     `<div class="graph-wrap">${svg}</div>` +
+    (byTime ? renderQuiet(quiet, { graph: shown, open: ui.quietBots, selected: selection?.kind === 'node' ? selection.id : null, macs: snap.macs, period }) : '') +
     (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
 }
@@ -1153,4 +1165,4 @@ details.block > summary { cursor: pointer; font-weight: 600; }
 marker.t-handoff path { fill: #3b82f6; } marker.t-question path { fill: #d97706; } marker.t-worker_done path, marker.t-merge_ready path { fill: #16a34a; }
 marker.t-escalation path { fill: #ef4444; } marker.t-status path { fill: #94a3b8; }
 @media (prefers-reduced-motion: reduce) { .icon.down, .bt-graph .node, .bt-graph .edge { transition: none; } }
-${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}${NEWS_CSS}`
+${LAYOUT_CSS}${LIVE_CSS}${METRICS_CSS}${ANALYZE_CSS}${DEVICES_CSS}${NEWS_CSS}${QUIET_CSS}`
