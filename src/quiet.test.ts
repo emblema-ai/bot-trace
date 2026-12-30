@@ -5,6 +5,7 @@ import { layoutCircle } from './circle'
 import { YOU, buildGraph, devicesOf, standsOut, type Layout } from './graph'
 import { LAYOUTS, type LayoutName } from './layouts'
 import { HOUR, type BotLink, type Window } from './model'
+import { byName } from './parts'
 import { withoutQuiet } from './quiet-view'
 import { RING_FOR, keepRing, newRing, type Ring } from './ring'
 import type { Snapshot } from './snapshot'
@@ -286,7 +287,7 @@ test('a name is a button with the colour and the name of its server, by server a
   for (const [, id, title, color, text] of rows) {
     assert.deepEqual([title, Number(color), text], [`${id} on ${home.get(id)}`, snap.macs.indexOf(home.get(id)!), id])
   }
-  assert.deepEqual(rows.map((r) => r[1]), [...rows.map((r) => r[1])].sort((a, b) => snap.macs.indexOf(home.get(a)!) - snap.macs.indexOf(home.get(b)!) || a.localeCompare(b)))
+  assert.deepEqual(rows.map((r) => r[1]), [...rows.map((r) => r[1])].sort((a, b) => snap.macs.indexOf(home.get(a)!) - snap.macs.indexOf(home.get(b)!) || byName(a, b)))
   const evil = '<img src=x onerror="alert(1)">'
   const bad = view({ ...snap, botHomes: [...snap.botHomes, { name: evil, mac: 'Laptop', id: null }] }, { quietBots: true })
   assert.ok(!bad.includes('<img') && bad.includes('data-node="&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"'))

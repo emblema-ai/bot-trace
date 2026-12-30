@@ -6,7 +6,7 @@ import { COMMITS_WORDS, PRS_WORDS, type MergedCounts } from './merged'
 import { ITEMS_DONE_WORDS, type DoneIn, type ItemsDone, type Periods } from './metrics'
 import { CHATS_FOR, HOUR, STUCK_LABEL, WINDOWS, clip, type Doing, type StuckKind, type WorkItem } from './model'
 import type { Takes } from './learn'
-import { hhmm, plain, plural, span } from './parts'
+import { byName, hhmm, plain, plural, span } from './parts'
 import { BUSY_WORDS, CAN_CHANGE, LEARN_WORDS, PROCESSORS_WORDS, ROOM_NOTE, RULE_WORDS, RULE, roomLine, roomsOf, type Room } from './room'
 import { ALL, filterMoving, type Filters, type Snapshot } from './snapshot'
 import { hours, notRead, timeByBot, type BotTime } from './time'
@@ -128,7 +128,7 @@ function workingTimeOf(times: Snapshot['workTimes']): Now['workingTime'] {
     bots: [...week.keys()]
       .filter((bot) => bot !== null)
       .map((bot) => ({ bot: say(bot), ...of(bot) }))
-      .sort((a, b) => b.last24Hours.all - a.last24Hours.all || b.last7Days.all - a.last7Days.all || a.bot.localeCompare(b.bot)),
+      .sort((a, b) => b.last24Hours.all - a.last24Hours.all || b.last7Days.all - a.last7Days.all || byName(a.bot, b.bot)),
     botUnknown: week.has(null) ? of(null) : null,
     notRead: times.notRead.map((n) => ({ server: say(n.server), last24Hours: inMinutes(n.in['24h']), last7Days: inMinutes(n.in['7d']) })).filter((n) => n.last7Days > 0)
   }

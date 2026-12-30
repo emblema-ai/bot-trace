@@ -37,6 +37,10 @@ const INVISIBLES = new RegExp(`[${INVISIBLE}]+`, 'gu')
  */
 export const plain = (text: string): string => text.replace(CONTROLS, ' ').replace(INVISIBLES, '')
 
+/** The order of names. It is the same on every computer: that of its own language would put Chinese names first on one
+ * and last on another. */
+export const byName: (a: string, b: string) => number = new Intl.Collator('en').compare
+
 /** A full path of Windows: "C:\work", "C:/work" or "\\server\work". A paired server can send one to any computer. */
 export const isWindowsPath = (path: string): boolean => /^([a-z]:|\\)[\\/]/i.test(path)
 /** The last folder or file of a path. On other systems a name may have a `\` in it. */

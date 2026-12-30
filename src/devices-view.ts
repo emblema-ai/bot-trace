@@ -5,7 +5,7 @@
 // room.ts; the text for a bot has the same, in the same order. Pure functions. No number of this very moment is
 // in it: one reading of a load says little.
 import type { Reading, Usage } from './model'
-import { attr, esc, foldButton, icon, isWindowsPath, plural, span } from './parts'
+import { attr, byName, esc, foldButton, icon, isWindowsPath, plural, span } from './parts'
 import { BUSY_WORDS, HOW_WORDS, LEARN_WORDS, NO_LOAD_WORDS, ORDER_WORDS, PROCESSORS_WORDS, RULE, UNKNOWN_WORDS, diskWords, firstNumberIn, isOver, learnedWords, limitWords, memoryForWords, memoryWords, percentWords, processorsWords, readingsOf, roomsOf, startedWords, takesWords, timesWords, wordWords, type Room } from './room'
 import type { Snapshot } from './snapshot'
 import type { OpenContext } from './view'
@@ -158,7 +158,7 @@ function loadPlot(room: Room, usage: Usage | null, now: number): string {
 function workerChips(rows: readonly { bot: string | null; n: number }[], mac: string): string {
   const sums = new Map<string | null, number>()
   for (const { bot, n } of rows) sums.set(bot, (sums.get(bot) ?? 0) + n)
-  const known = [...sums].flatMap(([bot, n]) => (bot === null ? [] : [{ bot, n }])).sort((a, b) => b.n - a.n || a.bot.localeCompare(b.bot))
+  const known = [...sums].flatMap(([bot, n]) => (bot === null ? [] : [{ bot, n }])).sort((a, b) => b.n - a.n || byName(a.bot, b.bot))
   const unknown = sums.get(null) ?? 0
   return (
     known.map(({ bot, n }) => `<button class="count-chip"${attr('data-show-bot', bot)}${attr('data-on', mac)}${attr('title', `Show ${bot} on the graph`)}>${esc(bot)} <b>${n}</b></button>`).join('') +

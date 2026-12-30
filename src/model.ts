@@ -1,7 +1,7 @@
 // The trace model: turns what `orca orchestration inbox/run-list/worker-list`, `orca worktree ps`
 // and `orca bot list` print into traces. Pure functions with no Orca imports, so the worker and
 // the tests share them.
-import { lastName, pathKey } from './parts'
+import { byName, lastName, pathKey } from './parts'
 import type { Told } from './told'
 
 export const MSG_TYPES = [
@@ -823,7 +823,7 @@ export function dedupe(msgs: Msg[], dir: { isProxyRun(mac: string, run: string |
 }
 
 function chronological(a: Msg, b: Msg): number {
-  return a.at - b.at || a.seq - b.seq || a.key.localeCompare(b.key)
+  return a.at - b.at || a.seq - b.seq || byName(a.key, b.key)
 }
 
 /** Groups messages into traces: one worker's mail (its dispatch), reply threads, and mail that
@@ -1070,7 +1070,7 @@ function botIdOf(host: HostData, name: string): string | null {
 /** Each bot with the Orca it lives on and its id there; the id is null when Orca lists no such bot. */
 function homesOf(hosts: HostData[], macs: ReadonlyMap<string, string>): Model['botHomes'] {
   const idOf = (name: string, mac: string) => hosts.filter((h) => h.mac === mac).map((h) => botIdOf(h, name)).find((id) => id !== null) ?? null
-  return [...macs].map(([name, mac]) => ({ name, mac, id: idOf(name, mac) })).sort((a, b) => a.name.localeCompare(b.name))
+  return [...macs].map(([name, mac]) => ({ name, mac, id: idOf(name, mac) })).sort((a, b) => byName(a.name, b.name))
 }
 
 /** An item's status as `orca bot item list` prints it: `needs_you`, `in_progress`, `waiting`, `planned`. */
@@ -1402,7 +1402,7 @@ export function mailHistory(hosts: HostData[]): { mail: BotMail[]; stuck: StuckS
     const ownWork = m.botFrom === null && (from.kind === 'worker' || to.kind === 'worker')
     return { id: m.id, at: m.at, type: m.type, subject: m.subject, thread: m.thread, from: from.bot, to: to.bot, notice: m.notice, ownWork }
   })
-  return { mail: mail.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)), stuck: group(msgs).flatMap((trace) => stuckSpells(trace, dir)) }
+  return { mail: mail.sort((a, b) => a.at - b.at || byName(a.id, b.id)), stuck: group(msgs).flatMap((trace) => stuckSpells(trace, dir)) }
 }
 
 /** Every time a worker was stuck in a trace, by the rule `analyze` uses for what is stuck now. */
@@ -1716,8 +1716,8 @@ function chatsAtWork(hosts: HostData[], now: number, workers: ReadonlyMap<string
     }
   }
   return {
-    ownChats: own.sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || a.bot.localeCompare(b.bot)),
-    otherChats: [...others].map(([bot, chats]) => ({ bot, chats })).sort((a, b) => a.bot.localeCompare(b.bot)),
+    ownChats: own.sort((a, b) => (a.since ?? Infinity) - (b.since ?? Infinity) || byName(a.bot, b.bot)),
+    otherChats: [...others].map(([bot, chats]) => ({ bot, chats })).sort((a, b) => byName(a.bot, b.bot)),
     workingBots: [...working].sort()
   }
 }

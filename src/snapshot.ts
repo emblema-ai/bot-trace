@@ -22,7 +22,7 @@ import {
   oldestOf
 } from './model'
 import type { WorkTimes } from './worktime'
-import { plural } from './parts'
+import { byName, plural } from './parts'
 import { packedBytes } from './pieces'
 
 export type TraceRow = Pick<
@@ -417,7 +417,7 @@ export function itemsByBot(items: readonly NeedsYouItem[]): { bot: string; mac: 
     row.count++
     by.set(key, row)
   }
-  return [...by.values()].sort((a, b) => b.count - a.count || a.bot.localeCompare(b.bot))
+  return [...by.values()].sort((a, b) => b.count - a.count || byName(a.bot, b.bot))
 }
 
 export const STATE_LABEL: Record<TraceState, string> = {

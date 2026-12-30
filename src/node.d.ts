@@ -36,7 +36,7 @@ declare module 'node:fs' {
   export function statSync(path: string): { mode: number }
   export function statfsSync(path: string): { bsize: number; blocks: number; bavail: number }
   export function lstatSync(path: string): { isSymbolicLink(): boolean }
-  export function readdirSync(path: string): string[]
+  export function readdirSync(path: string | URL): string[]
   export function symlinkSync(target: string, path: string): void
   export function writeFileSync(path: string | URL, text: string, options?: { mode?: number; flag?: string }): void
 }

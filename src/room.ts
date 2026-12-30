@@ -13,7 +13,7 @@
 // Pure. It only measures: Bot Trace starts, stops and moves nothing.
 import { LEARN, isLearned, takesOf, type Learned, type Takes } from './learn'
 import type { Disk, Doing, Reading, Usage } from './model'
-import { hhmm, plural, span } from './parts'
+import { byName, hhmm, plural, span } from './parts'
 import type { Snapshot } from './snapshot'
 import { ownOf, type Average, type Own } from './told'
 
@@ -180,7 +180,7 @@ export function roomsOf(snap: Snapshot, now: number): Room[] {
   const slower = ({ room }: Ranked) => room.more?.slower ?? -1
   return [...macs]
     .map((mac) => roomOf(mac, snap.hosts.find((h) => h.mac === mac), workersOn(snap, mac), now))
-    .sort((a, b) => group(a) - group(b) || (a.busy ?? 0) - (b.busy ?? 0) || slower(b) - slower(a) || Number(b.room.openWorkers !== null) - Number(a.room.openWorkers !== null) || a.room.mac.localeCompare(b.room.mac))
+    .sort((a, b) => group(a) - group(b) || (a.busy ?? 0) - (b.busy ?? 0) || slower(b) - slower(a) || Number(b.room.openWorkers !== null) - Number(a.room.openWorkers !== null) || byName(a.room.mac, b.room.mac))
     .map(({ room }) => room)
 }
 

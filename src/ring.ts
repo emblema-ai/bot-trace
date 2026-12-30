@@ -2,6 +2,7 @@
 // It is worked out once and then kept (in the panel's storage), so that a bot stays where it is
 // while mail comes in. Pure, and with a fixed result: the same mail always gives the same ring.
 import { HOUR, type BotLink } from './model'
+import { byName } from './parts'
 import type { Snapshot } from './snapshot'
 
 /**
@@ -118,8 +119,6 @@ function botsOf(snap: Snapshot): Map<string, string> {
   for (const x of [...snap.items, ...snap.stuck]) add(x.bot, x.mac)
   return bots
 }
-
-const byName = (a: string, b: string) => a.localeCompare(b)
 
 /** The ring for all the mail of the snapshot, so for 7 days whatever period the panel shows. */
 export function newRing(snap: Snapshot, now: number): Ring {

@@ -10,7 +10,7 @@
 import { edgeId } from './graph'
 import { ALL_BOTS_ONLY, COMMITS_WORDS, GITHUB_ASKS, GITHUB_WHY, PRS_WORDS, mergedFor, type GitHubStatus, type MergedFor } from './merged'
 import { ITEMS_DONE_WORDS, STILL_STUCK_DAYS, UNCHANGED_DAYS, buildReport, type AskCounts, type MetricsData, type Periods, type Report, type StuckCounts } from './metrics'
-import { attr, esc, icon, openButton, plural, span, type OpenState } from './parts'
+import { attr, byName, esc, icon, openButton, plural, span, type OpenState } from './parts'
 import { ALL, type Filters } from './snapshot'
 
 /** What the panel knows of the metrics. */
@@ -62,7 +62,7 @@ const any = (p: Periods<number>) => p.now + p.before > 0
  * that is not among them picks nothing here, and the filter then says so. */
 export function metricsFilters(data: MetricsData, f: Filters): { macs: string[]; bots: string[]; mac: string; bot: string } {
   const macs = data.servers.map((s) => s.server)
-  const bots = [...new Set([...data.bots.map((b) => b.name), ...data.asks.flatMap((a) => [a.from, a.to])])].sort((a, b) => a.localeCompare(b))
+  const bots = [...new Set([...data.bots.map((b) => b.name), ...data.asks.flatMap((a) => [a.from, a.to])])].sort(byName)
   return { macs, bots, mac: macs.includes(f.mac) ? f.mac : ALL, bot: bots.includes(f.bot) ? f.bot : ALL }
 }
 
@@ -242,12 +242,12 @@ function loadGroup(r: Report, period: Period, folds: Folds): string {
   const bots = mail.bots
     .map((b) => ({ bot: b.bot, q: b.received.questions, h: b.received.handoffs, reply: b.firstReply.questions }))
     .filter(({ q, h }) => q.now.count + q.before.count + h.now.count + h.before.count > 0)
-    .sort((a, b) => b.q.now.count - a.q.now.count || b.h.now.count - a.h.now.count || b.q.before.count - a.q.before.count || b.h.before.count - a.h.before.count || a.bot.localeCompare(b.bot))
+    .sort((a, b) => b.q.now.count - a.q.now.count || b.h.now.count - a.h.now.count || b.q.before.count - a.q.before.count || b.h.before.count - a.h.before.count || byName(a.bot, b.bot))
   // By questions, like the bars above them: many handoffs only bring news.
   const pairs = mail.pairs
     .flatMap((p) => p.directions)
     .filter((d) => asks(d, 'now') + asks(d, 'before') > 0)
-    .sort((a, b) => b.questions.now - a.questions.now || b.handoffs.now - a.handoffs.now || asks(b, 'before') - asks(a, 'before') || pairName(a).localeCompare(pairName(b)))
+    .sort((a, b) => b.questions.now - a.questions.now || b.handoffs.now - a.handoffs.now || asks(b, 'before') - asks(a, 'before') || byName(pairName(a), pairName(b)))
   const { questions } = mail.asks
   const busiest = pairs.filter((d) => d.questions.now > 0).slice(0, PAIRS_SHOWN)
   const part = () =>
@@ -307,7 +307,7 @@ function unchangedPart(rows: NonNullable<Report['items']>['unchanged']['items'],
     byBot.set(key, [...(byBot.get(key) ?? []), i])
   }
   return [...byBot]
-    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .sort((a, b) => b[1].length - a[1].length || byName(a[0], b[0]))
     .map(([key, items]) => {
       const [bot, server] = JSON.parse(key) as [string, string]
       const botId = data.bots.find((b) => b.name === bot && b.server === server)?.id ?? null
@@ -357,7 +357,7 @@ function restGroup(r: Report, period: Period, folds: Folds): string {
   const part = () => {
     if (!items) return ''
     const states = Object.entries(items.openNow.byStatus)
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .sort((a, b) => b[1] - a[1] || byName(a[0], b[0]))
       .map(([status, n]) => `${n} ${statusWord(status)}`)
     return (
       gaps(r, items) +

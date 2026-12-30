@@ -2,7 +2,7 @@
 // and the two rows that say how the bots and the workers are split between the devices. Pure functions.
 import { DOING, HOST_COLORS, graphMarks, liveCount, type Device, type Graph, type LiveMark } from './graph'
 import type { OwnChat, WorkItem } from './model'
-import { attr, esc, foldButton, hhmm, icon, openNote, plural, span, textWidth } from './parts'
+import { attr, byName, esc, foldButton, hhmm, icon, openNote, plural, span, textWidth } from './parts'
 import { ALL, type LiveRow, type Snapshot } from './snapshot'
 import type { OpenContext } from './view'
 
@@ -99,7 +99,7 @@ function workerRow(w: LiveRow, now: number, ctx: OpenContext, who: Who): string 
 
 /** The longest first, and one of which that is not known last. Equal ones keep their order from read to read. */
 const byLength = (since: (l: LiveMark) => number | null, name: (l: LiveMark) => string) => (a: LiveMark, b: LiveMark) =>
-  (since(a) ?? Infinity) - (since(b) ?? Infinity) || name(a).localeCompare(name(b)) || 0
+  (since(a) ?? Infinity) - (since(b) ?? Infinity) || byName(name(a), name(b)) || 0
 const isWorker = (l: LiveMark): l is LiveMark & { kind: 'worker' } => l.kind === 'worker'
 
 /**

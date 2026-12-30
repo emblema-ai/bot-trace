@@ -9,7 +9,7 @@ import { writePrivate } from './files'
 import { findGh } from './github'
 import { buildModel, type HostData } from './model'
 import { usualText } from './now-file'
-import { isWindowsPath, lastName, pathKey } from './parts'
+import { byName, isWindowsPath, lastName, pathKey } from './parts'
 
 const LOCAL = 'C:\\Users\\sam\\AppData\\Local'
 /** What Orca gives a worker on Windows. */
@@ -188,6 +188,13 @@ test('a file that a reader has open on Windows is replaced a moment later, and w
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('names have the same order on every computer, whatever its language', () => {
+  assert.deepEqual(['Zoo', '\u8239', 'ox', '\u00d6l', 'Ox 2'].sort(byName), ['\u00d6l', 'ox', 'Ox 2', 'Zoo', '\u8239'])
+  // This computer has one language only, so what goes by it is not in the code at all.
+  const here = new URL('.', import.meta.url)
+  for (const name of readdirSync(here).filter((n) => n.endsWith('.ts') && !n.endsWith('.test.ts'))) assert.ok(!readFileSync(new URL(name, here), 'utf8').includes('.localeCompare('), name)
 })
 
 test('until its folder is found, Windows names where the text for a bot will be', () => {

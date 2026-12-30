@@ -7,6 +7,7 @@
 // is no way to a bot from here: it needs a terminal or a chat as its sender.
 import { CliError, READ_COMMANDS, botsToRead, parse, type HostSpec, type Runner } from './cli'
 import { BOT_ID } from './model'
+import { byName } from './parts'
 import { canSend } from './pieces'
 
 /** Both answer once the chat has the text, which can take longer than a read. */
@@ -230,7 +231,7 @@ export function sender(on: {
             try {
               const list = await botsOf(read, host)
               for (const b of list) known.set(keyOf({ server: host.mac, bot: b.name }), { host, id: b.id })
-              return { server: host.mac, bots: list.map((b) => b.name).sort((a, b) => a.localeCompare(b)) }
+              return { server: host.mac, bots: list.map((b) => b.name).sort(byName) }
             } catch {
               unread.push(host.mac)
               return null

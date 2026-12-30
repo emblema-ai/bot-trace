@@ -7,6 +7,7 @@
 // item, and both say so beside the numbers it touches.
 import { DEFAULT_SERVER_SETTINGS, READ_COMMANDS, botsToRead, hostsToRead, listServers, parse, type HostSpec, type Runner, type Server } from './cli'
 import { THIS_ORCA, inferLocalMac, type HostData } from './model'
+import { byName } from './parts'
 
 /** The commands the metrics run besides READ_COMMANDS in cli.ts. */
 export const HISTORY_COMMANDS = {
@@ -229,7 +230,7 @@ async function readServer(run: Runner, host: HostSpec, since: number, now: numbe
     items: [],
     errors: []
   }
-  missing.sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || (a.item ?? 0) - (b.item ?? 0) || (a.bot ?? '').localeCompare(b.bot ?? ''))
+  missing.sort((a, b) => PARTS.indexOf(a.part) - PARTS.indexOf(b.part) || (a.item ?? 0) - (b.item ?? 0) || byName(a.bot ?? '', b.bot ?? ''))
   return { data, items, inboxAtLimit: (messages?.length ?? 0) >= WHOLE_INBOX_LIMIT, missing }
 }
 

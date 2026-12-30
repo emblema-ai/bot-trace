@@ -2,7 +2,7 @@
 // it builds the graph from a snapshot, lays it out and writes it as an SVG string, so
 // `orca plugin test` covers all of it and the panel only puts the string on the page.
 import { HOUR, WINDOWS, type BotLink, type Doing, type NeedsYouItem, type OwnChat, type StuckItem, type WorkItem } from './model'
-import { esc, plural, span } from './parts'
+import { byName, esc, plural, span } from './parts'
 import { ALL, filterItems, filterStuck, type Filters, type LiveRow, type Snapshot } from './snapshot'
 
 /** The node that stands for the user. Not a bot name: bot names never start with `@`. */
@@ -151,7 +151,7 @@ export function buildGraph(snap: Snapshot, f: Filters, now: number): Graph {
   // An Orca that was not fully read may hide a chat at work: its bots are never called idle.
   const unread = new Set(snap.hosts.filter((h) => !h.ok).map((h) => h.mac))
   const running = runningBots(snap)
-  const nodes: GraphNode[] = [...ids].sort((a, b) => a.localeCompare(b)).map((id) => ({
+  const nodes: GraphNode[] = [...ids].sort(byName).map((id) => ({
     id,
     label: id,
     kind: 'bot' as const,

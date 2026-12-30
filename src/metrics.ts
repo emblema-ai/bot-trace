@@ -10,6 +10,7 @@
 // a wait or a stuck worker belongs to the period it began in, however long it went on.
 import { BOT_ID, HOUR, STUCK_LABEL, isReply, mailHistory, parseTime, type BotMail, type StuckKind } from './model'
 import type { History, ItemHistory, Missing, Part, ServerHistory } from './history'
+import { byName } from './parts'
 
 const DAY = 24 * HOUR
 /** An open item without a change for this many days is listed as unchanged. */
@@ -169,7 +170,7 @@ export function doneIn(items: readonly ItemRow[], now: number, days: number, nam
     own[period]++
     all[period]++
   }
-  return { all, bots: [...bots].map(([bot, done]) => ({ bot, done })).sort((a, b) => b.done.now - a.done.now || b.done.before - a.done.before || a.bot.localeCompare(b.bot)) }
+  return { all, bots: [...bots].map(([bot, done]) => ({ bot, done })).sort((a, b) => b.done.now - a.done.now || b.done.before - a.done.before || byName(a.bot, b.bot)) }
 }
 
 /** The same without a filter, for the last 24 hours and 7 days; null when no items could be read. */
@@ -429,12 +430,12 @@ export function buildReport(data: MetricsData, options: ReportOptions): Report {
     }
   })
   const asked = (rows: readonly { period: PeriodName }[], period: PeriodName) => rows.filter((r) => r.period === period).length
-  pairs.sort((a, b) => asked(b.asks, 'now') - asked(a.asks, 'now') || b.messages.now - a.messages.now || asked(b.asks, 'before') - asked(a.asks, 'before') || a.bots.join().localeCompare(b.bots.join()))
+  pairs.sort((a, b) => asked(b.asks, 'now') - asked(a.asks, 'now') || b.messages.now - a.messages.now || asked(b.asks, 'before') - asked(a.asks, 'before') || byName(a.bots.join(), b.bots.join()))
 
   const received = (bot: string) => asks.filter((a) => a.to === bot)
   const bots = [...new Set([...homes.keys(), ...asks.flatMap((a) => [a.from, a.to])])]
     .map((bot): BotLoad => ({ bot, server: homes.get(bot) ?? null, received: shares(received(bot)), sent: shares(asks.filter((a) => a.from === bot)), firstReply: replies(received(bot)) }))
-    .sort((a, b) => asked(received(b.bot), 'now') - asked(received(a.bot), 'now') || asked(received(b.bot), 'before') - asked(received(a.bot), 'before') || a.bot.localeCompare(b.bot))
+    .sort((a, b) => asked(received(b.bot), 'now') - asked(received(a.bot), 'now') || asked(received(b.bot), 'before') - asked(received(a.bot), 'before') || byName(a.bot, b.bot))
 
   // --- Waits on the owner, and items -----------------------------------------------------------
   const items = data.items.filter(belongs)
