@@ -48,7 +48,8 @@ const ROWS = 8
 const DETAILS = 8
 /** Below this width the name of an item stands above its bars. The same as in the styles. */
 const NARROW = 560
-const LABEL = 250
+/** The column of the names: a good third of the width, so that a title of the usual length is whole in its two lines. */
+export const labelWidth = (width: number): number => Math.max(250, Math.min(420, Math.round((width - PADDING) * 0.38)))
 const PADDING = 24
 /** The drawing of a line is so many units wide, whatever its pixels are. */
 const UNITS = 10_000
@@ -235,13 +236,14 @@ const grid = (ticks: readonly { x: number }[]) => ticks.map((t) => `<u style="le
 function rowHtml(row: Row, g: Draw, i: TimelineInput, lines: string): string {
   const [first] = row.lanes
   const more = Math.max(...row.lanes.map((l) => l.more))
+  const number = row.item ? `<span class="item-num">#${row.item.number}</span> ` : ''
   const known = row.lanes.some((l) => l.spans.length > 0)
-  const says = [...(row.item ? [] : ['no item']), row.still > 0 ? `${g.why === null ? 'stood still' : 'waited'} ${hours(row.still)}` : known ? 'did not stand still' : 'only start and end known']
+  const says = [...(row.item ? [] : ['no item']), row.still > 0 ? `${g.why === null ? 'stood still' : 'waited'} ${hours(row.still)}` : known ? 'did not stand still' : 'only start and end known', ...(more > 0 ? [`+${plural(more, 'more item')}`] : [])]
   const name = row.item?.title ?? title(first)
   const merged = row.item ? g.d.merged.filter((m) => m.item === row.item?.key) : []
   const picked = row.lanes.find((l) => l.key === i.state.lane)
   return (
-    `<div class="tl-row tl-item"><div class="tl-label"><span${attr('title', name)}>${esc(name)}</span>${row.item ? ` <span class="item-num">#${row.item.number}</span>` : ''}${more > 0 ? ` <em>+${esc(plural(more, 'more item'))}</em>` : ''}<small>${esc(says.join(' · '))}</small></div>` +
+    `<div class="tl-row tl-item"><div class="tl-label"><span class="tl-title"${attr('title', name)}>${number}${esc(name)}</span><small>${esc(says.join(' · '))}</small></div>` +
     `<div class="tl-plot">${lines}${row.lanes.map((l) => lineHtml(l, g, l === picked)).join('')}` +
     merged.map((m) => `<b class="tl-merged" style="left:${pc(g.x(m.at))}"${attr('title', `Pull request ${m.number} merged, about ${g.at(m.at)}`)}>◆</b>`).join('') +
     `</div></div>${picked ? detailsHtml(picked, g, i) : ''}`
@@ -284,7 +286,7 @@ function botHtml(b: BotLanes, g: Draw, i: TimelineInput, lines: string): string 
   const server = i.bots.get(b.bot ?? '')?.server ?? null
   const paused = b.bot !== null && i.paused.has(b.bot)
   const open = b.open > 0 ? `${b.atWork} of ${b.open} at work` : 'none open'
-  const says = `${paused ? `paused in Orca${b.atWork > 0 ? ` · ${open}` : ''}` : open} · ${b.still === 0 ? 'did not stand still' : `${g.why === null ? 'stood still' : 'waited for this'} ${hours(b.still)}`}`
+  const says = `${paused ? (b.atWork > 0 ? `paused · ${open}` : 'paused in Orca') : open} · ${b.still === 0 ? 'did not stand still' : `${g.why === null ? 'stood still' : 'waited for this'} ${hours(b.still)}`}`
   return (
     `<section class="tl-bot"><div class="tl-row"><button class="tl-name" data-action="fold"${attr('data-key', TIMELINE_FOLDS.bot(b.bot))} aria-expanded="${!shut}">${icon('down')}${deviceDot(i.colors.get(server ?? '') ?? HOST_COLORS)}<span><b>${esc(b.bot ?? 'Bot not known')}</b>${server !== null && i.colors.size > 1 ? `<em>${esc(server)}</em>` : ''}</span><small>${esc(says)}</small></button>` +
     `<div class="tl-plot tl-crowd">${lines}${crowdHtml(b, g)}</div></div>` +
@@ -324,7 +326,7 @@ export function renderTimelineTab(i: TimelineInput): string {
   const { data: d } = i.state
   if (d === undefined) return i.state.error ? '' : '<p class="muted">Reading what was recorded…</p>'
   if (d === null) return '<p class="muted">Bot Trace has just begun to record what the workers do. The first numbers come in a minute or two.</p>'
-  const pixels = Math.max(100, i.width < NARROW ? i.width - PADDING : i.width - PADDING - LABEL)
+  const pixels = Math.max(100, i.width < NARROW ? i.width - PADDING : i.width - PADDING - labelWidth(i.width))
   const x = (at: number) => Math.round((UNITS * (Math.min(d.at, Math.max(d.from, at)) - d.from)) / (d.at - d.from))
   const at = timeIn(i.timeZone, d.at)
   const lanes = lanesOf(d, i)
@@ -350,13 +352,14 @@ export function renderTimelineTab(i: TimelineInput): string {
   // The word "now" has its own room at the right end.
   const axis = ticks.filter((t) => ((UNITS - t.x) / UNITS) * pixels > 52 && (t.x / UNITS) * pixels > 14)
   return (
+    `<div class="tl" style="--tl-label:${labelWidth(i.width)}px">` +
     (sums.all > 0 ? sumsHtml(sums, since > d.at - TIMELINE_KEEP ? at(since) : null, nowWords(lanes, i, d.at)) + reasonsHtml(sums, why, i.folds) : '') +
     `<div class="tl-tools"><label class="switch"><input type="checkbox" data-action="timeline-long"${i.long ? ' checked' : ''}> Only those that stood still over 1 hour</label>${foldButton(TIMELINE_FOLDS.explain, 'Explain', i.folds.has(TIMELINE_FOLDS.explain))}</div>` +
     (i.folds.has(TIMELINE_FOLDS.explain) ? EXPLAIN : '') +
     `<div class="tl-row tl-axis"><span></span><div class="tl-plot">${axis.map((t) => `<span style="left:${pc(t.x)}">${esc(t.label)}</span>`).join('')}<span class="now">now</span></div></div>` +
     gapsHtml(d, g, i.mac, lines) +
     (bots.length === 0 ? `<p class="muted">${why !== null || i.long ? 'No worker is left with this filter.' : 'No worker was open in this time.'}</p>` : bots.map((b) => botHtml(b, g, i, lines)).join('')) +
-    `<div class="tl-foot"><div class="tl-key">${KEY}</div>${notes.map((n) => `<p>${esc(n)}</p>`).join('')}</div>`
+    `<div class="tl-foot"><div class="tl-key">${KEY}</div>${notes.map((n) => `<p>${esc(n)}</p>`).join('')}</div></div>`
   )
 }
 
@@ -401,7 +404,7 @@ export const TIMELINE_CSS = `
 .tl-tools .switch input { vertical-align: -2px; margin: 0 4px 0 0; }
 .tl-foot { border-top: 1px solid var(--bt-line); padding-top: 8px; font-size: 12px; color: var(--orca-muted-foreground); }
 .tl-foot p { margin: 6px 0 0; }
-.tl-row { display: grid; grid-template-columns: ${LABEL}px minmax(0, 1fr); align-items: center; }
+.tl-row { display: grid; grid-template-columns: var(--tl-label) minmax(0, 1fr); align-items: center; }
 .tl-plot { position: relative; min-width: 0; }
 .tl-plot > u { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--bt-line); }
 .tl-axis { position: sticky; top: 0; z-index: 3; background: var(--orca-background); font-size: 11px; color: var(--orca-muted-foreground); }
@@ -419,10 +422,9 @@ export const TIMELINE_CSS = `
 .tl-crowd { height: 32px; }
 .tl-crowd svg { position: absolute; inset: 2px 0 1px; width: 100%; height: calc(100% - 3px); overflow: visible; }
 .tl-crowd path { vector-effect: non-scaling-stroke; }
-.tl-label { min-width: 0; padding: 3px 10px 3px 29px; font-size: 12.5px; display: grid; grid-template-columns: minmax(0, max-content) auto auto 1fr; gap: 0 5px; align-items: baseline; }
-.tl-label > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-label em { font-style: normal; font-size: 11.5px; white-space: nowrap; color: var(--orca-muted-foreground); }
-.tl-label small { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; white-space: nowrap; color: var(--orca-muted-foreground); }
+.tl-label { min-width: 0; padding: 3px 10px 3px 29px; font-size: 12.5px; line-height: 1.35; }
+.tl-label > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.tl-label small { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; white-space: nowrap; color: var(--orca-muted-foreground); }
 .tl-item .tl-plot { padding: 3px 0; }
 .tl-lane { position: relative; height: ${LANE}px; margin: 2px 0; }
 .tl-lane svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
@@ -452,8 +454,8 @@ export const TIMELINE_CSS = `
 @media (max-width: ${NARROW - 1}px) {
   .tl-row, .tl-why { grid-template-columns: minmax(0, 1fr); }
   .tl-axis > span { display: none; }
-  .tl-label { padding: 7px 0 2px; grid-template-columns: minmax(0, max-content) auto auto 1fr auto; }
-  .tl-label small { grid-column: 5; grid-row: 1; max-width: 170px; }
+  .tl-label { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; align-items: baseline; padding: 7px 0 2px; }
+  .tl-label small { max-width: 160px; }
   .tl-crowd { height: 24px; }
   .tl-more { padding-left: 0; }
 }

@@ -11,7 +11,7 @@ import { textWidth } from './parts'
 import { ALL } from './snapshot'
 import { hours } from './time'
 import { timelineData, normalizeTimeline, type TimelineData } from './timeline'
-import { NO_TIMELINE, TIMELINE_FOLDS, type TimelineState } from './timeline-view'
+import { NO_TIMELINE, TIMELINE_CSS, TIMELINE_FOLDS, labelWidth, type TimelineState } from './timeline-view'
 import { DEFAULT_UI, PANEL_CSS, renderApp, type UiState } from './view'
 import { GROUPS, WHY, standsStill, type Group, type What } from './waits'
 
@@ -104,7 +104,7 @@ test('a follow-up is on the line of its chat, a worker with several items stands
   assert.deepEqual([release.open, release.atWork], [2, 0])
   const html = show(d)
   assert.equal((html.match(/#57</g) ?? []).length, 1)
-  assert.ok(text(html).includes('#57 +1 more item'))
+  assert.ok(text(html).includes('#57 Search in the docs stood still 1h 37m · +1 more item'))
   assert.equal((html.match(/class="tl-line"/g) ?? []).length, 1, 'a thin line between its two rounds only')
 })
 
@@ -280,10 +280,27 @@ test('three long days with many workers: eight items of a bot and the rest behin
   assert.equal(items(show(d, { hours: 72 }, { lane: last.lanes[0].key })).length, 9 * 8 + 1)
 })
 
+test('a title has two lines, in a column that grows with the panel, and is whole when one points at it', () => {
+  const long = 'The first page says in plain words what the app does'
+  const d = demoTimeline(8, madeTimeline([madeRound({ dispatch: 'ctx_t', bot: 'Docs Bot', title: 'Write it', item: [7, long], more: 2, from: 60, steps: [['work', 60]] })]))
+  assert.deepEqual([560, 600, 820, 1000, 1600].map(labelWidth), [250, 250, 302, 371, 420])
+  for (const width of [340, 560, 600, 820, 1600]) {
+    const html = show(d, {}, {}, width)
+    assert.ok(html.includes(`<div class="tl" style="--tl-label:${labelWidth(width)}px">`))
+    assert.ok(html.includes(`<span class="tl-title" title="${long}"><span class="item-num">#7</span> ${long}</span><small>did not stand still · +2 more items</small>`))
+    // The number and the title in their two lines, with a word that goes over to the next one. At 340 px the time stands beside it.
+    const room = width < 560 ? width - 24 - 10 - 160 : labelWidth(width) - 39
+    if (width >= 560) assert.ok(textWidth(`#7 ${long}`, 12.5) + textWidth('together', 12.5) <= 2 * room, `${width}`)
+    else assert.ok(room > 130)
+  }
+  assert.match(TIMELINE_CSS, /\.tl-label > span \{[^}]*-webkit-line-clamp: 2;/)
+  assert.ok(TIMELINE_CSS.includes('grid-template-columns: var(--tl-label) minmax(0, 1fr)'))
+})
+
 test('the words in the bars fit in them, at 340 px too, and every bar is a button with a name', () => {
   for (const width of [340, 820]) {
     const html = show(demoTimeline(), {}, {}, width)
-    const pixels = width < 560 ? width - 24 : width - 24 - 250
+    const pixels = width < 560 ? width - 24 : width - 24 - labelWidth(width)
     const lanes = [...html.matchAll(/<div class="tl-lane">[^]*?<\/svg>([^]*?)<\/div>/g)].map((m) => m[1])
     assert.ok(lanes.length > 10)
     let words = 0
