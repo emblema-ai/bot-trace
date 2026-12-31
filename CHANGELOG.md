@@ -1,6 +1,6 @@
 # What's new in Bot Trace
 
-## 0.25.1
+## 0.25.1 (2026-12-31)
 
 - In the tab Timeline, the numbers on top now count only what your device recorded: from its first look at each server on, and without the times when it did not look. Before, a worker that already stood still at the start counted for all of its rest, so in the first hours far too much stood still. The bars still say how long it was.
 - The tab says since when your device records. Each of your devices keeps its own record, so two that began at different times can say different numbers.
