@@ -10,6 +10,17 @@ export type Entry = {
 
 export const NEWS: readonly Entry[] = [
   {
+    version: '0.25.1',
+    date: null,
+    lines: [
+      'In the tab Timeline, the numbers on top now count only what your device recorded: from its first look at each server on, and without the times when it did not look. Before, a worker that already stood still at the start counted for all of its rest, so in the first hours far too much stood still. The bars still say how long it was.',
+      'The tab says since when your device records. Each of your devices keeps its own record, so two that began at different times can say different numbers.',
+      'A device now has the same colour on each of your devices, in all tabs, once each has this version. In the Timeline its name stands beside the dot. Devices that know different servers can still differ in a colour.',
+      'Under the numbers stands how many workers stand still now. A bot that is paused in Orca is called so. If you told a bot to stop in a message, Orca keeps no sign of that, so only the plain number is there.',
+      'The title of an item has two lines and more room, so it is no longer cut after a few words.'
+    ]
+  },
+  {
     version: '0.25.0',
     date: '2026-12-30',
     lines: [

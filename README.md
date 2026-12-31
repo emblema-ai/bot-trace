@@ -12,9 +12,9 @@ it has saved.
    is what happens now, or a question that still has no answer; a faint one is old. Point at a bot to
    see only its lines, and click a bot for its work, or a line for the messages behind it.
 2. **How your bots and their workers are spread over your devices.** A bot's colour is the device it
-   lives on, and the row **Bots** counts them. The row **Workers** under it counts the workers that run
-   on each device now, whatever device their bot lives on. Which device has room for one more, the tab
-   [Devices](#the-devices) says.
+   lives on, the same on each of your devices that reads the same servers, and the row **Bots** counts
+   them. The row **Workers** under it counts the workers that run on each device now, whatever device
+   their bot lives on. Which device has room for one more, the tab [Devices](#the-devices) says.
 3. **Which bots need you.** An orange number on a bot counts its items in **Needs you**, and in the
    circle a dashed line leads from the bot to You.
 4. **Which bots have work running.** Under a bot, each green dot is one of its workers, live now, and
@@ -266,8 +266,13 @@ shades:
 - **Stands still**, the pale one with an edge, or orange when it waits for you: its chat is at rest. In the bar stands
   whom it waits for, if there is room.
 
-**On top is the sum of what shows**: how much of the time each state took, and for how much of the commands the checks of the
-worker's own pull request ran. Then whom they waited for while they stood still, the longest first, on five lines at most.
+**On top is the sum of what was recorded** in the period: how much of the time each state took, and for how much of the
+commands the checks of the worker's own pull request ran. **New in 0.25.1:** all of it counts only from the first look at
+each server on, and leaves out the times when nobody looked. Else a worker that stood still when the recording began would
+count for all of its rest, also before that, while nobody knows what the others did then. A bar still shows when a rest
+began, and says how long it was. Beside the sum stands since when this device records: each of your devices keeps its own
+record, so two that began at different times can say different numbers. Under it stands how many workers stand still now.
+Then whom they waited for while they stood still, the longest first, on five lines at most.
 Click one for the reasons in it:
 
 | Line | Its reasons |
@@ -283,11 +288,17 @@ much of the time the bot rested too or was at work, and inside the line whether 
 a bot has read a message is known only from the Orca the bot lives on; if that does not say it, the reason is that the worker
 wrote last.
 
+**A bot that is paused in Orca** is called so, in its line, in the waits of its workers and under the sum: no message wakes it
+until its owner ends the pause. Bot Trace reads that every minute while its panel is open, and else every 10 minutes. If somebody
+only told a bot to stop, in a message, Orca keeps no sign of it. Then its workers wait for their bot as ever, and only the
+number of those that stand still now says that much of it rests.
+
 Click a reason to see only the workers that waited for it, and a bar for its longest waits and commands with their times. The
 filters pick the server, the bot and the period: 3, 8 or 24 hours, or 3 days. **Only those that stood still over 1 hour**
 leaves out the rest. A green diamond is a merged pull request and a red cross a worker that failed. The small picture beside
-a bot is its bars added up, in the same three shades one on the other: its height is how many of its workers were open. Follow-ups
-in the same chat are on one line, and a worker with several items stands once, with the first it was seen with.
+a bot is its bars added up, in the same three shades one on the other: its height is how many of its workers were open. The
+dot has the colour of the device that the bot lives on, with its name beside it. Follow-ups in the same chat are on one line,
+and a worker with several items stands once, with the first it was seen with.
 
 **Orca keeps none of this, so Bot Trace writes it down**, once a minute, from what it reads anyway. So:
 
@@ -296,9 +307,9 @@ in the same chat are on one line, and a worker with several items stands once, w
 - When a state began is as exact as Orca says it. When a worker ended is exact if it sent a report. The rest is exact to
   about a minute, and what takes less than a minute can be missed.
 - While Orca is closed, the computer sleeps or a server does not answer, nothing is written down. The tab says when. A
-  worker that rested all that time still counts, as its chat says since when it does.
+  worker that rested all that time has one long bar, as its chat says since when it does. The sum on top leaves that time out.
 - Workers that are done while their chat is still open do not count. How many those are stands below the bars, and so does
-  since when it records.
+  since when each server is recorded.
 
 **What it keeps**, for 3 days, in Bot Trace's own storage on your computer: when each round of a worker began and ended, its
 title, its bot, its server, the number and title of its item, what it did from when to when, and whom it waited for. Of a command it
@@ -532,8 +543,8 @@ For what it shows, only these read commands, on this Orca and, with `--environme
 | `orca orchestration worker-list --json --limit 100 --cursor <cursor>` | the older ones, in short (2 more pages) |
 | `orca orchestration worker-list --full --json --limit 100 --terminal-state <state>` | the same of the workers with an open session (`active` and `retained`), also those that run for days (up to 3 pages) |
 | `orca orchestration worker-show --json --full --dispatch <id>` | since when a worker with an open session is open: its start and the worker it is a follow-up of, once for each |
-| `orca worktree ps --json` | which workspace and chat belongs to which bot, and which chats work right now |
-| `orca bot list --json` | the bots on each Orca |
+| `orca worktree ps --json` | which workspace and chat belongs to which bot, and which chats work right now; and the id of each installation of Orca, which gives its colour |
+| `orca bot list --json` | the bots on each Orca, and which of them are paused |
 | `orca bot item list --json --limit 100 --bot <name>` | the open items, one bot at a time: those in Needs you, and the workers linked to each (up to 3 pages) |
 | `orca bot work list --json --bot <name>` | which workers are this bot's, with the title, start and pull request of each, only for the bots that have a live one |
 | `orca diagnostics memory --json` | the load, the processor cores and the memory of each computer, for [Devices](#the-devices) |
