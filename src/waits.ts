@@ -83,9 +83,10 @@ export type WorkerNow = {
   tool: string | null
   /** When its limit lifts. */
   until: number | null
-  /** What is true beside it, and no reason: what the chats of its bot do (null: not known), whether another worker
-   * of its item is at work, and whether the checks of its pull request run. */
+  /** What is true beside it, and no reason: what the chats of its bot do (null: not known), whether that bot is paused in
+   * Orca, whether another worker of its item is at work, and whether the checks of its pull request run. */
   bots: 'work' | 'rest' | null
+  paused: boolean
   peer: boolean
   checks: boolean
 }
@@ -277,6 +278,7 @@ export function workersNow(hosts: readonly HostData[], m: Model, work: WorkLists
   const clock = clockOf(hosts)
   const mailOf = mailByWorker(m.msgs)
   const homes = new Map(m.botHomes.map((b) => [b.name, b.mac]))
+  const paused = new Set(m.botHomes.filter((b) => b.paused).map((b) => b.name))
   const reached = new Set(hosts.filter((h) => !h.unreached).map((h) => h.mac))
   const states = new Map(m.openWorkers.map((w) => [w.dispatch, stateOf(w, now, clock)]))
   const atWork = (w: OpenWorker) => ['work', 'command'].includes(states.get(w.dispatch)?.what ?? '')
@@ -305,6 +307,7 @@ export function workersNow(hosts: readonly HostData[], m: Model, work: WorkLists
       words,
       tool,
       bots: botDoes(w.bot),
+      paused: w.bot !== null && paused.has(w.bot),
       peer: m.openWorkers.some((o) => o !== w && atWork(o) && o.items.some((i) => w.items.includes(i))),
       checks: of?.pr?.checks === 'pending' && of.pr.state !== 'merged' && of.pr.state !== 'closed'
     }

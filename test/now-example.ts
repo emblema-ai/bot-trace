@@ -59,7 +59,7 @@ export function exampleSnapshot(): Snapshot {
 
 const still = (bot: string, title: string | null, number: number | null, what: WorkerNow['what'], minutes: number, more: Partial<WorkerNow> = {}): WorkerNow => ({
   dispatch: `ctx_${minutes}`, key: `chat_${minutes}`, bot, mac: HOME[bot], title, item: number === null ? null : { key: `${HOME[bot]}:${number}`, number, title: 'An item' }, more: 0, began: null,
-  what, since: ago(minutes), from: null, words: null, tool: null, until: null, bots: 'rest', peer: false, checks: false, ...more
+  what, since: ago(minutes), from: null, words: null, tool: null, until: null, bots: 'rest', paused: false, peer: false, checks: false, ...more
 })
 
 /** What these workers do, and whom the two at rest wait for. */

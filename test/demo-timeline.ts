@@ -8,16 +8,16 @@ import { DEMO_NOW } from './demo'
 
 const MINUTE = 60_000
 const ago = (minutes: number) => DEMO_NOW - minutes * MINUTE
-/** What, from how many minutes ago, and what goes with it. `rest`, `work`, `peer`, `checks`: the part of it, from 0 to 1. */
-type Step = [what: What | 'gap', from: number, more?: Partial<Record<'rest' | 'work' | 'peer' | 'checks', number>> & { words?: string; tool?: string; until?: number }]
+/** What, from how many minutes ago, and what goes with it. `rest`, `work`, `paused`, `peer`, `checks`: the part of it, from 0 to 1. */
+type Step = [what: What | 'gap', from: number, more?: Partial<Record<'rest' | 'work' | 'paused' | 'peer' | 'checks', number>> & { words?: string; tool?: string; until?: number }]
 type Made = Pick<Round, 'dispatch' | 'bot' | 'title'> & { chat?: string; mac?: string; item?: [number, string]; more?: number; from: number; to?: number; end?: Round['end']; steps: Step[] }
 
 export function madeRound({ dispatch, bot, title, chat, mac = 'box', item, more = 0, from, to, end, steps }: Made): Round {
   const spans = steps.flatMap(([what, start, { words, tool, until, ...beside } = {}], i): Span[] => {
     if (what === 'gap') return []
     const s = { from: ago(start), to: ago(steps[i + 1]?.[1] ?? to ?? 0) }
-    const part = (k: 'rest' | 'work' | 'peer' | 'checks') => Math.round((beside[k] ?? 0) * (s.to - s.from))
-    return [{ ...s, what, words: words ?? null, tool: tool ?? null, until: until === undefined ? null : ago(until), rest: part('rest'), work: part('work'), peer: part('peer'), checks: part('checks'), unseen: 0 }]
+    const part = (k: 'rest' | 'work' | 'paused' | 'peer' | 'checks') => Math.round((beside[k] ?? 0) * (s.to - s.from))
+    return [{ ...s, what, words: words ?? null, tool: tool ?? null, until: until === undefined ? null : ago(until), rest: part('rest'), work: part('work'), paused: part('paused'), peer: part('peer'), checks: part('checks'), unseen: 0 }]
   })
   return { key: chat ?? dispatch, dispatch, bot, mac, title, item: item ? { key: `Build Box:${item[0]}`, number: item[0], title: item[1] } : null, more, from: ago(from), to: to === undefined ? null : ago(to), end: to === undefined ? null : (end ?? 'done'), spans }
 }
@@ -33,8 +33,8 @@ const ROUNDS: Made[] = [
   { dispatch: 'ctx_doc1', bot: 'Docs Bot', mac: 'local', title: "Search the docs by 'exact words'", item: [57, 'Search in the docs'], more: 1, from: 370, steps: [['work', 370], ['limit', 312, { until: 238 }], ['work', 240], ['asked', 207, { work: 0.7, rest: 0.3 }], ['work', 182], ['command', 100, { words: 'Build the search index' }], ['work', 35]] },
   { dispatch: 'ctx_doc2', bot: 'Docs Bot', title: 'Write the tutorial', item: [60, 'Tutorial for the first import'], from: 285, to: 214, end: 'failed', steps: [['work', 285], ['unknown', 260], ['work', 220]] },
   { dispatch: 'ctx_doc3', bot: 'Docs Bot', title: 'Take the pictures for the tutorials', item: [65, 'Pictures in all three tutorials'], from: 150, steps: [['work', 150], ['prompt', 126], ['work', 112], ['error', 80, { rest: 1 }]] },
-  // Infra Keeper: a note that wakes nobody.
-  { dispatch: 'ctx_inf1', bot: 'Infra Keeper', title: 'Renew the certificate', item: [91, 'The preview server has a new certificate'], from: 360, steps: [['work', 360], ['note', 300, { rest: 0.95, work: 0.05 }], ['work', 120], ['wrote', 90, { rest: 1, peer: 0.3 }]] },
+  // Infra Keeper: a note that wakes nobody, and a message to a bot that is paused.
+  { dispatch: 'ctx_inf1', bot: 'Infra Keeper', title: 'Renew the certificate', item: [91, 'The preview server has a new certificate'], from: 360, steps: [['work', 360], ['note', 300, { rest: 0.95, work: 0.05 }], ['work', 120], ['wrote', 90, { rest: 1, paused: 0.9, peer: 0.3 }]] },
   { dispatch: 'ctx_inf2', bot: 'Infra Keeper', title: 'Second look', item: [91, 'The preview server has a new certificate'], from: 180, steps: [['work', 180], ['undelivered', 95], ['work', 83], ['command', 40, { words: 'Watch the preview server', checks: 0.5 }]] },
   { dispatch: 'ctx_tst1', bot: 'Test Bench', mac: 'spare', title: 'Run the checkout tests', item: [12, 'Checkout'], from: 110, steps: [['work', 110], ['command', 70, { tool: 'Bash', checks: 0.3 }]] },
   { dispatch: 'ctx_who1', bot: null, title: null, from: 60, to: 31, end: 'closed', steps: [['work', 60]] }

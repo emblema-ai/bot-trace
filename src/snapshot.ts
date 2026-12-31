@@ -323,7 +323,7 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     items,
     botHomes: rows(raw.botHomes)
       .filter((b) => typeof b.name === 'string')
-      .map((b) => ({ name: b.name as string, mac: text(b.mac), id: typeof b.id === 'string' && BOT_ID.test(b.id) ? b.id : null })),
+      .map((b) => ({ name: b.name as string, mac: text(b.mac), id: typeof b.id === 'string' && BOT_ID.test(b.id) ? b.id : null, ...(b.paused === true && { paused: true as const }) })),
     liveWorkers: rows(raw.liveWorkers)
       .filter((w) => typeof w.bot === 'string')
       .map((w) => ({ bot: w.bot as string, mac: text(w.mac), label: text(w.label, 'Worker'), state: text(w.state), dispatch: text(w.dispatch), doing: doingOf(w.doing), since: numOrNull(w.since), followUp: w.followUp === true, began: numOrNull(w.began), opened: openedOf(w), items: Array.isArray(w.items) ? workItems(w.items) : null, work: isObj(w.work) ? workOf(w.work, w.work.ofEarlier === true) : null })),

@@ -320,7 +320,8 @@ export type Model = {
   stuck: StuckItem[]
   items: NeedsYouItem[]
   /** Bots on each Orca, from `orca bot list`. */
-  botHomes: { name: string; mac: string; id: string | null }[]
+  /** `paused`: its owner paused it in Orca, so no message wakes it. */
+  botHomes: { name: string; mac: string; id: string | null; paused?: true }[]
   liveWorkers: LiveWorker[]
   /** The workers that are live too, of a bot that is not known: they are in no bot's number. `maybe`: the
    * bots whose items name it. */
@@ -1081,10 +1082,11 @@ function botIdOf(host: HostData, name: string): string | null {
   return typeof id === 'string' && BOT_ID.test(id) ? id : null
 }
 
-/** Each bot with the Orca it lives on and its id there; the id is null when Orca lists no such bot. */
+/** Each bot with the Orca it lives on, its id there, and whether it is paused; the id is null when Orca lists no such bot. */
 function homesOf(hosts: HostData[], macs: ReadonlyMap<string, string>): Model['botHomes'] {
   const idOf = (name: string, mac: string) => hosts.filter((h) => h.mac === mac).map((h) => botIdOf(h, name)).find((id) => id !== null) ?? null
-  return [...macs].map(([name, mac]) => ({ name, mac, id: idOf(name, mac) })).sort((a, b) => byName(a.name, b.name))
+  const paused = (name: string, mac: string) => hosts.some((h) => h.mac === mac && ownBot(h, name)?.paused === true)
+  return [...macs].map(([name, mac]) => ({ name, mac, id: idOf(name, mac), ...(paused(name, mac) && { paused: true as const }) })).sort((a, b) => byName(a.name, b.name))
 }
 
 /** An item's status as `orca bot item list` prints it: `needs_you`, `in_progress`, `waiting`, `planned`. */

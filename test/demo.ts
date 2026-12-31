@@ -98,6 +98,8 @@ function demoModel(): Model {
   })
   const server = serverHost({
     usage: BUILD_USE,
+    // One of them is paused, as its owner can set it in Orca.
+    bots: serverHost().bots.map((b) => (b.name === 'Infra Keeper' ? { ...b, paused: true } : b)),
     items: [...serverItems.filter((i) => ITEMS_KEPT.has(Number(i.number))), ...ITEMS],
     worktrees: [...sample.worktrees.map(atWork), ...placesOn(false)],
     workers: [...sample.workers.map((w) => ({ ...w, activity: ACTIVITY[String(w.dispatchId)] ?? null })), ...workersOn(false)]

@@ -251,6 +251,16 @@ test('beside a wait: how long its bot worked or rested, another worker of the it
   assert.deepEqual([s.rest, s.work, s.peer, s.checks, s.unseen].map((ms) => ms / MINUTE), [10, 10, 5, 5, 0])
 })
 
+test('beside a wait: how long its bot was paused in Orca, also after it was stored, and a record from before that is read as ever', () => {
+  const t = newTimeline(min(0))
+  for (let at = 0; at <= 20; at++) read(t, at, box({ state: 'done', since: 0, messages: [up('a', min(0), 'handoff')], box: { bots: [{ id: 'id-Docs Bot', name: 'Docs Bot', paused: at > 12 }] } }))
+  const { head } = packTimeline(t)
+  const spans = (open: typeof head.open) => unpackTimeline({ ...JSON.parse(JSON.stringify(head)), open }, () => null)!.open.get('ctx_a')!.spans.map((s) => [s.what, s.rest / MINUTE, s.paused / MINUTE])
+  assert.deepEqual(spans(head.open), [['wrote', 20, 8]])
+  const before = head.open.map((r) => [...r.slice(0, 10), r[10].map((s) => s.slice(0, 11))]) as typeof head.open
+  assert.deepEqual(spans(before), [['wrote', 20, 0]])
+})
+
 test('a pull request that is merged is marked once, when the reading shows it', () => {
   const look = (state: string): Look => ({ since: -9, items: [item(7, [link('a', { pr: { number: 12, state, checks: 'passing' } })])] })
   const t = over([0, look('open')], [1, look('open')], [2, look('merged')], [3, look('merged')])

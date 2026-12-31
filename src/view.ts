@@ -924,7 +924,7 @@ export function renderApp(input: ViewInput): string {
     if (v.ui.tab === 'timeline' && !v.ui.trace) {
       const state = v.timeline ?? NO_TIMELINE
       const { mac, bot, longWaits: long } = v.ui
-      return page(timelineHeader(v, snap, state.error), renderTimelineTab({ state, mac, bot, long, width: v.width, timeZone: v.timeZone ?? HERE, colors: snap ? colorsOf(snap) : new Map(), bots: current.bots, opens: current.states, folds: current.folds }))
+      return page(timelineHeader(v, snap, state.error), renderTimelineTab({ state, mac, bot, long, width: v.width, timeZone: v.timeZone ?? HERE, colors: snap ? colorsOf(snap) : new Map(), bots: current.bots, paused: new Set(snap?.botHomes.filter((b) => b.paused).map((b) => b.name)), opens: current.states, folds: current.folds }))
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     let body: string

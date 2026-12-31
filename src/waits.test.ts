@@ -131,6 +131,18 @@ test('what is true beside it: its bot, another worker of the item, and the check
   assert.deepEqual(workersNow(hosts, model, work, NOW).map((w) => [w.bot, w.bots]), [['Docs Bot', null]])
 })
 
+test('a pause that is set in Orca is known from the list of the bots, for the bot that lives there', () => {
+  const now = (local: Row, there: Row) => {
+    const laptop = orca(LAPTOP, [], { bots: [{ id: 'id-there', name: 'Docs Bot', server: { id: `env-${BOX}`, name: BOX }, ...local }] })
+    const box = orca(BOX, ['Docs Bot'], { bots: [{ id: 'id-docs', name: 'Docs Bot', ...there }], workers: [worker('a')], worktrees: [home('Docs Bot'), place('a', 'done', min(-30))], messages: [up('a', min(-31), 'handoff')], items: [item(7, [link('a')])] })
+    const { hosts, model } = reading([laptop, box], NOW)
+    return [workersNow(hosts, model, new Map(), NOW)[0].paused, model.botHomes.find((b) => b.name === 'Docs Bot')?.paused === true]
+  }
+  assert.deepEqual(now({}, { paused: true }), [true, true])
+  for (const paused of [false, undefined, null, 'no']) assert.deepEqual(now({}, { paused }), [false, false])
+  assert.deepEqual(now({ paused: true }, { paused: false }), [false, false], 'the Orca it lives on says it')
+})
+
 test('a server whose clock is wrong: its times are moved, and a small difference is left alone', () => {
   const at = (clockBehind: number) => one({ chat: ['done', min(-30)], box: { clockBehind } }).since
   assert.deepEqual([at(0), at(20_000), at(5 * MINUTE), at(-5 * MINUTE)], [min(-30), min(-30), min(-25), min(-35)])

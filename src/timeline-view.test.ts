@@ -65,7 +65,7 @@ test('the sums on top are those of the bars: the three states, whom they waited 
   const inside = show(d, {}, {}, 820, OPEN)
   assert.deepEqual(reasons(inside), s.groups.flatMap((g) => g.why.map((w) => w.what)))
   for (const { what, ms } of s.groups.flatMap((g) => g.why)) assert.ok(text(inside).includes(`${WHY[what].label} ${hours(ms)}`), what)
-  assert.ok(text(inside).includes(`Meanwhile: its bot rested too for ${rested}% of it, its bot was at work for ${Math.round((100 * s.beside.work) / s.beside.seen)}%, `))
+  assert.ok(text(inside).includes(`Meanwhile: its bot was paused in Orca for ${Math.round((100 * s.beside.paused) / s.beside.seen)}% of it, its bot rested too for ${rested}%, its bot was at work for ${Math.round((100 * s.beside.work) / s.beside.seen)}%, `))
   // Of a wait that began before anybody looked, the parts are of the time since then, and that is said.
   const early = normalizeTimeline(timelineData(madeTimeline([madeRound({ dispatch: 'ctx_o', bot: 'Docs Bot', title: 'Long', from: 120, steps: [['wrote', 120, { rest: 0.25, work: 0.25 }]] })]), 8, DEMO_NOW))!
   for (const r of early.rounds) for (const span of r.spans) span.unseen = HOUR
@@ -181,6 +181,36 @@ test('a picked bar says what it waited for and ran, in the order of time, with w
   // Nothing recorded: only that is said.
   const blank = show(demoTimeline(), {}, { lane: 'Release Desk ctx_rel5' })
   assert.ok(text(blank).includes('Only its start and its end are known') && blank.includes('class="tl-blank"'))
+})
+
+test('how many stand still now is a plain number, and a bot that is paused in Orca is called so', () => {
+  const steps = (last: What, more = {}): Parameters<typeof madeRound>[0]['steps'] => [['work', 100], [last, 60, more]]
+  const rounds = [
+    madeRound({ dispatch: 'ctx_1', bot: 'Infra Keeper', title: 'One', from: 100, steps: steps('wrote', { rest: 1, paused: 0.9 }) }),
+    madeRound({ dispatch: 'ctx_2', bot: 'Infra Keeper', title: 'Two', from: 100, steps: steps('stopped', { rest: 1, paused: 0.2 }) }),
+    madeRound({ dispatch: 'ctx_3', bot: 'Docs Bot', title: 'Three', from: 100, steps: steps('wrote', { rest: 1 }) }),
+    madeRound({ dispatch: 'ctx_4', bot: 'Docs Bot', title: 'Four', from: 100, steps: steps('command') }),
+    // Over, and one whose server is not read any more: neither says anything of now.
+    madeRound({ dispatch: 'ctx_5', bot: 'Docs Bot', title: 'Five', from: 100, to: 20, steps: steps('wrote') })
+  ]
+  const lost = madeRound({ dispatch: 'ctx_6', bot: 'Docs Bot', title: 'Six', from: 100, steps: steps('wrote') })
+  lost.spans.at(-1)!.to -= 10 * MINUTE
+  const d = demoTimeline(8, madeTimeline([...rounds, lost]))
+  const said = (ui: Partial<UiState> = {}, data = d) => / (\d+ of [^.]* now\.(?: [^.]* paused in Orca\.)?)/.exec(text(show(data, ui)))?.[1]
+  assert.equal(said(), '3 of 4 workers stand still now. The bots of 2 of them are paused in Orca.')
+  assert.equal(said({ bot: 'Docs Bot' }), '1 of 2 workers stands still now.')
+  assert.equal(said({}, demoTimeline(8, madeTimeline(rounds.slice(0, 1)))), '1 of 1 worker stands still now. Its bot is paused in Orca.')
+  assert.equal(said({ bot: 'Infra Keeper' }), '2 of 2 workers stand still now. Their bots are paused in Orca.')
+  assert.equal(said({}, demoTimeline(8, madeTimeline([rounds[0], rounds[2]]))), '2 of 2 workers stand still now. The bot of 1 of them is paused in Orca.')
+  assert.equal(said({}, demoTimeline(8, madeTimeline([rounds[4], lost]))), undefined)
+  // Beside the wait it stands for how long it was so, and at the bot that it is so.
+  const [one, two] = ['ctx_1', 'ctx_2'].map((lane) => text(/<div class="tl-pick">[^]*?<\/ul>/.exec(show(d, {}, { lane: `Infra Keeper ${lane}` }))![0]))
+  assert.ok(one.includes('it wrote to its bot last. Meanwhile its bot was paused in Orca for 90% of it.'), one)
+  assert.ok(two.includes('it stopped without a report to its bot. Meanwhile its bot was at rest all the time.'), two)
+  const html = show(d, { bot: 'Infra Keeper' }, {}, 820, OPEN)
+  assert.ok(text(html).includes('Infra Keeper Build Box paused in Orca · stood still 2h'))
+  assert.ok(text(html).includes('Its bot the bot was paused in Orca for 55% of it') && text(html).includes('Meanwhile: its bot was paused in Orca for 55% of it, its bot rested too for 100%.'))
+  assert.ok(!text(show(d, { bot: 'Docs Bot' })).includes('paused'))
 })
 
 test('what is not known is said: before the recording, a server that was silent, too much to keep, workers that are done', () => {

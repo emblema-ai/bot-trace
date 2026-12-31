@@ -18,10 +18,11 @@ export const TIMELINE_HOURS = [3, 8, 24, 72] as const
 /** The start of a state moves a little, as clocks are measured anew. */
 const SLACK = 60_000
 
-/** `rest`, `work`, `peer`, `checks`: for how long of it, in ms, the bot's own chats rested and worked, another worker of
- * the item was at work, and the checks of its pull request ran. `unseen`: for how long nobody looked at these. */
-export type Span = { from: number; to: number; what: What; words: string | null; tool: string | null; until: number | null; rest: number; work: number; peer: number; checks: number; unseen: number }
-const COUNTS = ['rest', 'work', 'peer', 'checks', 'unseen'] as const
+/** `rest`, `work`, `paused`, `peer`, `checks`: for how long of it, in ms, the bot's own chats rested and worked, the bot was
+ * paused in Orca, another worker of the item was at work, and the checks of its pull request ran. `unseen`: for how long nobody looked at these. */
+export type Span = { from: number; to: number; what: What; words: string | null; tool: string | null; until: number | null; rest: number; work: number; paused: number; peer: number; checks: number; unseen: number }
+/** What is counted beside a span, in ms. */
+export const COUNTS = ['rest', 'work', 'paused', 'peer', 'checks', 'unseen'] as const
 export type RoundItem = { key: string; number: number; title: string }
 /** `to` null: it is open. `end` null, with a time: it goes on in the next piece. `mac`: the Orca it runs on, in the
  * record by a key that stays the same, and for the panel by its name. */
@@ -69,7 +70,7 @@ export const newTimeline = (since: number): Timeline => ({ since, servers: new M
 /** For the seconds that are counted beside a span, at most so many before a first reading. */
 const BESIDE_FROM = LONGEST_STEP + 60_000
 
-const spanOf = (w: WorkerNow, what: What, from: number, to: number): Span => ({ from, to, what, words: what === 'command' ? w.words : null, tool: what === 'command' ? w.tool : null, until: w.until, rest: 0, work: 0, peer: 0, checks: 0, unseen: to - from })
+const spanOf = (w: WorkerNow, what: What, from: number, to: number): Span => ({ from, to, what, words: what === 'command' ? w.words : null, tool: what === 'command' ? w.tool : null, until: w.until, rest: 0, work: 0, paused: 0, peer: 0, checks: 0, unseen: to - from })
 
 /** Ends the spans at `at`, and drops those that began later. */
 function cutAt(round: Round, at: number): void {
@@ -154,6 +155,7 @@ function beside(s: Span, w: WorkerNow, from: number, to: number): void {
   const ms = Math.max(0, to - from)
   s.unseen = Math.max(0, s.unseen - ms)
   if (w.bots !== null) s[w.bots] += ms
+  if (w.paused) s.paused += ms
   if (w.peer) s.peer += ms
   if (w.checks) s.checks += ms
 }
@@ -328,7 +330,8 @@ function forget(t: Timeline, at: number): void {
 // ---------------------------------------------------------------------------------------------
 // As it is stored, and as the panel gets it: lists instead of names, in seconds, without the zeros at the end
 
-/** What, the seconds since the span before, its length, then rest, work, peer, checks, unseen, the words, the tool and `until`. */
+/** What, the seconds since the span before, its length, then rest, work, peer, checks, unseen, the words, the tool, `until` and
+ * paused, which came later and so is last. */
 type PackedSpan = (number | string | null)[]
 export type PackedRound = [key: string, dispatch: string, bot: string | null, mac: string, title: string | null, item: [string, number, string] | null, more: number, from: number, length: number | null, end: End | null, spans: PackedSpan[]]
 
@@ -338,7 +341,7 @@ export function packRound(r: Round): PackedRound {
   const from = sec(r.from)
   let at = from
   const spans = r.spans.map((s) => {
-    const row: PackedSpan = [WHATS.indexOf(s.what), sec(s.from) - at, Math.max(0, sec(s.to) - sec(s.from)), sec(s.rest), sec(s.work), sec(s.peer), sec(s.checks), s.what === 'work' ? 0 : sec(s.unseen), s.words, s.tool, s.until === null ? null : sec(s.until)]
+    const row: PackedSpan = [WHATS.indexOf(s.what), sec(s.from) - at, Math.max(0, sec(s.to) - sec(s.from)), sec(s.rest), sec(s.work), sec(s.peer), sec(s.checks), s.what === 'work' ? 0 : sec(s.unseen), s.words, s.tool, s.until === null ? null : sec(s.until), sec(s.paused)]
     at = sec(s.to)
     while (row.length > 3 && !row.at(-1)) row.pop()
     return row
@@ -359,11 +362,11 @@ export function unpackRound(v: unknown): Round | null {
   let at = start
   for (const row of rows) {
     if (!Array.isArray(row) || !isNum(row[0]) || !isNum(row[1]) || !isNum(row[2])) continue
-    const [what, gap, long, rest, work, peer, checks, unseen, words, tool, until] = row
+    const [what, gap, long, rest, work, peer, checks, unseen, words, tool, until, paused] = row
     const from = at + gap
     at = from + long
     const ms = (n: unknown) => (isNum(n) ? n * 1000 : 0)
-    spans.push({ from: from * 1000, to: at * 1000, what: WHATS[what] ?? 'unknown', words: str(words), tool: str(tool), until: isNum(until) ? until * 1000 : null, rest: ms(rest), work: ms(work), peer: ms(peer), checks: ms(checks), unseen: ms(unseen) })
+    spans.push({ from: from * 1000, to: at * 1000, what: WHATS[what] ?? 'unknown', words: str(words), tool: str(tool), until: isNum(until) ? until * 1000 : null, rest: ms(rest), work: ms(work), paused: ms(paused), peer: ms(peer), checks: ms(checks), unseen: ms(unseen) })
   }
   return {
     key,

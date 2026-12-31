@@ -1,9 +1,10 @@
 // What the Timeline tab shows of the record (timeline.ts): the rounds of one chat on one line, the lines by item and the
 // items by bot, all of it for the picked period, and the sums over it. Pure.
-import type { Round, RoundItem, Span, TimelineData } from './timeline'
+import { COUNTS, type Round, type RoundItem, type Span, type TimelineData } from './timeline'
 import { byName } from './parts'
 import { ALL } from './snapshot'
 import { WHY, standsStill, type Group, type What, type Why } from './waits'
+import { LONGEST_STEP } from './worktime'
 
 /** One chat of a worker with all its rounds in the period. `rounds`: when each ran, with a line between them. */
 export type Lane = {
@@ -30,7 +31,6 @@ export type Lane = {
 export type Row = { key: string; item: RoundItem | null; lanes: Lane[]; still: number }
 export type BotLanes = { bot: string | null; rows: Row[]; still: number; open: number; atWork: number }
 
-const COUNTS = ['rest', 'work', 'peer', 'checks', 'unseen'] as const
 export const lengthOf = (s: { from: number; to: number }): number => s.to - s.from
 
 /** The part of a span between these two times; what was counted beside it goes by the part. */
@@ -160,7 +160,7 @@ export type Sums = {
   /** Whom they waited for, the longest first, and the reasons in each. */
   groups: { group: Group; ms: number; why: { what: Why; ms: number }[] }[]
   /** Of the time that they waited for their bot, as far as anybody looked: what was true beside it. */
-  beside: { all: number; seen: number; rest: number; work: number; peer: number; checks: number }
+  beside: { all: number; seen: number; rest: number; work: number; paused: number; peer: number; checks: number }
 }
 
 export function sumsOf(lanes: readonly Lane[]): Sums {
@@ -184,8 +184,14 @@ export function sumsOf(lanes: readonly Lane[]): Sums {
         return { group, ms: own.reduce((all, w) => all + w.ms, 0), why: own }
       })
       .sort(longest),
-    beside: { all, seen: all - sum(bots, (s) => s.unseen), rest: sum(bots, (s) => s.rest), work: sum(bots, (s) => s.work), peer: sum(bots, (s) => s.peer), checks: sum(bots, (s) => s.checks) }
+    beside: { all, seen: all - sum(bots, (s) => s.unseen), rest: sum(bots, (s) => s.rest), work: sum(bots, (s) => s.work), paused: sum(bots, (s) => s.paused), peer: sum(bots, (s) => s.peer), checks: sum(bots, (s) => s.checks) }
   }
+}
+
+/** The open workers whose server was read just now, and those of them that stand still. */
+export function nowOf(lanes: readonly Lane[], at: number): { open: Lane[]; still: Lane[] } {
+  const open = lanes.filter((l) => l.to === null && at - (l.spans.at(-1)?.to ?? 0) <= LONGEST_STEP)
+  return { open, still: open.filter((l) => standsStill(l.spans.at(-1)!.what)) }
 }
 
 /** How many workers were in each state, in each of `n` parts of the period. `blank`: open, and nobody recorded what they did. */
