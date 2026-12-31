@@ -6,7 +6,9 @@ import { DAYS, longDays, madeTimeline } from '../test/demo-timeline'
 import { fits } from '../test/orca-limits'
 import { BOX, LAPTOP, MINUTE, SPARE, down, home, item, link, listOf, min, orca, place, reading, up, worker, type Row } from '../test/workers'
 import { HOUR, type HostData, type WorkLists } from './model'
+import { lanesOf, sumsOf } from './lanes'
 import { packer, unpack } from './pieces'
+import { ALL } from './snapshot'
 import { STORAGE_VALUE_MAX, TIMELINE_KEY, readTimeline, storedBytes, writeTimeline, type StorageLike, type StoredDays } from './store'
 import { TIMELINE_KEEP, newTimeline, normalizeTimeline, packTimeline, record, roundsOf, timelineData, unpackTimeline, type Round, type Timeline } from './timeline'
 import { LONGEST_STEP } from './worktime'
@@ -114,6 +116,79 @@ test('Orca was closed or the computer slept: work of that time is not known, a r
   // What its bot did in that time nobody saw.
   const [, s] = only(t).spans
   assert.deepEqual([s.unseen, s.rest, s.work].map((ms) => Math.round((ms / MINUTE) * 2) / 2), [599, 1.5, 0])
+})
+
+/** What the tab adds up of the last `minutes` before `at`, in minutes. */
+const sums = (t: Timeline, at: number, minutes = 480) => {
+  const lanes = lanesOf(normalizeTimeline(JSON.parse(JSON.stringify(timelineData(t, minutes / 60, min(at)))))!, { mac: ALL, bot: ALL })
+  const s = sumsOf(lanes)
+  const m = (ms: number) => Math.round((ms / MINUTE) * 10) / 10
+  return { work: m(s.work), command: m(s.command), still: m(s.still), all: m(s.all), beside: [m(s.beside.all), m(s.beside.seen), m(s.beside.rest)], stood: lanes.map((l) => m(l.still)) }
+}
+/** Three workers on Build Box: one stands still, one works and one runs a command, each for much longer than the record. */
+const three = (mac = BOX, id = ''): HostData[] => {
+  const [a, b, c] = ['a', 'b', 'c'].map((x) => x + id)
+  return [orca(mac, ['Docs Bot'], {
+    workers: [worker(a), worker(b), worker(c)],
+    worktrees: [home('Docs Bot'), place(a, 'done', min(-100)), place(b, 'working', min(-60)), place(c, 'working', min(-90), running(-40))],
+    messages: [up(a, min(-100.1), 'handoff')],
+    items: [item(7, [link(a), link(b), link(c)])]
+  })]
+}
+
+test('what began before the recording counts from its first reading on, for all three alike, and its bar says how long it was', () => {
+  const t = newTimeline(min(0))
+  read(t, 0, three())
+  assert.deepEqual([sums(t, 0).all, sums(t, 0).stood], [0, [100, 0, 0]])
+  for (let at = 1; at <= 10; at++) read(t, at, three())
+  // Counted from where each began, the rest would be 110 of 230 minutes; and with the few that the work is known for, more.
+  assert.deepEqual(sums(t, 10), { work: 10, command: 10, still: 10, all: 30, beside: [10, 10, 10], stood: [110, 0, 0] })
+  // Of a period that begins later, only that.
+  assert.deepEqual(sums(t, 10, 4), { work: 4, command: 4, still: 4, all: 12, beside: [4, 4, 4], stood: [4, 0, 0] })
+})
+
+test('a gap counts for nobody, though a rest that went on in it is known', () => {
+  const t = newTimeline(min(0))
+  for (const at of [0, 1, 2, 3, 20, 21, 22]) read(t, at, three())
+  assert.deepEqual(sums(t, 22), { work: 5, command: 5, still: 5, all: 15, beside: [5, 5, 5], stood: [122, 0, 0] })
+})
+
+test('a server that came later counts from its own first reading on, also after it was stored', () => {
+  let t = newTimeline(min(0))
+  for (let at = 0; at <= 10; at++) read(t, at, at < 6 ? three() : [...three(), ...three(SPARE, '2')])
+  const both = { work: 14, command: 14, still: 14, all: 42 }
+  const all = ({ work, command, still, all }: ReturnType<typeof sums>) => ({ work, command, still, all })
+  assert.deepEqual(all(sums(t, 10)), both)
+  const { head, chunks } = packTimeline(t)
+  t = unpackTimeline(JSON.parse(JSON.stringify(head)), (id) => chunks.get(id))!
+  assert.deepEqual(all(sums(t, 10)), both)
+  assert.deepEqual([...t.servers.values()].map((s) => minute(s.since)), [0, 6])
+  // Before 0.25.1 only the start of the whole record was stored.
+  const old = unpackTimeline({ ...head, servers: head.servers.map((s) => s.slice(0, 3)) }, (id) => chunks.get(id))!
+  assert.deepEqual([...old.servers.values()].map((s) => minute(s.since)), [0, 0])
+})
+
+test('two devices that began to record at another time say the same of the time that both have', () => {
+  /** What happens, whoever looks: a rest, work and a command that go on, a new rest, and work after it. */
+  const scene = (at: number): HostData[] => {
+    const [server] = three()
+    const rests = at >= 12 && at < 25
+    return [{
+      ...server,
+      worktrees: server.worktrees.map((w) => (w.displayName === 'b' ? place('b', rests ? 'done' : 'working', min(rests ? 11.5 : at < 12 ? -60 : 24.5)) : w)),
+      messages: [...server.messages, ...(at >= 12 ? [up('b', min(11.4), 'ask')] : [])]
+    }]
+  }
+  const from = (first: number) => {
+    const t = newTimeline(min(first))
+    for (let at = first; at <= 40; at++) read(t, at, scene(at))
+    return t
+  }
+  const [early, late] = [from(0), from(4)]
+  const [a, b] = [sums(early, 40, 36), sums(late, 40)]
+  assert.deepEqual({ ...a, stood: 0 }, { ...b, stood: 0 })
+  assert.equal(b.all, 3 * 36)
+  assert.equal(sums(early, 40).all, 3 * 40)
 })
 
 test('a server that does not answer has a gap of its own, and the others go on', () => {

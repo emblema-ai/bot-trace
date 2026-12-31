@@ -22,6 +22,9 @@ export type Lane = {
   began: number
   rounds: { from: number; to: number }[]
   spans: Span[]
+  /** What of the spans lies in the times that its server was read: the sums are of these. A rest also has a known start from
+   * before the recording or in a gap, and work does not, so all of it would count the rests alone. */
+  counted: Span[]
   still: number
 }
 export type Row = { key: string; item: RoundItem | null; lanes: Lane[]; still: number }
@@ -39,11 +42,42 @@ function within(s: Span, from: number, to: number): Span | null {
   return cut
 }
 
+type Times = readonly { from: number; to: number }[]
+
+/** The parts of a span in the times that its server was read. What was true beside it was only seen then, so it stays whole,
+ * but for the few minutes before a first reading that were counted with it. */
+function countedIn(s: Span, seen: Times): Span[] {
+  const parts = seen.map((t) => ({ from: Math.max(s.from, t.from), to: Math.min(s.to, t.to) })).filter((p) => p.to > p.from)
+  const long = parts.reduce((sum, p) => sum + lengthOf(p), 0)
+  const unseen = Math.min(long, Math.max(0, s.unseen - (lengthOf(s) - long)))
+  const looked = lengthOf(s) - s.unseen
+  const share = looked > 0 ? Math.min(1, (long - unseen) / looked) : 0
+  return parts.map((p) => {
+    const cut = { ...s, ...p }
+    for (const k of COUNTS) cut[k] = ((k === 'unseen' ? unseen : s[k] * share) * lengthOf(p)) / long
+    return cut
+  })
+}
+
+/** By the name of a server: when it was read. Two of one name, as after it was added again, are one. */
+export function seenBy(d: TimelineData): Map<string, { from: number; to: number }[]> {
+  const by = new Map<string, { from: number; to: number }[]>()
+  for (const { mac, from, to } of [...d.seen].sort((a, b) => a.from - b.from)) {
+    const times = by.get(mac) ?? []
+    by.set(mac, times)
+    const last = times.at(-1)
+    if (last && from <= last.to) last.to = Math.max(last.to, to)
+    else times.push({ from, to })
+  }
+  return by
+}
+
 const timeIn = (spans: readonly Span[], is: (what: What) => boolean): number => spans.reduce((sum, s) => sum + (is(s.what) ? lengthOf(s) : 0), 0)
 
 /** The rounds that the server and the bot of the filter leave, by chat. A chat that worked for two bots has a lane with each. */
 export function lanesOf(d: TimelineData, only: { mac: string; bot: string }): Lane[] {
   const by = new Map<string, Round[]>()
+  const seen = seenBy(d)
   for (const r of d.rounds) {
     if ((only.mac !== ALL && r.mac !== only.mac) || (only.bot !== ALL && r.bot !== only.bot) || r.from >= d.at || (r.to ?? d.at) <= d.from) continue
     const key = `${r.bot ?? ''} ${r.key}`
@@ -55,6 +89,7 @@ export function lanesOf(d: TimelineData, only: { mac: string; bot: string }): La
     const items = new Map(rounds.flatMap((r) => (r.item ? [[r.item.key, r.item] as const] : [])))
     const [first] = items.values()
     const spans = rounds.flatMap((r) => r.spans.flatMap((s) => within(s, d.from, d.at) ?? []))
+    const counted = rounds.flatMap((r) => r.spans.flatMap((s) => countedIn(s, seen.get(r.mac) ?? [])).flatMap((s) => within(s, d.from, d.at) ?? []))
     const runs: Lane['rounds'] = []
     for (const r of rounds) {
       const run = { from: Math.max(d.from, r.from), to: Math.min(d.at, r.to ?? d.at) }
@@ -75,6 +110,7 @@ export function lanesOf(d: TimelineData, only: { mac: string; bot: string }): La
       began: rounds[0].from,
       rounds: runs,
       spans,
+      counted,
       still: timeIn(spans, standsStill)
     }
   })
@@ -113,7 +149,7 @@ export function rowsByBot(lanes: readonly Lane[], of: { why: What | null; over: 
     .sort((a, b) => longest(a, b) || Number(a.bot === null) - Number(b.bot === null) || byName(a.bot ?? '', b.bot ?? ''))
 }
 
-/** All that was recorded in the period, added up; what is not recorded is in none of it. In ms. */
+/** All that was recorded in the period, added up; what was before the recording or in a gap is in none of it. In ms. */
 export type Sums = {
   all: number
   work: number
@@ -128,7 +164,7 @@ export type Sums = {
 }
 
 export function sumsOf(lanes: readonly Lane[]): Sums {
-  const spans = lanes.flatMap((l) => l.spans)
+  const spans = lanes.flatMap((l) => l.counted)
   const by = new Map<Why, number>()
   for (const s of spans) if (standsStill(s.what)) by.set(s.what, (by.get(s.what) ?? 0) + lengthOf(s))
   const longest = (a: { ms: number }, b: { ms: number }) => b.ms - a.ms

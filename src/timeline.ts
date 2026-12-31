@@ -42,9 +42,9 @@ export type Round = {
 export type Timeline = {
   /** When the recording began. */
   since: number
-  /** By `local` or the id of the server: its last name, as this Orca gets another one once a server names it, and when it was
-   * last read. */
-  servers: Map<string, { name: string; readAt: number }>
+  /** By `local` or the id of the server: its last name, as this Orca gets another one once a server names it, when it was
+   * last read, and when it was read first. */
+  servers: Map<string, { name: string; readAt: number; since: number }>
   gaps: { mac: string; from: number; to: number }[]
   /** By dispatch. */
   open: Map<string, Round>
@@ -205,7 +205,7 @@ export function record(t: Timeline, hosts: readonly HostData[], m: Model, work: 
   for (const [mac, name] of read) {
     const last = before.get(mac)
     if (last !== undefined && at - last > LONGEST_STEP) t.gaps.push({ mac, from: last, to: at })
-    t.servers.set(mac, { name, readAt: at })
+    t.servers.set(mac, { name, readAt: at, since: t.servers.get(mac)?.since ?? at })
   }
   t.done = doneButOpen(hosts)
   const recorded = new Map<string, number>()
@@ -384,7 +384,7 @@ const unpackRounds = (v: unknown): Round[] => (Array.isArray(v) ? v.map(unpackRo
 export type StoredTimeline = {
   version: 1
   since: number
-  servers: [string, string, number][]
+  servers: [key: string, name: string, readAt: number, since: number][]
   gaps: [string, number, number][]
   open: PackedRound[]
   merged: [number, string, number][]
@@ -399,7 +399,7 @@ export function packTimeline(t: Timeline): { head: StoredTimeline; chunks: Map<n
     head: {
       version: 1,
       since: t.since,
-      servers: [...t.servers].map(([key, { name, readAt }]) => [key, name, readAt]),
+      servers: [...t.servers].map(([key, { name, readAt, since }]) => [key, name, readAt, since]),
       gaps: t.gaps.map((g) => [g.mac, g.from, g.to]),
       open: [...t.open.values()].map(packRound),
       merged: t.merged.map((g) => [g.at, g.item, g.number]),
@@ -419,7 +419,8 @@ export function unpackTimeline(stored: unknown, chunkOf: (id: number) => unknown
   const head = stored as Partial<StoredTimeline> | null
   if (typeof head !== 'object' || head?.version !== 1 || !isNum(head.since)) return null
   const t = newTimeline(head.since)
-  for (const [key, name, readAt] of lists(head.servers)) if (str(key) && str(name) && isNum(readAt)) t.servers.set(key as string, { name: name as string, readAt })
+  // Before 0.25.1 the start of each server was not kept: most of them began with the record.
+  for (const [key, name, readAt, since] of lists(head.servers)) if (str(key) && str(name) && isNum(readAt)) t.servers.set(key as string, { name: name as string, readAt, since: isNum(since) ? since : head.since })
   for (const [mac, from, to] of lists(head.gaps)) if (str(mac) && isNum(from) && isNum(to)) t.gaps.push({ mac: mac as string, from, to })
   for (const [at, item, number] of lists(head.merged)) if (isNum(at) && str(item) && isNum(number)) t.merged.push({ at, item: item as string, number })
   for (const name of Array.isArray(head.prs) ? head.prs : []) if (str(name)) t.prs.add(name)
@@ -439,9 +440,21 @@ export function unpackTimeline(stored: unknown, chunkOf: (id: number) => unknown
   return t
 }
 
-/** What the panel gets for the tab: everything of the period it asks for. */
-export type TimelineData = { at: number; since: number; cut: number | null; from: number; gaps: Timeline['gaps']; merged: Timeline['merged']; done: Timeline['done']; rounds: Round[] }
+/** What the panel gets for the tab: everything of the period it asks for. `seen`: from when to when each server was read, by
+ * its name and also before the period, as only what lies in these times counts in the sums. */
+export type TimelineData = { at: number; since: number; cut: number | null; from: number; seen: { mac: string; from: number; to: number }[]; gaps: Timeline['gaps']; merged: Timeline['merged']; done: Timeline['done']; rounds: Round[] }
 export type PackedTimeline = Omit<TimelineData, 'rounds'> & { rounds: PackedRound[] }
+
+/** From when to when a server was read: from its first reading on, without its gaps. */
+function seenOf(gaps: Timeline['gaps'], mac: string, { since, readAt, name }: { since: number; readAt: number; name: string }): TimelineData['seen'] {
+  const out: TimelineData['seen'] = []
+  let from = since
+  for (const g of gaps.filter((g) => g.mac === mac).sort((a, b) => a.from - b.from)) {
+    out.push({ mac: name, from, to: g.from })
+    from = g.to
+  }
+  return [...out, { mac: name, from, to: readAt }].filter((s) => s.to >= s.from)
+}
 
 export function timelineData(t: Timeline, hours: number, at: number): PackedTimeline {
   const from = at - hours * HOUR
@@ -452,6 +465,7 @@ export function timelineData(t: Timeline, hours: number, at: number): PackedTime
     since: t.since,
     cut: t.cut,
     from,
+    seen: [...t.servers].flatMap(([mac, server]) => seenOf(t.gaps, mac, server)),
     gaps: [...t.gaps, ...silent].filter((g) => g.to > from).map((g) => ({ ...g, mac: name(g.mac) })),
     merged: t.merged.filter((g) => g.at > from),
     done: t.done,
@@ -471,6 +485,7 @@ export function normalizeTimeline(v: unknown): TimelineData | null {
     since: d.since,
     cut: isNum(d.cut) ? d.cut : null,
     from: d.from,
+    seen: all<TimelineData['seen'][number]>(d.seen, (g) => typeof g.mac === 'string' && isNum(g.from) && isNum(g.to)),
     gaps: all<Timeline['gaps'][number]>(d.gaps, (g) => typeof g.mac === 'string' && isNum(g.from) && isNum(g.to)),
     merged: all<Timeline['merged'][number]>(d.merged, (g) => isNum(g.at) && typeof g.item === 'string' && isNum(g.number)),
     done: all<TimelineData['done'][number]>(d.done, (g) => typeof g.mac === 'string' && isNum(g.workers)),

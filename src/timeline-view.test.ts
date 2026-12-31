@@ -34,7 +34,7 @@ test('the sums on top are those of the bars: the three states, whom they waited 
   const d = demoTimeline()
   const lanes = lanesOf(d, EVERY)
   const s = sumsOf(lanes)
-  const spans = lanes.flatMap((l) => l.spans)
+  const spans = lanes.flatMap((l) => l.counted)
   near(s.all, sum(spans.map(lengthOf)))
   near(s.all, s.work + s.command + s.still)
   near(s.still, sum(s.groups.map((g) => g.ms)))
@@ -50,7 +50,7 @@ test('the sums on top are those of the bars: the three states, whom they waited 
   near(s.beside.all, s.groups.find((g) => g.group === 'bot')!.ms)
   assert.ok(s.beside.rest + s.beside.work <= s.beside.seen + 1 && s.checks > 0 && s.checks < s.command)
   const said = text(show(d))
-  assert.ok(said.includes(`Recorded: ${hours(s.all)} of open workers, added up`))
+  assert.ok(said.includes(`${hours(s.all)} of open workers, added up · recorded here since 11:25`))
   const percents = [...said.matchAll(/(\d+)% (?:at work|a command runs|stands still)/g)].map((m) => Number(m[1]))
   assert.equal(percents.length, 3)
   near(sum(percents), 100)
@@ -70,9 +70,10 @@ test('the sums on top are those of the bars: the three states, whom they waited 
   const early = normalizeTimeline(timelineData(madeTimeline([madeRound({ dispatch: 'ctx_o', bot: 'Docs Bot', title: 'Long', from: 120, steps: [['wrote', 120, { rest: 0.25, work: 0.25 }]] })]), 8, DEMO_NOW))!
   for (const r of early.rounds) for (const span of r.spans) span.unseen = HOUR
   assert.ok(text(show(early, {}, {}, 820, OPEN)).includes('Meanwhile, in the 1h of it that Bot Trace looked: its bot rested too for 50% of it, its bot was at work for 50%.'))
-  // The bots add up to the same, and each to its items.
+  // The bots add up to the bars, and each to its items. The one rest that went on while its server was not read is there whole.
   const bots = rowsByBot(lanes, { why: null, over: 0 })
-  near(sum(bots.map((b) => b.still)), s.still)
+  near(sum(bots.map((b) => b.still)), sum(lanes.map((l) => l.still)))
+  near(sum(bots.map((b) => b.still)) - s.still, 25 * MINUTE)
   for (const b of bots) near(b.still, sum(b.rows.map((r) => r.still)))
 })
 
@@ -150,7 +151,7 @@ test('the filters: a server, a bot, one reason, and only those that stood still 
   assert.deepEqual(bots(show(d, { bot: 'Docs Bot' })), ['Docs Bot'])
   assert.ok(text(show(d, { bot: 'Test Bench' })).includes('Test Bench Build Box 1 of 1 at work · did not stand still'))
   // The sums are those of what shows.
-  assert.ok(text(show(d, { bot: 'Docs Bot' })).includes(`Recorded: ${hours(sumsOf(lanesOf(d, { mac: ALL, bot: 'Docs Bot' })).all)} `))
+  assert.ok(text(show(d, { bot: 'Docs Bot' })).includes(` ${hours(sumsOf(lanesOf(d, { mac: ALL, bot: 'Docs Bot' })).all)} of open workers`))
   const note = show(d, {}, { why: 'note' }, 820, [TIMELINE_FOLDS.why('nobody')])
   assert.deepEqual([bots(note), items(note)], [['Infra Keeper'], [91]])
   assert.ok(text(note).includes('waited 3h') && note.includes('data-why="note" aria-pressed="true"') && groups(note).length === 5, 'the lines on top stay')
@@ -185,13 +186,22 @@ test('a picked bar says what it waited for and ran, in the order of time, with w
 test('what is not known is said: before the recording, a server that was silent, too much to keep, workers that are done', () => {
   const d = demoTimeline()
   const said = text(show(d))
-  assert.ok(said.includes('Recorded since 11:25. Of what ran before that, only the start and the end are known.'))
+  const note = 'This device has recorded since 11:25; each of your devices keeps its own record. The numbers on top count from then on: of what ran before, only the start and the end are known.'
+  assert.ok(said.includes(note) && !said.includes('has been recorded since'))
   assert.ok(said.includes('Not recorded: Spare Box 25m') && !text(show(d, { mac: 'Laptop' })).includes('Not recorded'))
   assert.ok(said.includes('3 workers are done with their chat still open: they do not count here.'))
   // These are small print: they stand below the last bar.
   const last = show(d).lastIndexOf('class="tl-lane"')
-  for (const note of ['Recorded since', 'workers are done', '</i>only start and end known']) assert.ok(show(d).indexOf(note) > last, note)
-  assert.ok(!text(show({ ...d, since: d.from - HOUR })).includes('Recorded since'))
+  for (const note of ['has recorded since', 'workers are done', '</i>only start and end known']) assert.ok(show(d).indexOf(note) > last, note)
+  // A server that came later has its own start, also when it is the only one that shows. Of a record that is older than what
+  // is kept, the start says nothing.
+  const since = (mac: string, from: number) => ({ ...d, seen: d.seen.map((s, i) => (s.mac === mac && d.seen.findIndex((o) => o.mac === mac) === i ? { ...s, from } : s)) })
+  const later = since('Laptop', DEMO_NOW - 2 * HOUR)
+  assert.ok(text(show(later)).includes('Laptop has been recorded since 16:00, and counts from then on.') && text(show(later)).includes(note))
+  assert.ok(text(show(later, { mac: 'Laptop' })).includes('added up · recorded here since 16:00') && text(show(later, { mac: 'Build Box' })).includes('added up · recorded here since 11:25'))
+  const long = { ...d, seen: d.seen.map((s) => (s.from < DEMO_NOW - 6 * HOUR ? { ...s, from: DEMO_NOW - DAYS - HOUR } : s)) }
+  assert.ok(!/recorded here|has recorded/.test(text(show(long))))
+  assert.ok(text(show({ ...long, seen: long.seen.map((s) => (s.from < d.from ? { ...s, from: DEMO_NOW - 30 * HOUR } : s)) })).includes('added up · recorded here since Fri 12:00'))
   assert.ok(text(show({ ...d, cut: d.from + HOUR })).includes('There was too much to keep, so before 11:00 the oldest workers are missing.'))
   assert.ok(text(show(undefined)).includes('Reading what was recorded…'))
   assert.ok(text(show(null)).includes('Bot Trace has just begun to record what the workers do.'))
@@ -204,16 +214,16 @@ test('what is not known is said: before the recording, a server that was silent,
 
 test('a time on another day has its day, and all times are by the clock of the user', () => {
   const d = normalizeTimeline(timelineData(madeTimeline(undefined, DEMO_NOW - 30 * HOUR), 72, DEMO_NOW))!
-  assert.ok(text(show(d, { hours: 72 })).includes('Recorded since Fri 12:00.'))
+  assert.ok(text(show(d, { hours: 72 })).includes('recorded here since Fri 12:00 '))
   const tokyo = renderApp({ answer: demoList(), busy: false, requestError: null, detail: null, ui: { ...DEFAULT_UI, tab: 'timeline' }, now: DEMO_NOW, width: 820, timeline: { ...NO_TIMELINE, data: demoTimeline() }, timeZone: 'Asia/Tokyo' })
-  assert.ok(text(tokyo).includes('Recorded since Sat 20:25.'), text(tokyo).slice(0, 900))
+  assert.ok(text(tokyo).includes('This device has recorded since Sat 20:25;'), text(tokyo).slice(0, 900))
 })
 
 test('no title, name or word gets through as markup', () => {
   const evil = '<img src=x onerror="alert(1)">'
   const round = madeRound({ dispatch: 'ctx_e', chat: evil, bot: evil, title: evil, item: [1, evil], from: 100, steps: [['command', 100, { words: evil, tool: evil }], ['wrote', 50]] })
   const t = madeTimeline([round])
-  t.servers.set('box', { name: evil, readAt: DEMO_NOW })
+  t.servers.set('box', { name: evil, readAt: DEMO_NOW, since: DEMO_NOW - 2 * HOUR })
   t.gaps = [{ mac: 'box', from: DEMO_NOW - HOUR, to: DEMO_NOW - HOUR / 2 }]
   for (const width of [340, 820]) {
     const html = show(normalizeTimeline(timelineData(t, 8, DEMO_NOW)), {}, { lane: `${evil} ${evil}` }, width)

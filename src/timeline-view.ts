@@ -1,7 +1,7 @@
 // The Timeline tab: what every worker did in the last hours, on lines from left to right, by bot and by item, and on top how
 // long the workers stood still and whom they waited for. All of it comes from the record (timeline.ts). Pure.
 import { HOST_COLORS } from './device-colors'
-import { crowdOf, lanesOf, lengthOf, rowsByBot, sumsOf, type BotLanes, type Lane, type Row, type Sums } from './lanes'
+import { crowdOf, lanesOf, lengthOf, rowsByBot, seenBy, sumsOf, type BotLanes, type Lane, type Row, type Sums } from './lanes'
 import { clock } from './metrics'
 import { HOUR } from './model'
 import { deviceDot } from './live-view'
@@ -9,8 +9,9 @@ import { ticksOf } from './over-time'
 import { attr, chatButton, esc, foldButton, icon, openButton, plural, textWidth, type OpenState, type OpenableBot } from './parts'
 import { ALL } from './snapshot'
 import { hours } from './time'
-import { TIMELINE_HOURS, type Span, type TimelineData } from './timeline'
+import { TIMELINE_HOURS, TIMELINE_KEEP, type Span, type TimelineData } from './timeline'
 import { GROUPS, WHY, standsStill, waitsForBot, waitsForYou, type Group, type What, type Why } from './waits'
+import { LONGEST_STEP } from './worktime'
 
 export type TimelineHours = (typeof TIMELINE_HOURS)[number]
 export const isTimelineHours = (v: unknown): v is TimelineHours => TIMELINE_HOURS.some((h) => h === v)
@@ -71,8 +72,9 @@ const pc = (x: number) => `${Math.round((x / UNITS) * 100_000) / 1000}%`
 // ---------------------------------------------------------------------------------------------
 // The sums on top
 
-/** In as few lines as it takes, as one comes for the bars below it. */
-function sumsHtml(s: Sums): string {
+/** In as few lines as it takes, as one comes for the bars below it. `since`: when this device began to record, if that is not
+ * longer ago than the record goes back. */
+function sumsHtml(s: Sums, since: string | null): string {
   const checks = percent(s.checks, s.command)
   const parts = [
     { cls: 'work', ms: s.work, text: 'at work', says: 'Its chat writes, thinks or runs something short' },
@@ -80,7 +82,7 @@ function sumsHtml(s: Sums): string {
     { cls: 'still', ms: s.still, text: 'stands still', says: 'Its chat is at rest' }
   ]
   return (
-    `<section class="tl-sum"><p>Recorded: <b>${esc(hours(s.all))}</b> of open workers, added up</p>` +
+    `<section class="tl-sum"><p><b>${esc(hours(s.all))}</b> of open workers, added up${since === null ? '' : ` · recorded here since ${esc(since)}`}</p>` +
     `<div class="tl-split" aria-hidden="true">${parts.filter((p) => p.ms > 0).map((p) => `<i class="tl-k ${p.cls}" style="flex:${Math.max(1, Math.round((1000 * p.ms) / s.all))}"></i>`).join('')}</div>` +
     `<div class="tl-key">${parts.map((p) => `<span${attr('title', p.says)}><i class="tl-k ${p.cls}"></i><b>${percent(p.ms, s.all)}%</b> ${p.text}</span>`).join('')}</div></section>`
   )
@@ -297,6 +299,7 @@ const KEY =
 const EXPLAIN =
   '<div class="legend-body"><p><b>At work</b>: its chat writes, thinks or runs something short. <b>A command runs</b>: it waits for a command of its own in the background, or the tool it uses was started 3 minutes ago or more and nothing has changed since. A command that only waits for something else looks the same; the checks are those of its pull request. <b>Stands still</b>: its chat is at rest. The small picture beside a bot adds up its workers in the same three shades.</p>' +
   '<p>A worker that stands still goes on only when a message comes, somebody answers, a limit lifts or a command ends. So this tab says who has the next move, and not why that takes long. What was true meanwhile, such as that the bot rested too, stands beside it as a fact and no reason. <b>Perhaps nobody</b>: the worker only sent a note, which wakes no bot, or it has not begun with a message that came. Click a line for its reasons, and a reason for its workers.</p>' +
+  '<p>The numbers on top and the reasons count only what this device recorded: from its first look at each server on, and without the times in the line "Not recorded". A bar, and the time beside its name, also show when a rest began before that.</p>' +
   '<p>Bot Trace looks once a minute. Where Orca says when something began, that is exact; an end is exact to about a minute, and what lasts less than a minute can be missed. Follow-ups in the same chat are on one line, with a thin line between them. A worker with several items stands once, with the first. The times are those of this computer.</p>' +
   '<p>Workers that are done while their chat is still open do not count. The record goes back 3 days at most, and stays in Bot Trace\'s storage on this computer: titles, times and reasons, no message and no command.</p></div>'
 
@@ -317,16 +320,21 @@ export function renderTimelineTab(i: TimelineInput): string {
   const lines = grid(ticks)
   const bots = rowsByBot(lanes, { why, over: i.long ? LONG : 0 })
   const done = d.done.filter((x) => i.mac === ALL || x.mac === i.mac).reduce((sum, x) => sum + x.workers, 0)
+  // Each server from its own first reading on, as one can come later.
+  const starts = [...seenBy(d)].filter(([mac]) => i.mac === ALL || mac === i.mac).map(([mac, [first]]) => ({ mac, from: first.from }))
+  const since = Math.min(...starts.map((s) => s.from), ...(starts.length === 0 ? [d.since] : []))
+  const later = starts.filter((s) => s.from - since > LONGEST_STEP && s.from > d.from)
   const notes = [
     ...(d.cut !== null && d.cut > d.from ? [`There was too much to keep, so before ${at(d.cut)} the oldest workers are missing.`] : []),
-    ...(d.since > d.from ? [`Recorded since ${at(d.since)}. Of what ran before that, only the start and the end are known.`] : []),
+    ...(since > d.from ? [`This device has recorded since ${at(since)}; each of your devices keeps its own record. The numbers on top count from then on: of what ran before, only the start and the end are known.`] : []),
+    ...later.map((s) => `${s.mac} has been recorded since ${at(s.from)}, and counts from then on.`),
     ...(done > 0 && i.bot === ALL ? [`${plural(done, 'worker is', 'workers are')} done with ${done === 1 ? 'its' : 'their'} chat still open: ${done === 1 ? 'it does' : 'they do'} not count here.`] : [])
   ]
   if (lanes.length === 0) return `<p class="muted">No worker was open in this time.</p>${notes.map((n) => `<p class="muted">${esc(n)}</p>`).join('')}`
   // The word "now" has its own room at the right end.
   const axis = ticks.filter((t) => ((UNITS - t.x) / UNITS) * pixels > 52 && (t.x / UNITS) * pixels > 14)
   return (
-    (sums.all > 0 ? sumsHtml(sums) + reasonsHtml(sums, why, i.folds) : '') +
+    (sums.all > 0 ? sumsHtml(sums, since > d.at - TIMELINE_KEEP ? at(since) : null) + reasonsHtml(sums, why, i.folds) : '') +
     `<div class="tl-tools"><label class="switch"><input type="checkbox" data-action="timeline-long"${i.long ? ' checked' : ''}> Only those that stood still over 1 hour</label>${foldButton(TIMELINE_FOLDS.explain, 'Explain', i.folds.has(TIMELINE_FOLDS.explain))}</div>` +
     (i.folds.has(TIMELINE_FOLDS.explain) ? EXPLAIN : '') +
     `<div class="tl-row tl-axis"><span></span><div class="tl-plot">${axis.map((t) => `<span style="left:${pc(t.x)}">${esc(t.label)}</span>`).join('')}<span class="now">now</span></div></div>` +

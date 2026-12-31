@@ -43,7 +43,7 @@ const ROUNDS: Made[] = [
 /** The record after such a day: `box` was not read for 25 minutes. */
 export function madeTimeline(rounds: readonly Round[] = ROUNDS.map(madeRound), since = ago(395)): Timeline {
   const t = newTimeline(since)
-  for (const [key, name] of [['local', 'Laptop'], ['box', 'Build Box'], ['spare', 'Spare Box']]) t.servers.set(key, { name, readAt: DEMO_NOW })
+  for (const [key, name] of [['local', 'Laptop'], ['box', 'Build Box'], ['spare', 'Spare Box']]) t.servers.set(key, { name, readAt: DEMO_NOW, since })
   t.gaps.push({ mac: 'spare', from: ago(270), to: ago(245) })
   t.merged.push({ at: ago(171), item: 'Build Box:41', number: 120 })
   t.done = [{ mac: 'Build Box', workers: 3 }]
