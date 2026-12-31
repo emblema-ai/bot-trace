@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { FIXTURE_NOW, fixtureDetail, fixtureList, fixtureTraceId } from '../test/fixture-model'
 import { CROWD_NOW, crowd, liveRow, workTimes } from '../test/crowd'
 import { LOCAL_NAME, SERVER, localItems } from '../test/fixtures/sample'
+import { colorsOf } from './device-colors'
 import { YOU, buildGraph, devicesOf, edgeId } from './graph'
 import { DEFAULT_LAYOUT, LAYOUTS, type LayoutName } from './layouts'
 import { normalizeItems, type HostData, type StuckItem } from './model'
@@ -113,9 +114,11 @@ test('the legend is two short rows above the graph until it is opened', () => {
   // The rows have each Orca's colour with the bots that live on it and the workers that run on it, and
   // a bar of how each is split. Both of the fixtures' live workers run on Build Box: one Orca has no bar.
   const row = (name: string) => new RegExp(`<span class="dev-label">${name}</span>(.*?)(?=<span class="dev-label">|<span class="more">)`).exec(line)![1]
-  assert.deepEqual([...row('Bots').matchAll(/<i class="key-dot (mac-\d)"><\/i><span class="dev-name">([^<]*)<\/span><b><u>×<\/u>(\d+)<\/b>/g)].map((m) => m.slice(1)), [['mac-0', 'Laptop', '3'], ['mac-1', 'Build Box', '8']])
-  assert.deepEqual([...row('Workers').matchAll(/<i class="key-dot (mac-\d)"><\/i><span class="dev-name">([^<]*)<\/span><b><u>×<\/u>(\d+)<\/b>/g)].map((m) => m.slice(1)), [['mac-0', 'Laptop', '0'], ['mac-1', 'Build Box', '2']])
-  assert.match(row('Bots'), /<span class="bar"[^>]* role="img" aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="mac-0" style="flex-grow:3"><\/i><i class="mac-1" style="flex-grow:8"><\/i><\/span>/)
+  const [laptop, box] = ['Laptop', BOX].map((mac) => `mac-${colorsOf(fixtureList().snapshot!).get(mac)}`)
+  assert.notEqual(laptop, box)
+  assert.deepEqual([...row('Bots').matchAll(/<i class="key-dot (mac-\d)"><\/i><span class="dev-name">([^<]*)<\/span><b><u>×<\/u>(\d+)<\/b>/g)].map((m) => m.slice(1)), [[laptop, 'Laptop', '3'], [box, 'Build Box', '8']])
+  assert.deepEqual([...row('Workers').matchAll(/<i class="key-dot (mac-\d)"><\/i><span class="dev-name">([^<]*)<\/span><b><u>×<\/u>(\d+)<\/b>/g)].map((m) => m.slice(1)), [[laptop, 'Laptop', '0'], [box, 'Build Box', '2']])
+  assert.ok(row('Bots').includes(` role="img" aria-label="3 bots on Laptop, 8 bots on Build Box"><i class="${laptop}" style="flex-grow:3"></i><i class="${box}" style="flex-grow:8"></i></span>`))
   assert.ok(!row('Workers').includes('class="bar"'))
   assert.match(line, /<span class="more">Explain /)
   // The graph's marks are on the chips: full orange for needs you and for idle, soft orange for needs you too.
@@ -129,7 +132,7 @@ test('the legend is two short rows above the graph until it is opened', () => {
   assert.match(html, /<svg class="key-line bright"[^>]*>.{0,120}<\/svg><\/dt><dd>Bright: the last one is at most 1 hour old, or a question still has no answer<\/dd>/)
   assert.match(html, /<svg class="key-line medium"[^>]*>.{0,120}<\/svg><\/dt><dd>Medium: the last one is at most 6 hours old<\/dd>/)
   assert.match(html, /<svg class="key-line faint"[^>]*>.{0,120}<\/svg><\/dt><dd>Faint: older than that<\/dd>/)
-  assert.match(html, /The server a bot lives on: teal is Laptop, blue is Build Box/)
+  assert.match(html, /The server a bot lives on, with the same colour on each of your devices: [a-z]+ is Laptop, [a-z]+ is Build Box/)
   assert.match(html, /<span class="key-badge">3<\/span><\/dt><dd>Idle: so many items wait on you, and nothing of the bot runs until you answer\. Answer these bots first<\/dd>/)
   assert.match(html, /<span class="key-badge soft">3<\/span><\/dt><dd>So many items wait on you, but something of the bot still runs, or its server was not fully read<\/dd>/)
   assert.match(html, /<svg class="key-stuck"[^>]*>.{0,200}<\/svg><\/dt><dd>A worker of this bot is stuck, and the bot needs nothing from you\./)
@@ -140,8 +143,8 @@ test('the legend is two short rows above the graph until it is opened', () => {
   // An Orca without bots is there too, as its workers count, and the others keep their colour.
   const snap = { ...fixtureList().snapshot!, macs: ['Spare Box', 'Laptop', BOX] }
   const spare = renderLegend(false, { devices: devicesOf(snap, buildGraph(snap, { mac: 'all', bot: 'all', window: '24h' }, FIXTURE_NOW)), width: 400, period: 'the last 24 hours' })
-  assert.equal(count(spare, '<i class="key-dot mac-0"></i><span class="dev-name">Spare Box</span><b><u>×</u>0</b>'), 2)
-  assert.match(spare, /<i class="key-dot mac-1"><\/i><span class="dev-name">Laptop/)
+  assert.equal(count(spare, '<span class="dev-name">Spare Box</span><b><u>×</u>0</b>'), 2)
+  assert.ok(spare.includes(`<i class="key-dot ${laptop}"></i><span class="dev-name">Laptop`))
 })
 
 test('the counts over the graph follow the filters; a zero stays, dimmed', () => {
@@ -155,7 +158,7 @@ test('the counts over the graph follow the filters; a zero stays, dimmed', () =>
   const desk = view({ bot: 'Support Desk' })
   assert.match(chips(desk), /^needs you ×1 \| idle ×1 \| stuck ×0 \| live ×0 \| /)
   assert.match(desk, /<span class="chip m-idle" title="Idle until you answer: Support Desk">/)
-  assert.match(key(desk), /<span class="dev zero"[^>]*><i class="key-dot mac-0"><\/i><span class="dev-name">Laptop<\/span><b><u>×<\/u>0<\/b><\/span>/)
+  assert.match(key(desk), /<span class="dev zero"[^>]*><i class="key-dot mac-\d"><\/i><span class="dev-name">Laptop<\/span><b><u>×<\/u>0<\/b><\/span>/)
   assert.ok(!key(desk).includes('class="bar"'))
 })
 
@@ -261,7 +264,7 @@ test('clicking a bot lists its items, stuck workers, live workers and traces', (
   const own = /<h3 class="live-head">Own chats at work \(2\)<span[^>]*>working for<\/span><\/h3>([^]*?)<h3>/.exec(busy)![1]
   assert.deepEqual([...own.matchAll(/<li class="live-row">([^]*?)<\/li>/g)].map((m) => words(m[1])), ['Home chat4m', 'Chat &quot;Is &lt;b&gt; bold?&quot;–'])
   assert.match(html, /<h3>Traces in the last 7 days \(\d+\)<\/h3>/)
-  assert.match(html, /class="node mac-1 near selected" data-node="Infra Keeper"/)
+  assert.ok(html.includes(`class="node mac-${colorsOf(fixtureList().snapshot!).get(BOX)} near selected" data-node="Infra Keeper"`))
   // The lists under the graph give way to the selection.
   assert.ok(!html.includes('data-section='))
 })

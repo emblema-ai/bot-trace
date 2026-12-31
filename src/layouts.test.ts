@@ -1,6 +1,7 @@
 // What holds for every layout of the Graph tab, however it looks.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, liveRow } from '../test/crowd'
+import { colorsOf } from './device-colors'
 import { buildGraph, graphMarks, liveCount, type Graph } from './graph'
 import { LAYOUTS, drawLayout, isLayout, type LayoutInput, type LayoutName } from './layouts'
 import { newRing } from './ring'
@@ -10,7 +11,7 @@ const NAMES = Object.keys(LAYOUTS) as LayoutName[]
 const ALL7 = { mac: 'all', bot: 'all', window: '7d' } as const
 const graphOf = (snap: Snapshot): Graph => buildGraph(snap, ALL7, NOW)
 const draw = (name: LayoutName, snap: Snapshot, width = 456, extra: Partial<LayoutInput> = {}) =>
-  drawLayout(name, graphOf(snap), { width, macs: snap.macs, period: 'the last 7 days', length: 7 * 24 * 60 * 60_000, timeZone: 'UTC', ring: () => newRing(snap, NOW), ...extra })
+  drawLayout(name, graphOf(snap), { width, colors: colorsOf(snap), period: 'the last 7 days', length: 7 * 24 * 60 * 60_000, timeZone: 'UTC', ring: () => newRing(snap, NOW), ...extra })
 const count = (html: string, needle: string) => html.split(needle).length - 1
 /** The group of each bot, by its name. */
 const groups = (svg: string) => new Map([...svg.matchAll(/<g class="(node[^"]*)" data-node="([^"]*)"[^]*?<\/g>/g)].map((m) => [m[2], { cls: m[1], html: m[0] }]))
@@ -47,7 +48,7 @@ test('in every layout a bot keeps its server colour, its live marks and its badg
         if (n.kind === 'you') continue
         const { cls, html } = drawn.get(n.id)!
         const where = `${n.id} in ${name}`
-        assert.ok(cls.split(' ').includes(`mac-${snap.macs.indexOf(n.mac!)}`), where)
+        assert.ok(cls.split(' ').includes(`mac-${colorsOf(snap).get(n.mac!)}`), where)
         // A ring for each chat of its own at work and a dot for each live worker, up to five, or three
         // where there is no room, and the rest as a number. A bot with both kinds shows both.
         const [rings, dots] = [count(html, 'class="live-ring"'), count(html, 'class="live-dot"')]

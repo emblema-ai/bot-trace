@@ -2,6 +2,7 @@
 // worker under them, and the two rows of the devices: they all show what the graph has.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, liveRow, readOrca, workItem } from '../test/crowd'
+import { colorsOf } from './device-colors'
 import { buildGraph, devicesOf, type Device } from './graph'
 import { LAYOUTS, type LayoutName } from './layouts'
 import { deviceRows, devicesPerLine } from './live-view'
@@ -129,8 +130,9 @@ test('the name of a bot in a row has the colour of the server it lives on, and s
   const list = listOf(page(scene(), { selection: LIVE }))
   const names = [...list.matchAll(/<button class="live-who" data-show-bot="([^"]*)" title="([^"]*)"><i class="key-dot (mac-\d)"><\/i>([^<]*)<\/button>/g)].map((m) => m.slice(1))
   assert.equal(names.length, 7)
-  assert.deepEqual(names[0], ['Release Desk', 'Show Release Desk on the graph. It lives on Build Box', 'mac-1', 'Release Desk'])
-  assert.deepEqual(names[4], ['Support Desk', 'Show Support Desk on the graph. It lives on Laptop', 'mac-0', 'Support Desk'], 'its worker runs on Build Box')
+  const colors = colorsOf(scene())
+  assert.deepEqual(names[0], ['Release Desk', 'Show Release Desk on the graph. It lives on Build Box', `mac-${colors.get(BOX)}`, 'Release Desk'])
+  assert.deepEqual(names[4], ['Support Desk', 'Show Support Desk on the graph. It lives on Laptop', `mac-${colors.get(LAPTOP)}`, 'Support Desk'], 'its worker runs on Build Box')
   // It is no part of the button that opens the item, and the words beside it open what the row opens.
   for (const [, inner] of list.matchAll(/<button class="live-open"[^>]*>([^]*?)<\/button>/g)) assert.ok(!inner.includes('<button'))
   assert.match(list, /<div class="live-facts meta" data-action="open-item" data-key="Build Box:41" data-row="row ctx_a1"><button class="live-who"/)
@@ -261,7 +263,9 @@ test('Bots counts by where a bot lives, Workers by where a worker runs, one of n
   assert.match(html, /title="5 live workers on Build Box: 3 working, 1 waiting, 1 of a state not known\. The bot of 1 is not known"/)
   assert.match(html, /aria-label="1 worker on Laptop, 5 workers on Build Box"/)
   // A device has one colour in both rows, in the list and on the graph.
-  for (const [mac, i] of [[LAPTOP, 0], [BOX, 1], [SPARE, 2]] as const) assert.equal(count(html, `<i class="key-dot mac-${i}"></i><span class="dev-name">${mac}</span>`), 2, mac)
+  const colors = [...colorsOf(scene())]
+  assert.equal(new Set(colors.map(([, i]) => i)).size, 3)
+  for (const [mac, i] of colors) assert.equal(count(html, `<i class="key-dot mac-${i}"></i><span class="dev-name">${mac}</span>`), 2, mac)
 })
 
 test('a picked server leaves the workers of every device; a picked bot leaves only its own', () => {

@@ -2,13 +2,12 @@
 // it builds the graph from a snapshot, lays it out and writes it as an SVG string, so
 // `orca plugin test` covers all of it and the panel only puts the string on the page.
 import { HOUR, WINDOWS, type BotLink, type Doing, type NeedsYouItem, type OwnChat, type StuckItem, type WorkItem } from './model'
+import { colorsOf, HOST_COLORS } from './device-colors'
 import { byName, esc, plural, span } from './parts'
 import { ALL, filterItems, filterStuck, type Filters, type LiveRow, type Snapshot } from './snapshot'
 
 /** The node that stands for the user. Not a bot name: bot names never start with `@`. */
 export const YOU = '@you'
-/** Orcas with a colour of their own in the graph (`mac-0` ...); any further one is grey. */
-export const HOST_COLORS = 6
 
 /** One thing that is live: a mark under its bot, and a row in the list of what is live. */
 export type LiveMark = { kind: 'chat'; label: string; chat: OwnChat } | { kind: 'worker'; label: string; worker: LiveRow }
@@ -185,7 +184,7 @@ export const DOING: Record<NonNullable<Doing>, string> = { working: 'working', c
 
 /**
  * An Orca that is read, with how many of the bots on the graph live on it and how many live workers run
- * on it, and what each does. `workers` is null while it cannot be read. `index`: its place in the colours.
+ * on it, and what each does. `workers` is null while it cannot be read. `index`: its colour.
  */
 export type Device = { mac: string; index: number; bots: number; workers: { all: number; unknownBot: number; doing: Doing[] } | null }
 
@@ -197,13 +196,14 @@ export type Device = { mac: string; index: number; bots: number; workers: { all:
  */
 export function devicesOf(snap: Snapshot, g: Graph, bot: string = ALL): Device[] {
   const { macs } = graphMarks(g)
+  const colors = colorsOf(snap)
   const mine = snap.liveWorkers.filter((w) => bot === ALL || w.bot === bot)
   const unknown = bot === ALL ? snap.liveUnknown : []
   const names = [...new Set([...snap.macs, ...[...mine, ...unknown].map((w) => w.mac)])]
   return names.map((mac) => {
     const here = [...mine, ...unknown].filter((w) => w.mac === mac).map((w) => w.doing)
     const reached = snap.hosts.find((h) => h.mac === mac)?.reached ?? true
-    return { mac, index: snap.macs.includes(mac) ? snap.macs.indexOf(mac) : HOST_COLORS, bots: macs.get(mac) ?? 0, workers: reached ? { all: here.length, unknownBot: unknown.filter((w) => w.mac === mac).length, doing: here } : null }
+    return { mac, index: colors.get(mac) ?? HOST_COLORS, bots: macs.get(mac) ?? 0, workers: reached ? { all: here.length, unknownBot: unknown.filter((w) => w.mac === mac).length, doing: here } : null }
   })
 }
 
@@ -365,13 +365,13 @@ export function standsOut(
 const layer = (e: GraphEdge) => (e.kind === 'needs-you' ? 2 : { faint: 0, medium: 1, bright: 3 }[e.level])
 
 /** What every layout draws with: the graph, what stands out in it, and the names for its tooltips. */
-export type Pen = { g: Graph; sel: Selection; near: ReturnType<typeof standsOut>; macs: readonly string[]; period: string }
+export type Pen = { g: Graph; sel: Selection; near: ReturnType<typeof standsOut>; colors: ReadonlyMap<string, number>; period: string }
 
-export type DrawOptions = { selection?: Selection; macs?: readonly string[]; period?: string }
+export type DrawOptions = { selection?: Selection; colors?: ReadonlyMap<string, number>; period?: string }
 
 export function penFor(g: Graph, opts: DrawOptions): Pen {
   const sel = opts.selection ?? null
-  return { g, sel, near: standsOut(g, sel), macs: opts.macs ?? [], period: opts.period ?? 'the period' }
+  return { g, sel, near: standsOut(g, sel), colors: opts.colors ?? new Map(), period: opts.period ?? 'the period' }
 }
 
 /** The `<svg>` round a drawing, of the layout `name`. While something stands out it has the class `focus`. */
@@ -409,10 +409,9 @@ export const isQuiet = (n: GraphNode) => n.kind === 'bot' && n.traffic === 0 && 
 /** What stands for a bot, or for You, in any layout: `data-node` has the id, escaped. `as` is a class of the
  * layout's own, and `note` what the tooltip says besides. */
 export function nodeGroup(pen: Pen, n: GraphNode, inner: string, { as = '', note = '' }: { as?: string; note?: string } = {}): string {
-  const index = n.mac ? pen.macs.indexOf(n.mac) : -1
   const cls = [
     'node',
-    n.kind === 'you' ? 'you' : `mac-${index >= 0 && index < HOST_COLORS ? index : HOST_COLORS}`,
+    n.kind === 'you' ? 'you' : `mac-${pen.colors.get(n.mac ?? '') ?? HOST_COLORS}`,
     n.outside ? 'outside' : '',
     isQuiet(n) ? 'quiet' : '',
     as,

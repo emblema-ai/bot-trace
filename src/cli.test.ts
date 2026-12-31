@@ -1,7 +1,7 @@
 // Merging the newest messages into the mail Bot Trace holds for an Orca, the workers with an open
 // session and what they work on, and failed commands.
 import { assert, test } from 'orca/testing'
-import { BOT_READS_AT_ONCE, INBOX_LIMIT, collectHost, execRunner, failureOf, measured, mergeMessages, readWork, type HostCache, type Runner } from './cli'
+import { BOT_READS_AT_ONCE, INBOX_LIMIT, collectHost, execRunner, failureOf, hostsToRead, listServers, measured, mergeMessages, readWork, serverSettings, type HostCache, type Runner } from './cli'
 import type { WorkLists } from './model'
 
 const msg = (id: string, at: string, sequence = 0, subject = id) => ({ id, created_at: at, sequence, subject })
@@ -221,6 +221,24 @@ test('a computer is measured from what Orca says of it, in few digits; Windows h
   assert.equal(measured(answer(), first, at + 5 * 3_600_000, null).readings.length, 1)
   assert.equal(measured(answer({ loadAverage1m: 0 }), null, at, 'win32').readings[0].load, null)
   for (const broken of [{}, answer({ loadAverage1m: null }), answer({ cpuCoreCount: 0 }), answer({ totalMemory: 0 }), answer({ availableMemory: 'much' })]) assert.throws(() => measured(broken, null, at), /no load or memory in the answer/)
+})
+
+test('the id of an installation of Orca is its own word, and before the first read that of the list of servers', async () => {
+  const [server] = await listServers(async () => JSON.stringify({ ok: true, result: { environments: [{ id: 'env-box', name: 'Build Box', runtimeId: 'rt-1', installationId: 'inst-box' }] } }))
+  const hosts = hostsToRead([server], serverSettings({}))
+  assert.deepEqual(hosts.map((h) => h.installation ?? null), [null, 'inst-box'])
+  let down = true
+  const run: Runner = async (args) => {
+    if (down) throw new Error('Could not reach it')
+    return JSON.stringify({ ok: true, result: args[0] === 'worktree' ? { worktrees: [], installationId: args.includes('--environment') ? 'inst-box' : 'inst-laptop' } : {} })
+  }
+  const cache: HostCache = new Map()
+  const read = async () => (await Promise.all(hosts.map((h) => collectHost(run, h, 1, cache, { inbox: 'newest', directory: false, sessions: false, items: false, usage: false, told: false })))).map((h) => h.installation)
+  assert.deepEqual(await read(), [null, 'inst-box'])
+  down = false
+  assert.deepEqual(await read(), ['inst-laptop', 'inst-box'])
+  down = true
+  assert.deepEqual(await read(), ['inst-laptop', 'inst-box'], 'a read that fails takes nothing away')
 })
 
 test('a worker is new from the read that has it first, but not when the reads are far apart', async () => {

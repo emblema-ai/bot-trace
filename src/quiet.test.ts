@@ -1,6 +1,7 @@
 // The Circle shows the bots with something going on; a line under it counts the quiet ones and names them.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, liveRow, workTimes } from '../test/crowd'
+import { colorsOf } from './device-colors'
 import { layoutCircle } from './circle'
 import { YOU, buildGraph, devicesOf, standsOut, type Layout } from './graph'
 import { LAYOUTS, type LayoutName } from './layouts'
@@ -285,7 +286,7 @@ test('a name is a button with the colour and the name of its server, by server a
   const rows = [...html.matchAll(/<li><button data-node="([^"]*)" aria-pressed="false" title="([^"]*)"><i class="key-dot mac-(\d)"><\/i>([^<]*)<\/button><\/li>/g)]
   assert.equal(rows.length, QUIET)
   for (const [, id, title, color, text] of rows) {
-    assert.deepEqual([title, Number(color), text], [`${id} on ${home.get(id)}`, snap.macs.indexOf(home.get(id)!), id])
+    assert.deepEqual([title, Number(color), text], [`${id} on ${home.get(id)}`, colorsOf(snap).get(home.get(id)!), id])
   }
   assert.deepEqual(rows.map((r) => r[1]), [...rows.map((r) => r[1])].sort((a, b) => snap.macs.indexOf(home.get(a)!) - snap.macs.indexOf(home.get(b)!) || byName(a, b)))
   const evil = '<img src=x onerror="alert(1)">'

@@ -1,9 +1,10 @@
 // The Timeline tab: what every worker did in the last hours, on lines from left to right, by bot and by item, and on top how
 // long the workers stood still and whom they waited for. All of it comes from the record (timeline.ts). Pure.
-import { HOST_COLORS } from './graph'
+import { HOST_COLORS } from './device-colors'
 import { crowdOf, lanesOf, lengthOf, rowsByBot, sumsOf, type BotLanes, type Lane, type Row, type Sums } from './lanes'
 import { clock } from './metrics'
 import { HOUR } from './model'
+import { deviceDot } from './live-view'
 import { ticksOf } from './over-time'
 import { attr, chatButton, esc, foldButton, icon, openButton, plural, textWidth, type OpenState, type OpenableBot } from './parts'
 import { ALL } from './snapshot'
@@ -28,8 +29,9 @@ export type TimelineInput = {
   long: boolean
   width: number
   timeZone: string
-  /** For the colours of the servers, and for the buttons that open a chat or an item. */
-  macs: readonly string[]
+  /** By the name of a device. */
+  colors: ReadonlyMap<string, number>
+  /** For the buttons that open a chat or an item, and for where a bot lives. */
   bots: ReadonlyMap<string, OpenableBot>
   opens: Readonly<Record<string, OpenState>>
   folds: ReadonlySet<string>
@@ -264,11 +266,10 @@ function botHtml(b: BotLanes, g: Draw, i: TimelineInput, lines: string): string 
   const all = i.folds.has(TIMELINE_FOLDS.rows(b.bot))
   // The picked one stays, also when others have stood still for longer meanwhile.
   const some = b.rows.filter((r, n) => all || n < ROWS || r.lanes.some((l) => l.key === i.state.lane))
-  const server = i.macs.indexOf(i.bots.get(b.bot ?? '')?.server ?? '')
-  const dot = server >= 0 && server < HOST_COLORS ? `<span class="key-dot mac-${server}"></span>` : '<span class="key-dot mac-6"></span>'
+  const server = i.bots.get(b.bot ?? '')?.server ?? null
   const says = `${b.open > 0 ? `${b.atWork} of ${b.open} at work` : 'none open'} · ${b.still === 0 ? 'did not stand still' : `${g.why === null ? 'stood still' : 'waited for this'} ${hours(b.still)}`}`
   return (
-    `<section class="tl-bot"><div class="tl-row"><button class="tl-name" data-action="fold"${attr('data-key', TIMELINE_FOLDS.bot(b.bot))} aria-expanded="${!shut}">${icon('down')}${dot}<b>${esc(b.bot ?? 'Bot not known')}</b><small>${esc(says)}</small></button>` +
+    `<section class="tl-bot"><div class="tl-row"><button class="tl-name" data-action="fold"${attr('data-key', TIMELINE_FOLDS.bot(b.bot))} aria-expanded="${!shut}">${icon('down')}${deviceDot(i.colors.get(server ?? '') ?? HOST_COLORS)}<span><b>${esc(b.bot ?? 'Bot not known')}</b>${server !== null && i.colors.size > 1 ? `<em>${esc(server)}</em>` : ''}</span><small>${esc(says)}</small></button>` +
     `<div class="tl-plot tl-crowd">${lines}${crowdHtml(b, g)}</div></div>` +
     (shut ? '' : some.map((r) => rowHtml(r, g, i, lines)).join('')) +
     (shut || b.rows.length <= ROWS ? '' : `<div class="tl-more">${foldButton(TIMELINE_FOLDS.rows(b.bot), `${plural(b.rows.length - some.length, 'more item')}`, all)}</div>`) +
@@ -386,7 +387,9 @@ export const TIMELINE_CSS = `
 .tl-gaps i { position: absolute; top: 0; bottom: 0; min-width: 2px; border-radius: 2px; background: repeating-linear-gradient(135deg, var(--orca-muted-foreground) 0 1px, transparent 1px 4px); box-shadow: inset 0 0 0 1px var(--orca-muted-foreground); opacity: .8; }
 .tl-bot { border-top: 1px solid var(--bt-line); padding: 5px 0 7px; }
 .tl-name { box-sizing: border-box; display: grid; grid-template-columns: 14px 9px minmax(0, 1fr); gap: 0 6px; align-items: center; padding: 3px 8px 3px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
-.tl-name b, .tl-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-name span { display: flex; gap: 0 7px; align-items: baseline; min-width: 0; }
+.tl-name em { flex: 0 10 auto; min-width: 30px; font-style: normal; font-size: 11.5px; color: var(--orca-muted-foreground); }
+.tl-name b, .tl-name em, .tl-name small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-name small { grid-column: 3; font-size: 11.5px; color: var(--orca-muted-foreground); }
 .tl-crowd { height: 32px; }
 .tl-crowd svg { position: absolute; inset: 2px 0 1px; width: 100%; height: calc(100% - 3px); overflow: visible; }

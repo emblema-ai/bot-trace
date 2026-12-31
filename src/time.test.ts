@@ -2,6 +2,7 @@
 // That no two bots, names or marks lie on each other at any width circle.test.ts checks.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, liveRow, workTimes } from '../test/crowd'
+import { colorsOf } from './device-colors'
 import { layoutCircle } from './circle'
 import { YOU, buildGraph, graphMarks, graphSvg, strokeFor, type Graph } from './graph'
 import { LAYOUTS, type LayoutName } from './layouts'
@@ -56,7 +57,7 @@ function ringsOf(svg: string): Map<string, { part: number; dot: number; middle: 
   return out
 }
 
-const drawn = (snap: Snapshot, width = 580, period: Window = '24h') => ringsOf(graphSvg(graphOf(snap), layoutOf(snap, width, period), { macs: snap.macs }))
+const drawn = (snap: Snapshot, width = 580, period: Window = '24h') => ringsOf(graphSvg(graphOf(snap), layoutOf(snap, width, period), { colors: colorsOf(snap) }))
 
 test('a bot has the same size and place however much it worked, also while nothing is counted', () => {
   for (const options of [{ bots: 12, items: 4, pairs: 12 }, { bots: 24, items: 6, pairs: 30, full: true }, { bots: 40, items: 12, pairs: 60 }])

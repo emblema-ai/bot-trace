@@ -1,6 +1,7 @@
 // A made-up crowd of any size for the layouts: up to 40 bots on two Orcas, with the marks a bot can
 // have, mail between them and items that wait. Every name and title is invented. The same numbers
 // always give the same crowd.
+import { deviceColors } from '../src/device-colors'
 import { HOUR, type BotLink, type Hour, type NeedsYouItem, type StuckItem, type Usage, type WorkItem } from '../src/model'
 import { ownNumbers } from '../src/room'
 import type { LiveRow, Snapshot } from '../src/snapshot'
@@ -46,7 +47,7 @@ export const learned = (hours: number, cores: number, gb: number, workers: reado
 export const steady = (load: number, minutes: number): number[] => Array.from({ length: minutes / 2 }, () => load)
 
 /** An Orca that was read just now, unless `more` says otherwise. */
-export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, told: null, toldError: null, mostWorkers: null, disk: null, restartedAt: null, starts: [], ...more })
+export const readOrca = (mac: string, more: Partial<Snapshot['hosts'][number]> = {}, at = CROWD_NOW): Snapshot['hosts'][number] => ({ mac, color: deviceColors(['Laptop', 'Build Box', 'Spare Box', mac]).get(mac)!, local: false, ok: true, reached: true, messages: 1, errors: [], fetchedAt: at, readAt: { mail: at, items: at, workers: at, sessions: at, chats: at }, usage: usage(steady(4, 20), 0.5, at), usageError: null, told: null, toldError: null, mostWorkers: null, disk: null, restartedAt: null, starts: [], ...more })
 
 /** The same Orca with Bot Trace on it, which just told how busy its processors really are. From 85% on it goes by its load. */
 export const tells = (host: Snapshot['hosts'][number], busy: number): Snapshot['hosts'][number] => {

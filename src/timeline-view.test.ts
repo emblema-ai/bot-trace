@@ -4,6 +4,7 @@ import { assert, test } from 'orca/testing'
 import { DEMO_NOW, demoList } from '../test/demo'
 import { DAYS, demoTimeline, longDays, madeRound, madeTimeline } from '../test/demo-timeline'
 import { openPanel } from '../test/page'
+import { colorsOf } from './device-colors'
 import { crowdOf, lanesOf, lengthOf, rowsByBot, sumsOf } from './lanes'
 import { HOUR } from './model'
 import { textWidth } from './parts'
@@ -132,13 +133,22 @@ test('the small picture beside a bot is its bars added up: in the same shades, o
   assert.ok(!/tl-(open|busy)/.test(PANEL_CSS))
 })
 
+test('beside its dot a bot has the name of its device', () => {
+  const snap = demoList().snapshot!
+  const homes = snap.botHomes.filter((h) => snap.macs.includes(h.mac))
+  const html = show(normalizeTimeline(timelineData(madeTimeline(homes.map(({ name }) => madeRound({ dispatch: `ctx ${name}`, bot: name, title: 'Works', from: 60, steps: [['work', 60]] }))), 8, DEMO_NOW)))
+  const named = [...html.matchAll(/<i class="key-dot mac-(\d)"><\/i><span><b>([^<]+)<\/b><em>([^<]+)<\/em>/g)].map((m) => [m[2], m[3], Number(m[1])])
+  assert.ok(new Set(homes.map((h) => h.mac)).size > 1)
+  assert.deepEqual(named.sort(), homes.map((h) => [h.name, h.mac, colorsOf(snap).get(h.mac)!]).sort())
+})
+
 test('the filters: a server, a bot, one reason, and only those that stood still for over an hour', () => {
   const d = demoTimeline()
   const bots = (html: string) => [...html.matchAll(/class="tl-name"[^>]*>.*?<b>(.*?)<\/b>/g)].map((m) => m[1])
   assert.deepEqual(bots(show(d)), ['Release Desk', 'Infra Keeper', 'Docs Bot', 'Test Bench', 'Bot not known'])
   assert.deepEqual(bots(show(d, { mac: 'Spare Box' })), ['Release Desk', 'Test Bench'])
   assert.deepEqual(bots(show(d, { bot: 'Docs Bot' })), ['Docs Bot'])
-  assert.ok(text(show(d, { bot: 'Test Bench' })).includes('Test Bench 1 of 1 at work · did not stand still'))
+  assert.ok(text(show(d, { bot: 'Test Bench' })).includes('Test Bench Build Box 1 of 1 at work · did not stand still'))
   // The sums are those of what shows.
   assert.ok(text(show(d, { bot: 'Docs Bot' })).includes(`Recorded: ${hours(sumsOf(lanesOf(d, { mac: ALL, bot: 'Docs Bot' })).all)} `))
   const note = show(d, {}, { why: 'note' }, 820, [TIMELINE_FOLDS.why('nobody')])

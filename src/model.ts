@@ -1,6 +1,7 @@
 // The trace model: turns what `orca orchestration inbox/run-list/worker-list`, `orca worktree ps`
 // and `orca bot list` print into traces. Pure functions with no Orca imports, so the worker and
 // the tests share them.
+import { deviceColors } from './device-colors'
 import { byName, lastName, pathKey } from './parts'
 import type { Told } from './told'
 
@@ -33,6 +34,8 @@ export type HostData = {
   local: boolean
   /** The ids Orca's workspace list may name a paired server by (`runtime:<id>`). */
   ids?: string[]
+  /** The id of this installation of Orca, which every Orca paired with it sees too. An older one does not say it. */
+  installation?: string | null
   /** When the last pass read it, or tried to. */
   fetchedAt: number
   /** When what it holds was read. Left out: all of it at `fetchedAt`. */
@@ -345,8 +348,9 @@ export type Model = {
   msgs: readonly Msg[]
   macs: string[]
   bots: string[]
-  /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. */
-  hosts: { mac: string; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; told: Told | null; toldError: string | null; mostWorkers: number | null; disk: Disk | null; restartedAt: number | null; starts: [string, Start][] }[]
+  /** `local`: the Orca that runs Bot Trace. `reached`: its workers could be read. `color`: the same on every device
+   * (device-colors.ts). */
+  hosts: { mac: string; color: number; local: boolean; ok: boolean; reached: boolean; messages: number; errors: string[]; fetchedAt: number; readAt: ReadTimes; usage: Usage | null; usageError: string | null; told: Told | null; toldError: string | null; mostWorkers: number | null; disk: Disk | null; restartedAt: number | null; starts: [string, Start][] }[]
 }
 
 /** One handoff or question between two bots, for the graph. */
@@ -1342,6 +1346,8 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
   traces.sort(compareTraces)
   stuck.sort((a, b) => a.since - b.since)
   links.sort((a, b) => a.at - b.at)
+  const idOf = (h: HostData) => h.installation ?? h.mac
+  const colors = deviceColors(hosts.map(idOf))
   return {
     generatedAt: now,
     traces,
@@ -1358,6 +1364,7 @@ export function buildModel(hosts: HostData[], now: number, liveWorkspaces: LiveW
     bots: [...new Set([...botNames, ...botMac.keys()])].sort(),
     hosts: hosts.map((h) => ({
       mac: h.mac,
+      color: colors.get(idOf(h))!,
       local: h.local,
       ok: h.errors.length === 0,
       messages: h.messages.length,

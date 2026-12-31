@@ -3,10 +3,10 @@
 import { assert, test } from 'orca/testing'
 import { liveRow, readOrca, workItem } from '../test/crowd'
 import { FIXTURE_NOW, fixtureList } from '../test/fixture-model'
+import { colorsOf, HOST_COLORS } from './device-colors'
 import { layoutCircle } from './circle'
 import { drawLayout } from './layouts'
 import {
-  HOST_COLORS,
   YOU,
   buildGraph,
   devicesOf,
@@ -35,7 +35,7 @@ const snap = (): Snapshot => fixtureList().snapshot!
 /** The graph as the default layout draws it. */
 const layoutOf = (g: Graph, s: Snapshot, width = 456) => layoutCircle(g, width, newRing(s, g.now))
 /** And as a layout with outer rings does. */
-const inLines = (g: Graph, s: Snapshot) => drawLayout('lines', g, { width: 456, length: 24 * 60 * 60_000, timeZone: 'UTC', macs: s.macs, ring: () => newRing(s, g.now) })
+const inLines = (g: Graph, s: Snapshot) => drawLayout('lines', g, { width: 456, length: 24 * 60 * 60_000, timeZone: 'UTC', colors: colorsOf(s), ring: () => newRing(s, g.now) })
 const times = (svg: string, cls: string) => svg.split(`class="${cls}"`).length - 1
 
 test('the graph has every bot and You; lines count handoffs and questions; items point at You', () => {
@@ -125,7 +125,7 @@ function bigSnapshot(): { snap: Snapshot; now: number } {
 test('the SVG draws badges, live dots and lines that grow with the count', () => {
   const { snap: s, now } = bigSnapshot()
   const g: Graph = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs, period: 'the last 24 hours' })
+  const svg = graphSvg(g, layoutOf(g, s), { colors: colorsOf(s), period: 'the last 24 hours' })
   assert.ok(svg.startsWith('<svg') && svg.endsWith('</svg>'))
   assert.equal(svg.match(/data-node="/g)?.length, 21)
   assert.equal(svg.match(/data-edge="/g)?.length, g.edges.length)
@@ -149,7 +149,7 @@ test('a bot that needs you with nothing running is idle: its number is on full o
   const idle = (snap: Snapshot) => buildGraph(snap, all, now).nodes.filter((n) => n.idle).map((n) => n.id)
   const draw = (snap: Snapshot) => {
     const g = buildGraph(snap, all, now)
-    return graphSvg(g, layoutOf(g, snap), { macs: snap.macs })
+    return graphSvg(g, layoutOf(g, snap), { colors: colorsOf(snap) })
   }
   const full = (snap: Snapshot) => [times(draw(snap), 'badge middle'), times(draw(snap), 'badge middle soft')]
   assert.deepEqual(idle(s), ['Release Desk', 'Test Bench'])
@@ -180,7 +180,7 @@ test('the marks are counted as they are drawn, and a stuck worker of an unknown 
   const all = { mac: 'all', bot: 'all', window: '24h' } as const
   const g = buildGraph(s, all, now)
   const marks = graphMarks(g)
-  const drawn = (cls: string) => times(graphSvg(g, layoutOf(g, s), { macs: s.macs }), cls)
+  const drawn = (cls: string) => times(graphSvg(g, layoutOf(g, s), { colors: colorsOf(s) }), cls)
   // Test Bench is idle, and has a stuck worker.
   assert.deepEqual([marks.idle, marks.stuck], [['Release Desk', 'Test Bench'], ['Test Bench']])
   assert.equal(marks.idle.length, drawn('badge middle'))
@@ -228,7 +228,7 @@ test('a selected bot stands out with its lines and their bots, a selected line w
   const { snap: s, now } = bigSnapshot()
   const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
   const layout = layoutOf(g, s)
-  const node = graphSvg(g, layout, { selection: { kind: 'node', id: 'Release Desk' }, macs: s.macs })
+  const node = graphSvg(g, layout, { selection: { kind: 'node', id: 'Release Desk' }, colors: colorsOf(s) })
   const near = (svg: string, attr: string) => [...svg.matchAll(new RegExp(`class="[^"]* near[^"]*" ${attr}="([^"]+)"`, 'g'))].map((m) => m[1]).sort()
   assert.match(node, /class="bt-graph circle focus"/)
   assert.match(node, /class="node mac-1 near selected" data-node="Release Desk"/)
@@ -236,14 +236,14 @@ test('a selected bot stands out with its lines and their bots, a selected line w
   assert.deepEqual(near(node, 'data-edge'), [edgeId('Desk Keeper', 'Release Desk'), edgeId('Release Desk', YOU), edgeId('Release Desk', 'Test Bench'), edgeId('Release Desk', 'Voice Builder')])
   // Named by either way, as the Metrics tab and 0.10.0 name it, it is the same one line.
   for (const id of [edgeId('Release Desk', 'Desk Keeper'), edgeId('Desk Keeper', 'Release Desk')]) {
-    const edge = graphSvg(g, layout, { selection: { kind: 'edge', id }, macs: s.macs })
+    const edge = graphSvg(g, layout, { selection: { kind: 'edge', id }, colors: colorsOf(s) })
     assert.deepEqual(near(edge, 'data-edge'), [edgeId('Desk Keeper', 'Release Desk')])
     assert.deepEqual(near(edge, 'data-node'), ['Desk Keeper', 'Release Desk'])
   }
   // What the graph does not have, and no selection, leave it as it is.
   for (const selection of [null, { kind: 'node', id: 'Nobody' }, { kind: 'edge', id: 'Nobody→You' }] as const) {
     assert.equal(standsOut(g, selection), null)
-    assert.ok(!/ focus"| near/.test(graphSvg(g, layout, { selection, macs: s.macs })))
+    assert.ok(!/ focus"| near/.test(graphSvg(g, layout, { selection, colors: colorsOf(s) })))
   }
 })
 
@@ -259,7 +259,7 @@ function mailed(...mail: ['a' | 'b', number, ('question' | 'open')?][]): { snap:
 const line = (m: { snap: Snapshot; now: number }, f = DAY24, later = 0) => findEdge(buildGraph(m.snap, f, m.now + later).edges, pairId('Desk Keeper', 'Release Desk'))!
 const drawn = (m: { snap: Snapshot; now: number }, f = DAY24) => {
   const g = buildGraph(m.snap, f, m.now)
-  const svg = graphSvg(g, layoutOf(g, m.snap), { macs: m.snap.macs, period: 'the last 24 hours' })
+  const svg = graphSvg(g, layoutOf(g, m.snap), { colors: colorsOf(m.snap), period: 'the last 24 hours' })
   return /<g class="edge [^"]*" data-edge="Desk Keeper→Release Desk".*?<\/g>/.exec(svg)![0]
 }
 
@@ -312,7 +312,7 @@ test('two bots share one line: an arrowhead at each end that got mail, one numbe
   // On the whole graph: a line for each pair, a head for each way of one, and one for each dashed line.
   const { snap: s, now } = bigSnapshot()
   const g = buildGraph(s, DAY24, now)
-  const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs })
+  const svg = graphSvg(g, layoutOf(g, s), { colors: colorsOf(s) })
   const mail = g.edges.filter((e) => e.kind === 'mail')
   assert.equal(mail.length, new Set(s.links.map((l) => pairId(l.from, l.to))).size)
   assert.equal(mail.reduce((n, e) => n + e.count, 0), g.links.length)
@@ -335,7 +335,7 @@ test('names are escaped', () => {
   s.botHomes.push({ name: evil, mac: 'Build Box', id: null })
   s.links.push({ key: 'x', at: now - 1000, type: 'handoff', from: evil, to: 'Release Desk', mac: 'Build Box', subject: 's', traceId: 't', open: false })
   const g = buildGraph(s, { mac: 'all', bot: 'all', window: '24h' }, now)
-  const svg = graphSvg(g, layoutOf(g, s), { macs: s.macs })
+  const svg = graphSvg(g, layoutOf(g, s), { colors: colorsOf(s) })
   assert.ok(!svg.includes('<img'), 'no markup from a name gets through')
   assert.ok(svg.includes('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;'))
 })

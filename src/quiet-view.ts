@@ -1,6 +1,7 @@
 // The bots with next to nothing going on in the picked period take no place in the Circle, so that the others have the
 // room. One line under it says how many they are, and a click on it names them. Pure.
-import { HOST_COLORS, isQuiet, runningBots, type Graph, type GraphNode } from './graph'
+import { HOST_COLORS } from './device-colors'
+import { isQuiet, runningBots, type Graph, type GraphNode } from './graph'
 import { deviceDot } from './live-view'
 import { HOUR } from './model'
 import { attr, esc, icon, plural } from './parts'
@@ -35,20 +36,20 @@ export function withoutQuiet(g: Graph, snap: Snapshot, times: ReadonlyMap<string
   const timeOf = (n: GraphNode) => times.get(n.id)?.all ?? 0
   const longest = Math.max(...g.nodes.map(timeOf))
   const isOut = (n: GraphNode) => isQuiet(n) && !running.has(n.id) && hardlyAny(timeOf(n), longest) && n.id !== picked
-  return { graph: { ...g, nodes: g.nodes.filter((n) => !isOut(n)) }, quiet: g.nodes.filter(isOut).sort((a, b) => colorOf(a, snap.macs) - colorOf(b, snap.macs)) }
+  return { graph: { ...g, nodes: g.nodes.filter((n) => !isOut(n)) }, quiet: g.nodes.filter(isOut).sort((a, b) => placeOf(a, snap.macs) - placeOf(b, snap.macs)) }
 }
 
-const colorOf = (n: GraphNode, macs: readonly string[]) => (n.mac !== null && macs.includes(n.mac) ? macs.indexOf(n.mac) : HOST_COLORS)
+const placeOf = (n: GraphNode, macs: readonly string[]) => (n.mac !== null && macs.includes(n.mac) ? macs.indexOf(n.mac) : macs.length)
 
 /**
  * What stands under the Circle: that nobody was active, if so, and the line with the number of quiet bots, which
  * opens their names. A name has the id of its bot as a dot of the graph has, so a click on it does the same
  * (src/panel.ts). Empty when nobody is quiet and somebody is in the Circle.
  */
-export function renderQuiet(quiet: readonly GraphNode[], of: { graph: Graph; open: boolean; selected: string | null; macs: readonly string[]; period: string }): string {
+export function renderQuiet(quiet: readonly GraphNode[], of: { graph: Graph; open: boolean; selected: string | null; colors: ReadonlyMap<string, number>; period: string }): string {
   const { open, period } = of
   const name = (n: GraphNode) =>
-    `<li><button${attr('data-node', n.id)} aria-pressed="${n.id === of.selected}"${attr('title', `${n.label} on ${n.mac ?? 'a server that is not known'}`)}>${deviceDot(colorOf(n, of.macs))}${esc(n.label)}</button></li>`
+    `<li><button${attr('data-node', n.id)} aria-pressed="${n.id === of.selected}"${attr('title', `${n.label} on ${n.mac ?? 'a server that is not known'}`)}>${deviceDot(of.colors.get(n.mac ?? '') ?? HOST_COLORS)}${esc(n.label)}</button></li>`
   return (
     (of.graph.nodes.some((n) => n.kind === 'bot') ? '' : `<p class="nobody">${esc(`No bot was active in ${period}.`)}</p>`) +
     (quiet.length === 0

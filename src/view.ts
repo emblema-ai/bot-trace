@@ -1,7 +1,8 @@
 // The panel's HTML, written as strings by pure functions so `orca plugin test` covers them; the
 // panel script (src/panel.ts) only puts them on the page and handles clicks. Every text read from
 // Orca goes through `esc`.
-import { buildGraph, devicesOf, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, HOST_COLORS, YOU, type Device, type Graph, type GraphNode, type Marks, type Selection } from './graph'
+import { colorsOf, HOST_COLORS } from './device-colors'
+import { buildGraph, devicesOf, edgeId, findEdge, graphMarks, liveCount, liveWords, standsOut, wayCounts, YOU, type Device, type Graph, type GraphNode, type Marks, type Selection } from './graph'
 import { ANALYZE_CSS, DATA_FOLD, NO_ANALYSIS, analyzeButton, analyzePreview, type AnalyzeState } from './analyze-view'
 import type { AnalysisData } from './analyze'
 import { DEVICES_CSS, renderDevicesTab } from './devices-view'
@@ -354,7 +355,7 @@ function graphKey(devices: readonly Device[], period: string, layout: LayoutName
     ['<span class="key-live chat"></span>', "One small ring is one chat of the bot's own that works right now: its Home chat or another one. A chat that is only open, or waits for an answer, has none"],
     ...idle,
     ...(macs.length > 0
-      ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The server a bot lives on: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${m.mac}`).join(', ')}`] as [string, string]]
+      ? [[macs.map((m) => `<span class="key-dot mac-${m.index}"></span>`).join(''), `The server a bot lives on, with the same colour on each of your devices: ${macs.map((m) => `${COLOR_NAMES[m.index]} is ${m.mac}`).join(', ')}`] as [string, string]]
       : [])
   ]
   return (
@@ -785,7 +786,7 @@ function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone
   const times = snap.workTimes && timeByBot(snap.workTimes, ui.window)
   // Only the Circle leaves the quiet bots out: the other layouts have them small and side by side at the end.
   const { graph: shown, quiet } = byTime ? withoutQuiet(graph, snap, times, ui.bot) : { graph, quiet: [] }
-  const svg = drawLayout(ui.layout, shown, { width, length: WINDOWS[ui.window], timeZone, selection, macs: snap.macs, period, ring: () => ui.ring ?? newRing(snap, now), times })
+  const svg = drawLayout(ui.layout, shown, { width, length: WINDOWS[ui.window], timeZone, selection, colors: colorsOf(snap), period, ring: () => ui.ring ?? newRing(snap, now), times })
   const devices = devicesOf(snap, graph, ui.bot)
   const pick = selectionPanel(graph, snap, devices, { ...ui, selection }, now, quiet)
   const note = byTime ? timeNote(snap.workTimes, ui.window, now) : ''
@@ -793,7 +794,7 @@ function renderGraphTab(snap: Snapshot, graph: Graph, { ui, now, width, timeZone
     renderLegend(ui.explain, { devices, width: width - PADDING, period, layout: ui.layout, more: byTime ? timeWords(snap, ui.window) : '' }) +
     (note ? `<p class="graph-note">${esc(note)}</p>` : '') +
     `<div class="graph-wrap">${svg}</div>` +
-    (byTime ? renderQuiet(quiet, { graph: shown, open: ui.quietBots, selected: selection?.kind === 'node' ? selection.id : null, macs: snap.macs, period }) : '') +
+    (byTime ? renderQuiet(quiet, { graph: shown, open: ui.quietBots, selected: selection?.kind === 'node' ? selection.id : null, colors: colorsOf(snap), period }) : '') +
     (pick || stuckSection(snap, f, now) + waitingSection(snap, f, now))
   )
 }
@@ -923,7 +924,7 @@ export function renderApp(input: ViewInput): string {
     if (v.ui.tab === 'timeline' && !v.ui.trace) {
       const state = v.timeline ?? NO_TIMELINE
       const { mac, bot, longWaits: long } = v.ui
-      return page(timelineHeader(v, snap, state.error), renderTimelineTab({ state, mac, bot, long, width: v.width, timeZone: v.timeZone ?? HERE, macs: snap?.macs ?? [], bots: current.bots, opens: current.states, folds: current.folds }))
+      return page(timelineHeader(v, snap, state.error), renderTimelineTab({ state, mac, bot, long, width: v.width, timeZone: v.timeZone ?? HERE, colors: snap ? colorsOf(snap) : new Map(), bots: current.bots, opens: current.states, folds: current.folds }))
     }
     const graph = snap && !v.ui.trace && v.ui.tab === 'graph' ? buildGraph(snap, filtersOf(v.ui), v.now) : null
     let body: string

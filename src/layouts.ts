@@ -34,7 +34,7 @@ export function isLayout(value: unknown): value is LayoutName {
  * `length`: how long the picked period is. `timeZone`: for the hours of Over time. `ring`: the order
  * of the bots. `times`: how long each bot worked in the period; null while nothing is counted yet.
  */
-export type LayoutInput = DrawOptions & { width: number; length: number; timeZone: string; macs: readonly string[]; ring: () => Ring; times?: ReadonlyMap<string | null, BotTime> | null }
+export type LayoutInput = DrawOptions & { width: number; length: number; timeZone: string; ring: () => Ring; times?: ReadonlyMap<string | null, BotTime> | null }
 
 export function drawLayout(name: LayoutName, g: Graph, input: LayoutInput): string {
   switch (name) {

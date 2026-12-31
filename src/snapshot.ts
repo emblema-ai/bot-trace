@@ -22,6 +22,7 @@ import {
   oldestOf,
   withoutCommand
 } from './model'
+import { HOST_COLORS } from './device-colors'
 import type { WorkTimes } from './worktime'
 import { byName, plural } from './parts'
 import { packedBytes } from './pieces'
@@ -343,8 +344,10 @@ export function normalizeSnapshot(raw: unknown): Snapshot | null {
     bots: texts(raw.bots),
     hosts: rows(raw.hosts)
       .filter((h) => typeof h.mac === 'string')
-      .map((h) => ({
+      .map((h, i) => ({
         mac: h.mac as string,
+        // 0.25.0 and older went by the place in the list.
+        color: typeof h.color === 'number' ? h.color : Math.min(i, HOST_COLORS),
         local: h.local === true,
         ok: h.ok !== false,
         reached: h.reached !== false,

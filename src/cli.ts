@@ -23,7 +23,7 @@ export type Runner = (args: readonly string[]) => Promise<string>
  * list may name that server by (its environment id and runtime id). `platform`: what it runs on, as Node
  * names it.
  */
-export type HostSpec = { mac: string; environment: string | null; ids?: readonly string[]; platform?: string | null }
+export type HostSpec = { mac: string; environment: string | null; ids?: readonly string[]; platform?: string | null; installation?: string | null }
 
 /** The only commands Bot Trace runs. Each one reads; `--environment` picks the server. */
 export const READ_COMMANDS = {
@@ -253,6 +253,7 @@ export type HostCache = Map<
   {
     messages?: HostData['messages']
     worktrees?: HostData['worktrees']
+    installation?: string | null
     runs?: HostData['runs']
     workers?: HostData['workers']
     sessions?: HostData['workers']
@@ -545,7 +546,11 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
     }
   }
   const whole = plan.inbox === 'all' || !held.messages
-  const worktreesRead = attempt('worktrees', 'worktree ps', async () => list(await read(run, 'worktrees', where), 'worktrees'))
+  const worktreesRead = attempt('worktrees', 'worktree ps', async () => {
+    const said = await read(run, 'worktrees', where)
+    next.installation = textAt(said, 'installationId') ?? next.installation
+    return list(said, 'worktrees')
+  })
   const missed = (['runs', 'workers', 'sessions', 'bots'] as const).some((part) => held.failed?.has(part))
   const directory: Promise<boolean> =
     plan.directory || !held.runs || !held.workers || !held.sessions || !held.bots ? Promise.resolve(true) : missed ? worktreesRead.then(() => !failed.has('worktrees')) : Promise.resolve(false)
@@ -619,14 +624,14 @@ export async function collectHost(run: Runner, host: HostSpec, now: number, cach
   const times = { mail: oldest('messages'), items: oldest('items'), workers: oldest('worktrees', 'runs', 'workers', 'sessions', 'bots'), sessions: oldest('sessions'), chats: oldest('worktrees') }
   const told = next.told ? { ...next.told, at: Math.min(now, next.told.at + (next.clockBehind ?? 0)) } : null
   const unreached = LIVE_PARTS.some((part) => failed.has(part))
-  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, told, toldError: next.toldError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null, clockBehind: next.clockBehind }
+  return { mac: host.mac, local: host.environment === null, ids: [...(host.ids ?? [])], installation: next.installation ?? host.installation ?? null, fetchedAt: now, readAt: times, unreached, messages, runs, workers: withSessions(next.workers ?? [], sessions, isNew), worktrees, bots, items, errors, usage: next.usage, usageError: next.usageError, told, toldError: next.toldError, firstSeen: next.firstSeen, starts: next.starts, startsError: [...(next.noStart ?? [])][0]?.[1].error ?? null, clockBehind: next.clockBehind }
 }
 
 // ---------------------------------------------------------------------------------------------
 // Which Orcas to read
 
 /** A saved paired Orca server, as `orca environment list` prints it. */
-export type Server = { id: string; name: string; runtimeId: string | null; platform?: string | null }
+export type Server = { id: string; name: string; runtimeId: string | null; platform?: string | null; installation?: string | null }
 
 /** An id Bot Trace passes after `--environment`: it starts with a letter or digit, so the CLI
  * never reads it as a flag. */
@@ -640,7 +645,7 @@ export async function listServers(run: Runner): Promise<Server[]> {
     if (!ENVIRONMENT_ID.test(id) || servers.some((s) => s.id === id)) continue
     const name = typeof row.name === 'string' && row.name.trim() ? row.name.trim() : id
     const runtimeId = typeof row.runtimeId === 'string' && row.runtimeId ? row.runtimeId : null
-    servers.push({ id, name, runtimeId, platform: textAt(row, 'hostPlatform') })
+    servers.push({ id, name, runtimeId, platform: textAt(row, 'hostPlatform'), installation: textAt(row, 'installationId') })
   }
   return servers
 }
@@ -684,7 +689,7 @@ export function hostsToRead(servers: readonly Server[], settings: ServerSettings
   for (const s of kept) {
     const shared = s.name === THIS_ORCA || kept.filter((o) => o.name === s.name).length > 1
     const ids = s.runtimeId ? [s.id, s.runtimeId] : [s.id]
-    hosts.push({ mac: shared ? `${s.name} (${s.id.slice(0, 8)})` : s.name, environment: s.id, ids, platform: s.platform })
+    hosts.push({ mac: shared ? `${s.name} (${s.id.slice(0, 8)})` : s.name, environment: s.id, ids, platform: s.platform, installation: s.installation })
   }
   return hosts
 }

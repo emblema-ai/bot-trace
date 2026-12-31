@@ -1,6 +1,7 @@
 // What the five layouts after Circle must keep to: Lines, Closer to you, Over time, Threads and Hubs.
 import { assert, test } from 'orca/testing'
 import { CROWD_NOW as NOW, crowd, type CrowdOptions } from '../test/crowd'
+import { colorsOf } from './device-colors'
 import { YOU, buildGraph, isQuiet, markBoxes, overlap, pairId, type Box, type Graph } from './graph'
 import { drawLayout, type LayoutInput, type LayoutName } from './layouts'
 import { HOUR } from './model'
@@ -27,7 +28,7 @@ const graphOf = (snap: Snapshot) => buildGraph(snap, { mac: 'all', bot: 'all', w
 function draw(name: LayoutName, snap: Snapshot, width: number, more: Partial<LayoutInput> = {}): Drawing {
   const g = graphOf(snap)
   const ring = more.ring?.() ?? newRing(snap, NOW)
-  const svg = drawLayout(name, g, { width, macs: snap.macs, period: 'the last 7 days', length: WEEK, timeZone: 'UTC', ...more, ring: () => ring })
+  const svg = drawLayout(name, g, { width, colors: colorsOf(snap), period: 'the last 7 days', length: WEEK, timeZone: 'UTC', ...more, ring: () => ring })
   const [, w, h] = /viewBox="0 0 (\d+) (\d+)"/.exec(svg)!
   return { svg, g, ring, width: Number(w), height: Number(h), where: `${name}, ${g.nodes.length - 1} bots at ${width}` }
 }
